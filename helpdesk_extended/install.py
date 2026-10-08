@@ -69,6 +69,8 @@ INDEXES = (
 	("HD Ticket", "hdx_status_modified", ("status", "modified")),
 	# Assignee conditions in hourly automations go through ToDo; `_assign LIKE` cannot use an index.
 	("ToDo", "hdx_reference_type_allocated_to_status", ("reference_type", "allocated_to", "status")),
+	# Rules look up the requester's user by email when rendering messages and checking requester conditions.
+	("User", "hdx_email", ("email",)),
 	# Personal and team-restricted views.
 	("HD View", "hdx_user", ("user",)),
 	("HD Team Member", "hdx_user", ("user",)),

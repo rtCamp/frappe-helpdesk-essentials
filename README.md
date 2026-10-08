@@ -53,6 +53,18 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
   `hdx_view_filterable_fields` and `hdx_view_filter_resolvers` (section 5 below). The ticket list,
   view counts and ticket navigation turn such a key into `name IN (subquery)`.
 
+## Triggers, automations and macros
+
+- **Pages:** the sidebar's Automation section has Triggers (grouped by category, reorder, move, merge),
+  Automations and Macros, each with an editor page and history. The ticket page has **Apply Macro**
+  (button, or `/` outside an editor); the ticket list's selection menu applies a macro to many tickets in
+  background jobs (`hdx:bulk_macro_chunk_complete` reports progress).
+- **Who may do what:** agents read triggers and automations; System and Agent Managers create and edit
+  them. Every agent reads Global macros, Team macros of their teams and their own Personal macros;
+  agents create and edit only Personal macros, managers any.
+- **Hourly automations** run from `scheduler_events.hourly_long` while `HDX Settings.automations_enabled`
+  is on.
+
 ## Assignment
 
 The app uses Helpdesk's own assignment everywhere: `_assign` and `ToDo` through
@@ -257,7 +269,9 @@ Protected (never set by a macro): SLA and response-time fields, feedback fields,
 `status_category`, merge and split fields, `via_customer_portal`, `template`, `key`.
 
 Response: when `has_response`, `response` (Jinja, 2.1) is sent as a reply (`Communication`) or an internal
-comment (`Comment`), with copies of the macro's attachments.
+comment (`Comment`), with copies of the macro's attachments. Bulk apply sends it; on the ticket page the
+macro's field changes are written at once and the rendered response is put in the reply or comment editor
+for the agent to send.
 
 ## 4. Views
 
@@ -285,7 +299,7 @@ def get_conditions() -> list[dict]:
         "fields": "my_app.rules.fields",         # () -> [{fieldname, label, fieldtype, options}] for the editor
         "evaluate": "my_app.rules.evaluate",     # (ticket, field, operator, value, ctx) -> bool
         "sql": "my_app.rules.sql",               # optional, automations: (field, operator, value, Ticket)
-    }]                                           #   -> SqlPart(criterion, joins) | None (None = check in Python)
+    }]                                           #   -> Criterion | None (None = check in Python); no joins
 
 # Actions: one entry per category. Core owns Ticket, Requester, Notify By.
 hdx_rule_actions = ["my_app.rules.get_actions"]
@@ -317,7 +331,7 @@ def get_macro_fields() -> list[dict]:
 # Block a macro. Raise frappe.ValidationError to stop it.
 hdx_macro_before_apply = ["my_app.rules.before_macro_apply"]
 def before_macro_apply(ticket, *, macro=None, field_updates=None, source="macro") -> None: ...
-#   source "macro" | "macro_bulk" | "submit"
+#   source "macro" | "macro_bulk"
 
 # Extra fields in the list filter picker.
 hdx_view_filterable_fields = ["my_app.views.filterable_fields"]

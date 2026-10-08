@@ -129,10 +129,12 @@ before_uninstall = "helpdesk_extended.install.before_uninstall"
 
 permission_query_conditions = {
 	"HD View": "helpdesk_extended.views.permissions.permission_query",
+	"HDX Macro": "helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro.permission_query",
 }
 
 has_permission = {
 	"HD View": "helpdesk_extended.views.permissions.has_permission",
+	"HDX Macro": "helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro.has_permission",
 }
 
 # Document Events
@@ -143,28 +145,37 @@ doc_events = {
 	"HD View": {
 		"validate": "helpdesk_extended.views.permissions.validate",
 	},
+	# Rules (helpdesk_extended.rules.triggers): what starts a trigger run, and the status timestamps.
+	"HD Ticket": {
+		"before_validate": "helpdesk_extended.rules.status.before_validate",
+		"after_insert": "helpdesk_extended.rules.triggers.ticket_after_insert",
+		"on_update": "helpdesk_extended.rules.triggers.ticket_on_update",
+	},
+	"Communication": {
+		"before_insert": "helpdesk_extended.rules.triggers.communication_before_insert",
+		"after_insert": "helpdesk_extended.rules.triggers.communication_after_insert",
+		"on_update": "helpdesk_extended.rules.triggers.communication_on_update",
+	},
+	"HD Ticket Comment": {
+		"after_insert": "helpdesk_extended.rules.triggers.comment_after_insert",
+	},
+	"Tag Link": {
+		"after_insert": "helpdesk_extended.rules.triggers.tag_link_changed",
+		"on_trash": "helpdesk_extended.rules.triggers.tag_link_changed",
+	},
+	"ToDo": {
+		"on_update": "helpdesk_extended.rules.triggers.todo_on_update",
+	},
 }
 
 # Scheduled Tasks
 # ---------------
 
-# scheduler_events = {
-# 	"all": [
-# 		"helpdesk_extended.tasks.all"
-# 	],
-# 	"daily": [
-# 		"helpdesk_extended.tasks.daily"
-# 	],
-# 	"hourly": [
-# 		"helpdesk_extended.tasks.hourly"
-# 	],
-# 	"weekly": [
-# 		"helpdesk_extended.tasks.weekly"
-# 	],
-# 	"monthly": [
-# 		"helpdesk_extended.tasks.monthly"
-# 	],
-# }
+scheduler_events = {
+	"hourly_long": [
+		"helpdesk_extended.rules.automation.execute",
+	],
+}
 
 # Testing
 # -------

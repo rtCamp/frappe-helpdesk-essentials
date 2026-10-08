@@ -15,6 +15,8 @@ earlier hook) is skipped and logged, so stock and earlier apps win.
 import frappe
 from frappe.model import default_fields
 
+from helpdesk_extended.common.local import local
+
 _logger = frappe.logger("helpdesk_extended")
 
 
@@ -99,3 +101,85 @@ def resolve_view_filters(doctype: str, filters):
 		)
 		kept.append(table.name.isin(source))
 	return kept
+
+
+# Rules ------------------------------------------------------------------------
+#
+# - `hdx_rule_conditions` / `hdx_rule_actions`: fn() -> list[dict], each {"category", "label", "contexts",
+#   "fields", "evaluate" | "apply", optional "sql" / "validate"} (dotted paths). Ticket, Requester,
+#   Current User and Notify By are built in and cannot be replaced.
+# - `hdx_on_rules_applied`: fn(ticket, *, source, event, fired, changes, previous), after a rule run wrote
+#   something. Errors are logged, never raised.
+# - `hdx_defer_created_pass`: fn(ticket) -> bool; any True holds the "created" trigger pass back.
+# - `hdx_macro_fields`: fn() -> list[dict] {"prefix", "fields", "read_only", "validate", "apply",
+#   optional "current_value"}.
+# - `hdx_macro_before_apply`: fn(ticket, *, macro=None, field_updates=None, source="macro"); raise to block.
+
+CORE_RULE_CATEGORIES = frozenset({"Ticket", "Requester", "Current User", "Notify By"})
+
+
+def _by_category(hook: str) -> dict[str, dict]:
+	cache = local("hdx_rule_registry", dict)
+	if hook not in cache:
+		entries = {}
+		for entry in _call_hooks(hook):
+			category = entry.get("category")
+			if not category or category in CORE_RULE_CATEGORIES or category in entries:
+				_logger.warning(f"{hook}: category {category!r} is built in or already registered; skipped")
+				continue
+			entries[category] = entry
+		cache[hook] = entries
+	return cache[hook]
+
+
+def rule_conditions() -> dict[str, dict]:
+	return _by_category("hdx_rule_conditions")
+
+
+def rule_condition(category: str) -> dict | None:
+	return rule_conditions().get(category)
+
+
+def rule_actions() -> dict[str, dict]:
+	return _by_category("hdx_rule_actions")
+
+
+def rule_action(category: str) -> dict | None:
+	return rule_actions().get(category)
+
+
+def clear_rule_registry() -> None:
+	frappe.local.hdx_rule_registry = None
+
+
+def on_rules_applied(ticket, **kwargs) -> None:
+	for path in frappe.get_hooks("hdx_on_rules_applied"):
+		try:
+			frappe.get_attr(path)(ticket, **kwargs)
+		except Exception:
+			frappe.log_error(
+				title=f"hdx_on_rules_applied handler {path} failed", message=frappe.get_traceback()
+			)
+
+
+def defer_created_pass(ticket) -> bool:
+	"""Whether any app holds this ticket's "created" pass back. Every handler is asked."""
+	results = [bool(frappe.get_attr(path)(ticket)) for path in frappe.get_hooks("hdx_defer_created_pass")]
+	return any(results)
+
+
+def macro_fields() -> list[dict]:
+	entries, prefixes = [], set()
+	for entry in _call_hooks("hdx_macro_fields"):
+		prefix = entry.get("prefix")
+		if not prefix or prefix in prefixes:
+			_logger.warning(f"hdx_macro_fields: prefix {prefix!r} missing or already registered; skipped")
+			continue
+		prefixes.add(prefix)
+		entries.append(entry)
+	return entries
+
+
+def macro_before_apply(ticket, **kwargs) -> None:
+	for path in frappe.get_hooks("hdx_macro_before_apply"):
+		frappe.get_attr(path)(ticket, **kwargs)

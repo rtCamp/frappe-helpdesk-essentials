@@ -1,4 +1,4 @@
-<!-- Stock: helpdesk/desk/src/components/ListViewBuilder.vue. Changed: who may save a view (canSaveView) and the shared-view confirmation, for team-restricted views. -->
+<!-- Stock: helpdesk/desk/src/components/ListViewBuilder.vue. Changed: who may save a view (canSaveView) and the shared-view confirmation, for team-restricted views; the rowLabel, hideReload and quickFilters options used by the trigger, automation and macro lists. -->
 <template>
   <!-- View Controls -->
   <div
@@ -19,7 +19,7 @@
         v-if="isViewUpdated && canSaveView"
         @click="handleViewUpdate"
       />
-      <Reload @click="handleReload" :loading="list.loading" />
+      <Reload v-if="!options.hideReload" @click="handleReload" :loading="list.loading" />
       <Filter />
       <SortBy :hide-label="isMobileView" />
       <ColumnSettings
@@ -30,7 +30,7 @@
     <div v-else class="flex justify-between items-center w-full">
       <Filter />
       <div class="flex items-center gap-2">
-        <Reload @click="handleReload" :loading="list.loading" />
+        <Reload v-if="!options.hideReload" @click="handleReload" :loading="list.loading" />
         <SortBy :hide-label="isMobileView" />
       </div>
     </div>
@@ -192,6 +192,9 @@ interface P {
     };
     hideViewControls?: boolean;
     hideColumnSetting?: boolean;
+    rowLabel?: string;
+    hideReload?: boolean;
+    quickFilters?: Array<Record<string, unknown>>;
     selectable?: boolean;
     view?: ViewType;
     groupByActions?: Array<any>;
@@ -514,6 +517,7 @@ const quickFilters = createResource({
     show_customer_portal_fields: defaultParams.show_customer_portal_fields,
   },
   transform: (data) => {
+    if (options.value.quickFilters?.length) return options.value.quickFilters;
     if (Boolean(data.length)) return;
     data = [{ name: "name", label: "Name", fieldtype: "Data" }];
     return data;
@@ -613,6 +617,10 @@ const listViewData = reactive({
 });
 
 provide("listViewData", listViewData);
+provide(
+  "rowLabel",
+  computed(() => options.value.rowLabel || "Article")
+);
 
 provide("listViewActions", {
   applyFilters,

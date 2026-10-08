@@ -1,0 +1,364 @@
+<!-- Overrides helpdesk desk/src/components/CommunicationArea.vue: adds Apply Macro (button and "/" outside editors), which applies the macro's field changes and puts its response in the reply or comment editor. -->
+<template>
+  <div class="comm-area">
+    <div
+      class="flex justify-between gap-3 border-t px-6 md:px-5 py-4 md:py-2.5"
+    >
+      <div class="flex gap-1.5 items-center">
+        <Button
+          ref="sendEmailRef"
+          variant="ghost"
+          label="Reply"
+          :class="[
+            showEmailBox ? '!bg-surface-gray-4 hover:!bg-surface-gray-3' : '',
+          ]"
+          @click="toggleEmailBox()"
+        >
+          <template #prefix>
+            <EmailIcon class="h-4" />
+          </template>
+        </Button>
+        <Button
+          variant="ghost"
+          label="Comment"
+          :class="[
+            showCommentBox ? '!bg-surface-gray-4 hover:!bg-surface-gray-3' : '',
+          ]"
+          @click="toggleCommentBox()"
+        >
+          <template #prefix>
+            <CommentIcon class="h-4" />
+          </template>
+        </Button>
+        <Button
+          v-if="doctype === 'HD Ticket'"
+          variant="ghost"
+          :label="__('Apply Macro')"
+          @click="openMacroSelector"
+        >
+          <template #prefix>
+            <LucideZap class="h-4" />
+          </template>
+        </Button>
+        <TypingIndicator :ticketId="ticketId" />
+      </div>
+    </div>
+    <Transition name="slide">
+      <div
+        v-show="showEmailBox"
+        ref="emailBoxRef"
+        @keydown.ctrl.enter.capture.stop="submitEmail"
+        @keydown.meta.enter.capture.stop="submitEmail"
+        @keydown.esc.capture.stop="showEmailBox = false"
+      >
+        <div class="overflow-hidden">
+          <EmailEditor
+            ref="emailEditorRef"
+            :label="
+              isMobileView ? 'Send' : isMac ? 'Send (⌘ + ⏎)' : 'Send (Ctrl + ⏎)'
+            "
+            placeholder="Hi John, we are looking into this issue."
+            :ticketId="ticketId"
+            :to-emails="toEmails"
+            :cc-emails="ccEmails"
+            :bcc-emails="bccEmails"
+            @submit="
+              () => {
+                showEmailBox = false;
+                emit('update');
+              }
+            "
+            @discard="
+              () => {
+                showEmailBox = false;
+              }
+            "
+          />
+        </div>
+      </div>
+    </Transition>
+    <Transition name="slide">
+      <div
+        v-show="showCommentBox"
+        ref="commentBoxRef"
+        @keydown.ctrl.enter.capture.stop="submitComment"
+        @keydown.meta.enter.capture.stop="submitComment"
+        @keydown.esc.capture.stop="showCommentBox = false"
+      >
+        <div class="overflow-hidden">
+          <CommentTextEditor
+            ref="commentTextEditorRef"
+            :label="
+              isMobileView
+                ? 'Comment'
+                : isMac
+                ? 'Comment (⌘ + ⏎)'
+                : 'Comment (Ctrl + ⏎)'
+            "
+            :ticketId="ticketId"
+            :editable="showCommentBox"
+            :doctype="doctype"
+            placeholder="@John could you please look into this?"
+            @submit="
+              () => {
+                showCommentBox = false;
+                emit('update');
+              }
+            "
+            @discard="
+              () => {
+                showCommentBox = false;
+              }
+            "
+          />
+        </div>
+      </div>
+    </Transition>
+    <MacroSelectorModal
+      v-if="showMacroSelectorModal"
+      v-model="showMacroSelectorModal"
+      :ticket-id="ticketId"
+      @preview="onMacroPreview"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { CommentTextEditor, EmailEditor, TypingIndicator } from "@/components";
+import { CommentIcon, EmailIcon } from "@/components/icons/";
+import { useDevice } from "@/composables";
+import { useScreenSize } from "@/composables/screen";
+import { useShortcut } from "@/composables/shortcuts";
+import { showCommentBox, showEmailBox } from "@/pages/ticket/modalStates";
+import { onClickOutside } from "@vueuse/core";
+import { call, toast } from "frappe-ui";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import LucideZap from "~icons/lucide/zap";
+import MacroSelectorModal from "./MacroSelectorModal.vue";
+import type { MacroListItem, MacroPreviewResult } from "@/hdx-types";
+import { describeMacroValue } from "@/utils/hdxMacro";
+import { parseFrappeErrorMsg } from "@/utils/frappeError";
+import { __ } from "@/translation";
+
+const emit = defineEmits(["update"]);
+const content = defineModel("content");
+const { isMac } = useDevice();
+const { isMobileView } = useScreenSize();
+let doc = defineModel();
+// let doc = inject(TicketSymbol)?.value.doc
+const emailEditorRef = ref(null);
+const commentTextEditorRef = ref(null);
+const emailBoxRef = ref(null);
+const commentBoxRef = ref(null);
+
+function toggleEmailBox() {
+  if (showCommentBox.value) {
+    showCommentBox.value = false;
+  }
+  showEmailBox.value = !showEmailBox.value;
+}
+
+function toggleCommentBox() {
+  if (showEmailBox.value) {
+    showEmailBox.value = false;
+  }
+  showCommentBox.value = !showCommentBox.value;
+}
+
+function submitEmail() {
+  if (emailEditorRef.value.submitMail()) {
+    emit("update");
+  }
+}
+
+function submitComment() {
+  if (commentTextEditorRef.value.submitComment()) {
+    emit("update");
+  }
+}
+
+const showMacroSelectorModal = ref(false);
+
+function openMacroSelector() {
+  showMacroSelectorModal.value = true;
+}
+
+// The macro's field changes are written straight away; its response goes into the reply or comment
+// editor for the agent to review and send (apply_macro is told not to send it).
+async function onMacroPreview(payload: { macro: MacroListItem; preview: MacroPreviewResult }) {
+  showMacroSelectorModal.value = false;
+  if (!props.ticketId) return;
+  const { macro, preview } = payload;
+
+  try {
+    await call("helpdesk_extended.rules.macros.apply_macro", {
+      macro_name: macro.name,
+      ticket_id: props.ticketId,
+      response: "",
+    });
+  } catch (error) {
+    toast.error(parseFrappeErrorMsg(error, __("Could not apply the macro")));
+    return;
+  }
+  if (preview.field_updates.length) {
+    const summary = preview.field_updates
+      .map((u) => `${u.label}: ${describeMacroValue(u.new_value, __("(clear)"))}`)
+      .join(", ");
+    toast.success(__("Applied {0}: {1}", [macro.title, summary]));
+  }
+  emit("update");
+
+  if (!preview.response) return;
+  const isComment = preview.response_type === "Comment";
+  showCommentBox.value = isComment;
+  showEmailBox.value = !isComment;
+  const editorRef = isComment ? commentTextEditorRef.value?.editor : emailEditorRef.value?.editor;
+  const editor = editorRef?.value || editorRef;
+  if (editor?.commands) {
+    if (editor.getText?.()?.trim?.()) editor.commands.insertContent(preview.response);
+    else editor.commands.setContent(preview.response);
+  }
+}
+
+// "/" opens the macro selector when no input or editor has focus (useShortcut ignores it there).
+function handleMacroShortcut(e: KeyboardEvent) {
+  if (props.doctype !== "HD Ticket") return;
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const active = document.activeElement as HTMLElement | null;
+  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+  if (active?.isContentEditable || active?.closest('[role="dialog"]')) return;
+  e.preventDefault();
+  openMacroSelector();
+}
+onMounted(() => document.addEventListener("keydown", handleMacroShortcut));
+onUnmounted(() => document.removeEventListener("keydown", handleMacroShortcut));
+
+function splitIfString(str: string | string[]) {
+  if (typeof str === "string") {
+    return str.split(",");
+  }
+  return str;
+}
+
+function replyToEmail(data: object) {
+  showEmailBox.value = true;
+
+  emailEditorRef.value.addToReply(
+    data.content,
+    splitIfString(data.to),
+    splitIfString(data.cc),
+    splitIfString(data.bcc)
+  );
+}
+
+const props = defineProps({
+  doctype: {
+    type: String,
+    default: "HD Ticket",
+  },
+  ticketId: {
+    type: String,
+    default: null,
+  },
+  toEmails: {
+    type: Array,
+    default: () => [],
+  },
+  ccEmails: {
+    type: Array,
+    default: () => [],
+  },
+  bccEmails: {
+    type: Array,
+    default: () => [],
+  },
+});
+
+watch(
+  () => showEmailBox.value,
+  (value) => {
+    if (value) {
+      emailEditorRef.value?.editor?.commands?.focus("start");
+    }
+  }
+);
+
+watch(
+  () => showCommentBox.value,
+  (value) => {
+    if (value) {
+      commentTextEditorRef.value?.editor?.commands?.focus();
+    }
+  }
+);
+
+useShortcut("r", () => {
+  toggleEmailBox();
+});
+useShortcut("c", () => {
+  toggleCommentBox();
+});
+
+defineExpose({
+  replyToEmail,
+  toggleEmailBox,
+  toggleCommentBox,
+  editor: emailEditorRef,
+});
+
+const IGNORED_SELECTORS = [
+  ".tippy-box",
+  ".tippy-content",
+  ".PopoverContent",
+  '[role="dialog"]',
+  '[role="presentation"]',
+  '[role="menu"]',
+  ".dialog-overlay",
+];
+
+onClickOutside(
+  emailBoxRef,
+  () => {
+    if (showEmailBox.value) {
+      showEmailBox.value = false;
+    }
+  },
+  {
+    ignore: IGNORED_SELECTORS,
+  }
+);
+
+onClickOutside(
+  commentBoxRef,
+  () => {
+    if (showCommentBox.value) {
+      showCommentBox.value = false;
+    }
+  },
+  {
+    ignore: IGNORED_SELECTORS,
+  }
+);
+</script>
+
+<style>
+@media screen and (max-width: 640px) {
+  .comm-area {
+    width: 100vw;
+  }
+}
+
+.slide-enter-active,
+.slide-leave-active {
+  display: grid;
+  transition: grid-template-rows 0.25s ease;
+}
+.slide-enter-from,
+.slide-leave-to {
+  grid-template-rows: 0fr;
+}
+.slide-enter-to,
+.slide-leave-from {
+  grid-template-rows: 1fr;
+}
+</style>

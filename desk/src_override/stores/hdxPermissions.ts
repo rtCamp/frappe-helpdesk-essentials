@@ -1,0 +1,51 @@
+// New file (no stock equivalent): what the user may do in Helpdesk Extended, from
+// helpdesk_extended.common.api.get_ui_context, loaded once per session.
+import { createResource } from "frappe-ui";
+import { reactive } from "vue";
+
+export interface HdxPerms {
+  can_read: string[];
+  can_write: string[];
+  can_create: string[];
+  can_delete: string[];
+  roles: string[];
+  is_manager: boolean;
+  automations_enabled: boolean;
+  ai_enabled: boolean;
+  block_macros_while_pending: boolean;
+}
+
+const perms = reactive<HdxPerms>({
+  can_read: [],
+  can_write: [],
+  can_create: [],
+  can_delete: [],
+  roles: [],
+  is_manager: false,
+  automations_enabled: false,
+  ai_enabled: false,
+  block_macros_while_pending: false,
+});
+
+const context = createResource({
+  url: "helpdesk_extended.common.api.get_ui_context",
+  onSuccess: (data: HdxPerms) => Object.assign(perms, data),
+});
+
+async function init() {
+  if (context.fetched || context.loading) return context.promise;
+  try {
+    await context.fetch();
+  } catch {
+    // Not an agent (or not logged in): every HDX page and button stays hidden.
+  }
+}
+
+export function useHdxPermissions() {
+  return {
+    perms,
+    init,
+    reload: () => context.reload(),
+    canRead: (doctype: string) => perms.can_read.includes(doctype),
+  };
+}

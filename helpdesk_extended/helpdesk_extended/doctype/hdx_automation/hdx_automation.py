@@ -3,6 +3,18 @@
 
 from frappe.model.document import Document
 
+from helpdesk_extended.rules.validation import validate_actions
+
 
 class HDXAutomation(Document):
-	pass
+	def validate(self):
+		validate_actions(self)
+
+	@staticmethod
+	def default_list_data():
+		columns = [
+			{"label": "Automation Name", "type": "Data", "key": "automation_name", "width": "20rem"},
+			{"label": "Last Modified", "type": "Datetime", "key": "modified", "width": "8rem"},
+		]
+		rows = ["automation_name", "modified"]
+		return {"columns": columns, "rows": rows}
