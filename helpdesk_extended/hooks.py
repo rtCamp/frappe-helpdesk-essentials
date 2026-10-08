@@ -127,25 +127,23 @@ before_uninstall = "helpdesk_extended.install.before_uninstall"
 # -----------
 # Permissions evaluated in scripted ways
 
-# permission_query_conditions = {
-# 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
-# }
-#
-# has_permission = {
-# 	"Event": "frappe.desk.doctype.event.event.has_permission",
-# }
+permission_query_conditions = {
+	"HD View": "helpdesk_extended.views.permissions.permission_query",
+}
+
+has_permission = {
+	"HD View": "helpdesk_extended.views.permissions.has_permission",
+}
 
 # Document Events
 # ---------------
 # Hook on document methods and events
 
-# doc_events = {
-# 	"*": {
-# 		"on_update": "method",
-# 		"on_cancel": "method",
-# 		"on_trash": "method"
-# 	}
-# }
+doc_events = {
+	"HD View": {
+		"validate": "helpdesk_extended.views.permissions.validate",
+	},
+}
 
 # Scheduled Tasks
 # ---------------
@@ -184,9 +182,14 @@ before_uninstall = "helpdesk_extended.install.before_uninstall"
 # Overriding Methods
 # ------------------------------
 #
-# override_whitelisted_methods = {
-# 	"frappe.desk.doctype.event.event.get_events": "helpdesk_extended.event.get_events"
-# }
+# Stock list endpoints with the view filter registry applied (helpdesk_extended.views.overrides).
+override_whitelisted_methods = {
+	"helpdesk.api.doc.get_list_data": "helpdesk_extended.views.overrides.get_list_data",
+	"helpdesk.api.doc.get_filterable_fields": "helpdesk_extended.views.overrides.get_filterable_fields",
+	"helpdesk.helpdesk.doctype.hd_ticket.api.get_navigation_tickets": (
+		"helpdesk_extended.views.overrides.get_navigation_tickets"
+	),
+}
 #
 # each overriding function accepts a `data` argument;
 # generated from the base implementation of the doctype dashboard,
@@ -256,3 +259,7 @@ export_python_type_annotations = True
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
+
+# Registries (helpdesk_extended.common.registry); client apps add entries under the same keys.
+hdx_view_filterable_fields = []
+hdx_view_filter_resolvers = []

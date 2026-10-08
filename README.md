@@ -3,8 +3,8 @@
 Triggers, automations, macros, team-restricted views and AI triage for [Frappe Helpdesk](https://github.com/frappe/helpdesk).
 The app adds these features and serves Helpdesk's agent UI at `/helpdesk` with them built in.
 
-**Status:** the data model and the UI shell are in place; the features themselves come next. The UI is
-stock Helpdesk until then.
+**Status:** views are done (team-restricted and disabled views, the Settings > Views editor). Triggers,
+automations, macros and AI triage come next; their data model is already in place.
 
 ## Requirements
 
@@ -38,6 +38,20 @@ Uninstalling drops these fields, columns and indexes again, along with the app's
 `HDX Settings`: `automations_enabled` (hourly automations on or off), and the AI triage section: switch,
 provider (OpenAI-compatible or Azure OpenAI), endpoint, API key, model (Azure: deployment name), API
 version, prompt, and the triage wait for new tickets. With AI triage off, nothing of it runs.
+
+## Views
+
+- **Visibility:** a view is Private (its owner's), Public, or Team (offered only to members of the
+  teams in `hdx_teams`; a disabled team does not count). Agent Managers and System Managers see every
+  enabled view.
+- **Disabled views** (`hdx_disabled`) are hidden from everyone's view list.
+- **Who manages views:** managers create, edit and delete any view; other agents only their own
+  private views. Customers and customer-portal views keep stock Helpdesk's rules.
+- **Settings > Views** (managers) lists every view and edits one in full: name, icon, visibility and
+  teams, enabled state, filters and columns.
+- **Filter registry:** other apps add filter keys that live on another doctype through
+  `hdx_view_filterable_fields` and `hdx_view_filter_resolvers` (section 5 below). The ticket list,
+  view counts and ticket navigation turn such a key into `name IN (subquery)`.
 
 ## Assignment
 
