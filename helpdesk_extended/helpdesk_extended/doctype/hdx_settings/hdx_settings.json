@@ -1,0 +1,165 @@
+{
+ "actions": [],
+ "creation": "2026-10-08 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "rules_section",
+  "automations_enabled",
+  "ai_triage_section",
+  "ai_enabled",
+  "auto_triage_on_create",
+  "require_triage_before_triggers",
+  "lock_timeout_minutes",
+  "block_macros_while_pending",
+  "ai_provider_section",
+  "provider",
+  "endpoint",
+  "api_key",
+  "ai_provider_column_break",
+  "model",
+  "api_version",
+  "ai_prompt_section",
+  "prompt_template"
+ ],
+ "fields": [
+  {
+   "fieldname": "rules_section",
+   "fieldtype": "Section Break",
+   "label": "Rules"
+  },
+  {
+   "default": "1",
+   "description": "Run enabled automations every hour",
+   "fieldname": "automations_enabled",
+   "fieldtype": "Check",
+   "label": "Automations Enabled"
+  },
+  {
+   "fieldname": "ai_triage_section",
+   "fieldtype": "Section Break",
+   "label": "AI Triage"
+  },
+  {
+   "default": "0",
+   "fieldname": "ai_enabled",
+   "fieldtype": "Check",
+   "label": "AI Triage Enabled"
+  },
+  {
+   "default": "1",
+   "depends_on": "eval:doc.ai_enabled",
+   "description": "Classify every new ticket in the background",
+   "fieldname": "auto_triage_on_create",
+   "fieldtype": "Check",
+   "label": "Triage New Tickets"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.ai_enabled && doc.auto_triage_on_create",
+   "description": "Hold the triggers for a new ticket until its triage finishes or the timeout passes",
+   "fieldname": "require_triage_before_triggers",
+   "fieldtype": "Check",
+   "label": "Wait for Triage Before Triggers"
+  },
+  {
+   "default": "3",
+   "depends_on": "eval:doc.ai_enabled && doc.auto_triage_on_create && doc.require_triage_before_triggers",
+   "description": "How long a new ticket waits for its triage. 0 means no wait",
+   "fieldname": "lock_timeout_minutes",
+   "fieldtype": "Int",
+   "label": "Triage Timeout (Minutes)",
+   "non_negative": 1
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.ai_enabled",
+   "fieldname": "block_macros_while_pending",
+   "fieldtype": "Check",
+   "label": "Block Macros While Triage Is Pending"
+  },
+  {
+   "depends_on": "eval:doc.ai_enabled",
+   "fieldname": "ai_provider_section",
+   "fieldtype": "Section Break",
+   "label": "Provider"
+  },
+  {
+   "default": "OpenAI-compatible",
+   "fieldname": "provider",
+   "fieldtype": "Select",
+   "label": "Provider",
+   "options": "OpenAI-compatible\nAzure OpenAI"
+  },
+  {
+   "description": "Base URL, e.g. https://api.openai.com/v1 or https://<resource>.openai.azure.com",
+   "fieldname": "endpoint",
+   "fieldtype": "Data",
+   "label": "Endpoint"
+  },
+  {
+   "fieldname": "api_key",
+   "fieldtype": "Password",
+   "label": "API Key"
+  },
+  {
+   "fieldname": "ai_provider_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "For Azure OpenAI, the deployment name",
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model"
+  },
+  {
+   "default": "2024-12-01-preview",
+   "depends_on": "eval:doc.provider==\"Azure OpenAI\"",
+   "fieldname": "api_version",
+   "fieldtype": "Data",
+   "label": "API Version"
+  },
+  {
+   "depends_on": "eval:doc.ai_enabled",
+   "fieldname": "ai_prompt_section",
+   "fieldtype": "Section Break",
+   "label": "Prompt"
+  },
+  {
+   "description": "System prompt for classification. Leave empty to use the default",
+   "fieldname": "prompt_template",
+   "fieldtype": "Code",
+   "label": "Prompt Template",
+   "options": "Jinja"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-10-08 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Helpdesk Extended",
+ "name": "HDX Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Agent Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

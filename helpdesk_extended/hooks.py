@@ -8,7 +8,7 @@ app_license = "agpl-3.0"
 # Apps
 # ------------------
 
-# required_apps = []
+required_apps = ["helpdesk"]
 
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
@@ -86,12 +86,13 @@ app_license = "agpl-3.0"
 # ------------
 
 # before_install = "helpdesk_extended.install.before_install"
-# after_install = "helpdesk_extended.install.after_install"
+after_install = "helpdesk_extended.install.after_install"
+after_migrate = "helpdesk_extended.install.after_migrate"
 
 # Uninstallation
 # ------------
 
-# before_uninstall = "helpdesk_extended.uninstall.before_uninstall"
+before_uninstall = "helpdesk_extended.install.before_uninstall"
 # after_uninstall = "helpdesk_extended.uninstall.after_uninstall"
 
 # Integration Setup
@@ -245,7 +246,7 @@ app_license = "agpl-3.0"
 # ]
 
 # Automatically update python controller files with type annotations for this app.
-# export_python_type_annotations = True
+export_python_type_annotations = True
 
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
@@ -255,4 +256,3 @@ app_license = "agpl-3.0"
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-

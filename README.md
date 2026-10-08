@@ -1,18 +1,327 @@
-### Helpdesk Extended
+# Helpdesk Extended
 
-Triggers, automations, macros, team views and AI triage for Frappe Helpdesk
+Triggers, automations, macros, team-restricted views and AI triage for [Frappe Helpdesk](https://github.com/frappe/helpdesk).
+The app adds these features and serves Helpdesk's agent UI at `/helpdesk` with them built in.
 
-### Installation
+**Status:** the data model and the UI shell are in place; the features themselves come next. The UI is
+stock Helpdesk until then.
 
-You can install this app using the [bench](https://github.com/frappe/bench) CLI:
+## Requirements
+
+- Frappe v16 and Helpdesk **v1.29.0**. The UI is built from that version's source; another Helpdesk
+  version needs the UI overrides re-checked (see "UI" below).
+
+## Install
 
 ```bash
-cd $PATH_TO_YOUR_BENCH
-bench get-app $URL_OF_THIS_REPO --branch develop
-bench install-app helpdesk_extended
+bench get-app <repository URL> --branch develop
+bench --site <site> install-app helpdesk_extended
 ```
 
-### Contributing
+Install the app before loading a large number of tickets: it adds five columns and indexes to
+`HD Ticket`, and altering a table with millions of rows is slow.
+
+What install adds to Helpdesk's own doctypes:
+
+| Doctype | Fields |
+|---|---|
+| `HD Ticket` | `hdx_status_changed_on`, `hdx_solved_on`, `hdx_direct_closed_on` (Datetime, indexed), `hdx_satisfaction_offered`, `hdx_created_pass_pending` (Check), on an "Extended" tab |
+| `HD View` | `hdx_team_restricted`, `hdx_teams` (Table of `HDX View Team`), `hdx_disabled` |
+
+Indexes: `HD Ticket (status, hdx_status_changed_on)`, `HD Ticket (status, modified)`,
+`ToDo (reference_type, allocated_to, status)`, `HD View (user)`, `HD Team Member (user)`.
+
+Uninstalling drops these fields, columns and indexes again, along with the app's own doctypes.
+
+## Settings
+
+`HDX Settings`: `automations_enabled` (hourly automations on or off), and the AI triage section: switch,
+provider (OpenAI-compatible or Azure OpenAI), endpoint, API key, model (Azure: deployment name), API
+version, prompt, and the triage wait for new tickets. With AI triage off, nothing of it runs.
+
+## Assignment
+
+The app uses Helpdesk's own assignment everywhere: `_assign` and `ToDo` through
+`frappe.desk.form.assign_to`, with several assignees allowed and Helpdesk's notifications and
+Assignment Rules unchanged.
+
+## UI
+
+`desk/custom-build.js` copies `apps/helpdesk/desk/src` to `desk/src` and lays `desk/src_override` over it.
+`desk/vite.config.js` is stock Helpdesk's config plus a resolver that prefers `src_override`, and it writes
+the build to `helpdesk_extended/public/desk` and `helpdesk_extended/www/helpdesk/index.html`. Frappe
+serves a page from the last installed app first, so this app's `/helpdesk` replaces Helpdesk's.
+
+```bash
+cd apps/helpdesk_extended && yarn build      # or: bench build --app helpdesk_extended
+```
+
+The build needs Helpdesk's own build on the bench (icons come from `/assets/helpdesk/desk/manifest`)
+and `apps/frappe/ui`. Each file in `desk/src_override` starts with a comment naming the stock file it
+replaces; re-check those files when Helpdesk is upgraded.
+
+## Tests
+
+```bash
+bench --site <test site> run-tests --app helpdesk_extended
+```
+
+# Rules, macros and views: the data contract
+
+The UI writes rules in this format, and so must any client that creates them through the API.
+
+## 1. Condition JSON
+
+### 1.1 Shape
+
+`meet_all` and `meet_any` are JSON lists. A **leaf** is `[category, field, operator, value]`. A **group** is a
+nested list. The strings `"and"` / `"or"` sit between items; a group's conjunction is the last such string in it.
+
+```json
+[["Ticket","status","==","Open"],"and",["Ticket","_communication","is","received"]]
+```
+
+- `meet_all` is always joined with `"and"`, `meet_any` with `"or"`. `[]`, `null` and `""` mean no conditions.
+- A rule matches when (`meet_all` empty or true) and (`meet_any` empty or true), at least one of the two is
+  non-empty, and it has at least one action.
+- Triggers allow nested groups (the UI goes 3 to 4 levels deep). **Automations are flat**: no groups; the
+  conjunction strings may be left out (the runner ignores them).
+- An incomplete leaf (`["","","",""]`) is false in a trigger and true in an automation.
+
+### 1.2 Categories
+
+| Category | Triggers | Automations | Owner |
+|---|---|---|---|
+| `Ticket` | yes | yes | core |
+| `Requester` | yes | yes | core |
+| `Current User` | yes | no | core |
+| `AI Triage` | yes | yes | `ai_triage`, registered only when AI is on |
+
+Client apps add categories through `hdx_rule_conditions` (section 5).
+
+### 1.3 Operators (exact strings)
+
+`==`, `!=`, `like`, `not like`, `in`, `not in`, `is`, `<`, `>`, `<=`, `>=`, `between`, `changed`, `not_changed`,
+`changed_from`, `changed_to`, `not_changed_from`, `not_changed_to`.
+
+| Operator | Meaning |
+|---|---|
+| `==` | Check fields: `"Yes"` / `"No"`; Float: numeric equality; otherwise case-insensitive string equality |
+| `!=` | case-insensitive string inequality |
+| `like` / `not like` | case-insensitive substring match (`%` is not a wildcard) |
+| `in` / `not in` | value is a comma-separated list (or JSON list); exact, case-sensitive membership |
+| `is` | value `"set"` or `"not set"` |
+| `<` `>` `<=` `>=` | numeric compare; on `status`, compares `HD Ticket Status.order` |
+| `between` | value `[from, to]` or `"from,to"` |
+| `changed`, `not_changed` | value `""`; triggers only; false on a `created` event |
+| `changed_from`, `changed_to`, `not_changed_from`, `not_changed_to` | value is the old / new value; triggers only; not for Check fields |
+
+Operators offered by fieldtype (the UI offers only these):
+
+| Fieldtype | Operators |
+|---|---|
+| Data, Text, Small Text, Long Text, Text Editor | `==` `!=` `like` `not like` `in` `not in` `is` |
+| Int, Float, Currency, Percent | the above plus `<` `>` `<=` `>=` |
+| Select | `==` `!=` `in` `not in` `is` |
+| Link, Dynamic Link | `==` `!=` `like` `not like` `in` `not in` `is` |
+| Check | `==` (`"Yes"` / `"No"`) |
+| Date, Datetime | `==` `!=` `is` `<` `>` `<=` `>=` `between` |
+| Rating | `==` `!=` `is` `<` `>` `<=` `>=` |
+| any `Ticket` field, triggers only | plus `changed` `not_changed` `changed_from` `changed_to` `not_changed_from` `not_changed_to` |
+
+### 1.4 `Ticket` keys
+
+Plain keys: any `HD Ticket` fieldname, except system fields (`name`, `creation`, `modified`, `modified_by`,
+`owner`, `docstatus`, `idx`, `parent*`) and names starting with `_`. The `hdx_` fields are plain keys:
+`hdx_status_changed_on`, `hdx_satisfaction_offered` (Check: `"Yes"` / `"No"`), `hdx_created_pass_pending`,
+`hdx_solved_on`, `hdx_direct_closed_on`.
+
+Virtual keys:
+
+| Key | Value | Operators | Meaning |
+|---|---|---|---|
+| `_ticket_event` | `created` / `updated` | `is` | which pass is running (triggers only) |
+| `_assignee` | user id or email, or a sentinel (1.7); for `is`: `set` / `not set` | triggers: `is` `==` `!=` and the six change operators; automations: `is` `==` `!=` | evaluated on Helpdesk's `_assign` (a list): `==` = the user is one of the assignees |
+| `_tags` | comma-separated tag names | `in`, `not in` | `in` = any listed tag is on the ticket; `not in` = none is |
+| `_comment` | `added`, `set`, `not set` (automations: `set` / `not set`) | `is` | `added` = this pass was started by a new comment |
+| `_comment_text` | text | `like`, `not like` | the comment that started the pass (triggers only) |
+| `_communication` | `added`, `received`, `sent`, `set`, `not set` (automations: `set` / `not set`) | `is` | `added`/`received`/`sent` = this pass was started by an email in that direction; `set` = the ticket has at least 2 emails |
+| `_communication_text` | text | `like`, `not like` | the email that started the pass (triggers only) |
+| `_ticket_received_on` | address | `like`, `not like` | recipients of the ticket's first received email (triggers only) |
+| `_communication_received_on` | address | `like`, `not like` | recipients of the received email that started the pass (triggers only) |
+| `_hours_since_created` | hours | `==` `<` `>` `<=` `>=` | automations |
+| `_hours_since_update` | hours | same | on `modified` |
+| `_hours_since_requester_update` | hours | same | on `last_customer_response` |
+| `_hours_since_assignee_update` | hours | same | on `last_agent_response` |
+| `_hours_since_status_<S>` | hours | same | ticket is in status `<S>` and that many hours have passed since `hdx_status_changed_on`. `<S>` is the status name with every character outside `[A-Za-z0-9_]` replaced by `_` |
+
+Hours `==` means "within the hour that ends N hours ago" (the runner runs hourly).
+
+**Assignment is Helpdesk's own:** `_assign` + `ToDo` through `frappe.desk.form.assign_to`, several assignees
+allowed. No single-agent field, no one-assignee, team-membership or takeover checks.
+
+**The assignee key is `_assignee`** in conditions, actions and macros; it is evaluated on `_assign`.
+
+### 1.5 `Requester` keys
+
+| Key | Meaning |
+|---|---|
+| any `HD Customer` fieldname (`customer_name`, `domain`, …) | read from the ticket's `customer`; false when the ticket has none. No change operators |
+| `contact.<fieldname>` | read from the ticket's `contact`. Prefixed because `email_id` and `mobile_no` exist on both doctypes |
+
+### 1.6 `Current User` keys
+
+`["Current User","_current_user",op,value]`; an empty field (`["Current User","",op,value]`) is accepted too.
+Operators `==`, `!=`. Value `(agent)`, `(end-user)` or a user id. Triggers only.
+
+### 1.7 Sentinels (exact strings)
+
+| Where | Sentinels |
+|---|---|
+| `_assignee` condition, triggers | `(requester)`, `(current-user)` (hyphen), `(agent)`, `(end-user)` |
+| `_assignee` condition, automations | `(requester)` |
+| `Current User` condition | `(agent)`, `(end-user)` |
+| `_assignee` action | `(current_user)` (underscore), `(requester)`; `-` or `""` = unassign |
+| macro `_assignee` | `@me` |
+| `Notify By` / `user_email` value | `Requester`, `Requester CC` (or `Requester CCs`), `Assigned Agent`, `Current User`, `All Agents`, or an email |
+| `Notify By` / `team_email` value | `_assigned_team` (singular), or an `HD Team` name |
+
+### 1.8 `AI Triage` keys (registered by `ai_triage`)
+
+Field = the `HDX Ticket Triage` fieldname: `status`, `intent`, `sub_intent`, `sentiment`, `language`, `priority`,
+`summary`, `confidence_intent`, `confidence_sentiment`, `confidence_language`. Operators by fieldtype as in 1.3.
+No triage row = false. Not offered: `ticket`, `model`, `triaged_at`, `tokens_in`, `tokens_out`, `raw_response`,
+`error`.
+
+
+## 2. Actions
+
+Action rows: `{"category", "sub_category", "value", "subject", "message"}`, run in row order.
+
+| category | sub_category | value | subject / message | Effect |
+|---|---|---|---|---|
+| `Ticket` | `_add_tags` | comma-separated tags | | add tags (creates missing `Tag` records) |
+| `Ticket` | `_remove_tags` | comma-separated tags | | remove tags, case-insensitive |
+| `Ticket` | `_assignee` | user / email, `(current_user)`, `(requester)`, `-`, `""` | | set the assignee: `assign_to.clear`, then `assign_to.add` for this user (stock ToDo and notification); `-` / `""` = `assign_to.clear` |
+| `Ticket` | `_add_comment` | | message (Jinja) | internal comment; skipped if it renders empty |
+| `Ticket` | `_autoreply` | | message (Jinja); subject is always `Re: <ticket subject>` | email to the requester |
+| `Ticket` | any `HD Ticket` fieldname | raw value (Check `1`/`0`, option, link name, date) | | set the field |
+| `Requester` | any `HD Customer` fieldname | raw value | | set the field on the ticket's customer |
+| `Requester` | `contact.<fieldname>` | raw value | | set the field on the ticket's contact |
+| `Notify By` | `user_email` (also when empty) | recipient (1.7) | subject (Jinja; default `Update on Ticket <name>`), message (Jinja) | email + Communication |
+| `Notify By` | `team_email` | `_assigned_team` or a team | same | email to all team members |
+| `AI Triage` | triage fieldname | raw value | | set the field on the triage row (registered by `ai_triage`) |
+
+Fields actions may not set: `customer`, `_assign` (use `_assignee`), `hdx_solved_on`, `hdx_direct_closed_on`,
+`hdx_status_changed_on`, `hdx_created_pass_pending`. Triage: `ticket`,
+`raw_response`, `tokens_in`, `tokens_out`, `model`, `triaged_at`, `error`.
+
+Triggers: category order, then trigger order; each trigger fires at most once per save; up to 20 passes, stopping
+after the first pass in which nothing fired.
+
+### 2.1 Jinja (subject, message, macro response)
+
+Sandboxed (no Frappe globals); undefined values render as empty. Variables: `ticket` (every HD Ticket field,
+including earlier changes in the same run), `customer` (the HD Customer, all fields), `requester` and
+`current_user` (User: `first_name`, `last_name`, `middle_name`, `full_name`, `username`, `email`, `mobile_no`,
+`phone`, `gender`, `language`, `time_zone`, `name`).
+
+## 3. Macros
+
+Macro action rows `{field, value}`, one row per field:
+
+| field | value |
+|---|---|
+| any `HD Ticket` field except the protected list below, `customer` and layout/table/attach types | Select: an option; Check: `0`/`1`; Date/Datetime: parseable; numbers; Link: existing record |
+| `_assignee` | one or more users: user id, comma-separated users, JSON list, or `@me` (whoever applies the macro). Applied after the ticket save with `assign_to.clear` + `assign_to.add` for each user. Only check: each user exists |
+| `_add_tags`, `_remove_tags`, `_set_tags` | comma-separated tags |
+| `_add_follower` | a user |
+| `_triage__<field>` | a field of the ticket's `HDX Ticket Triage` row (AI triage on) |
+
+Protected (never set by a macro): SLA and response-time fields, feedback fields, `hdx_satisfaction_offered`,
+`hdx_status_changed_on`, `hdx_solved_on`, `hdx_direct_closed_on`, `hdx_created_pass_pending`, `_assign`,
+`status_category`, merge and split fields, `via_customer_portal`, `template`, `key`.
+
+Response: when `has_response`, `response` (Jinja, 2.1) is sent as a reply (`Communication`) or an internal
+comment (`Comment`), with copies of the macro's attachments.
+
+## 4. Views
+
+| Item | Encoding |
+|---|---|
+| Team restriction | `HD View.hdx_team_restricted` = 1 and rows in `HD View.hdx_teams` (`HDX View Team.team`) |
+| Disabled | `HD View.hdx_disabled` = 1 |
+| Assigned to me | stock: `{"_assign": ["like", "%@me%"]}` (list form `["_assign","like","%@me%"]`). `@agent` is dropped |
+| Unassigned | `{"_assign": ["is", "not set"]}` |
+| Triage filter keys | `_triage__<field>` (e.g. `_triage__intent`); `status` and `priority` would clash with HD Ticket fields |
+
+## 5. Hooks
+
+All are read with `frappe.get_hooks(key)` (installed-apps order, HDX first), resolved once per request or job
+and cached on `frappe.local`. `ai_triage`'s callables return nothing while `HDX Settings.ai_enabled` is off.
+
+```python
+# Conditions: one entry per category. Core registers Ticket, Requester, Current User the same way.
+hdx_rule_conditions = ["my_app.rules.get_conditions"]
+def get_conditions() -> list[dict]:
+    return [{
+        "category": "AI Triage",                 # leaf[0]; unique; core categories cannot be replaced
+        "label": "AI Triage",
+        "contexts": ("trigger", "automation"),
+        "fields": "my_app.rules.fields",         # () -> [{fieldname, label, fieldtype, options}] for the editor
+        "evaluate": "my_app.rules.evaluate",     # (ticket, field, operator, value, ctx) -> bool
+        "sql": "my_app.rules.sql",               # optional, automations: (field, operator, value, Ticket)
+    }]                                           #   -> SqlPart(criterion, joins) | None (None = check in Python)
+
+# Actions: one entry per category. Core owns Ticket, Requester, Notify By.
+hdx_rule_actions = ["my_app.rules.get_actions"]
+def get_actions() -> list[dict]:
+    return [{"category": "AI Triage", "label": "AI Triage", "contexts": ("trigger", "automation"),
+             "fields": "my_app.rules.action_fields",
+             "validate": "my_app.rules.validate_action",   # optional: (row) -> None, raise to refuse the save
+             "apply": "my_app.rules.apply_action"}]        # (ticket, row, ctx) -> None; may stage writes in ctx.pending
+
+# After rules changed a ticket (once per save or per automation ticket, only when something was written).
+hdx_on_rules_applied = ["my_app.rules.on_rules_applied"]
+def on_rules_applied(ticket, *, source, event, fired, changes, previous) -> None: ...
+#   source "trigger" | "automation"; fired: rule names; changes: {(doctype, name): {field: value}}
+#   (assignee changes under "_assignee"); previous: old values of changed ticket fields. Errors are logged, not raised.
+
+# Hold back the "created" pass. Any True defers it; core sets hdx_created_pass_pending.
+hdx_defer_created_pass = ["my_app.rules.defer_created_pass"]
+def defer_created_pass(ticket) -> bool: ...
+# Release with helpdesk_extended.common.rules_bridge.run_deferred_created_pass(ticket_name, fire=True).
+
+# Extra macro fields under a prefix.
+hdx_macro_fields = ["my_app.rules.get_macro_fields"]
+def get_macro_fields() -> list[dict]:
+    return [{"prefix": "_triage__", "fields": "...", "read_only": {...},
+             "validate": "...",       # (fieldname, value) -> None
+             "apply": "...",          # (ticket, updates) -> None, after the ticket save
+             "current_value": "..."}] # optional, for the preview
+
+# Block a macro. Raise frappe.ValidationError to stop it.
+hdx_macro_before_apply = ["my_app.rules.before_macro_apply"]
+def before_macro_apply(ticket, *, macro=None, field_updates=None, source="macro") -> None: ...
+#   source "macro" | "macro_bulk" | "submit"
+
+# Extra fields in the list filter picker.
+hdx_view_filterable_fields = ["my_app.views.filterable_fields"]
+def filterable_fields(doctype, show_customer_portal_fields=False) -> list[dict]: ...
+#   [{fieldname, fieldtype, label, options}]; a fieldname already present is skipped (stock wins)
+
+# Filter keys that live on another doctype linked to the ticket.
+hdx_view_filter_resolvers = ["my_app.views.filter_resolvers"]
+def filter_resolvers(doctype) -> list[dict]: ...
+#   [{"keys": {"_triage__intent": "intent", ...}, "source_doctype": "HDX Ticket Triage", "link_field": "ticket"}]
+#   HDX replaces those keys with name IN (SELECT link_field FROM source WHERE ...) in lists, counts and navigation.
+```
+
+`ai_triage` also needs to call back into rules (replay the held "created" pass, run an "updated" pass when a
+triage row changes) without importing `rules`. `common/rules_bridge.py` provides `run_deferred_created_pass`,
+`run_updated_pass`, `claim_created_pass` and `is_created_pass_pending`; `rules` fills them in.
+
+## Contributing
 
 This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
 
@@ -28,6 +337,6 @@ Pre-commit is configured to use the following tools for checking and formatting 
 - prettier
 - pyupgrade
 
-### License
+## License
 
 agpl-3.0
