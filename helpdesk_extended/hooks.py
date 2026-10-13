@@ -130,11 +130,13 @@ before_uninstall = "helpdesk_extended.install.before_uninstall"
 permission_query_conditions = {
 	"HD View": "helpdesk_extended.views.permissions.permission_query",
 	"HDX Macro": "helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro.permission_query",
+	"HDX Ticket Triage": "helpdesk_extended.ai_triage.permissions.permission_query",
 }
 
 has_permission = {
 	"HD View": "helpdesk_extended.views.permissions.has_permission",
 	"HDX Macro": "helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro.has_permission",
+	"HDX Ticket Triage": "helpdesk_extended.ai_triage.permissions.has_permission",
 }
 
 # Document Events
@@ -146,17 +148,29 @@ doc_events = {
 		"validate": "helpdesk_extended.views.permissions.validate",
 	},
 	# Rules (helpdesk_extended.rules.triggers): what starts a trigger run, and the status timestamps.
+	# AI triage (helpdesk_extended.ai_triage.gate): the triage row and job, and the agent freeze while a
+	# held "created" pass waits for triage. Its handlers return at once while AI triage is off.
 	"HD Ticket": {
-		"before_validate": "helpdesk_extended.rules.status.before_validate",
-		"after_insert": "helpdesk_extended.rules.triggers.ticket_after_insert",
+		"before_insert": "helpdesk_extended.ai_triage.gate.ticket_before_insert",
+		"before_validate": [
+			"helpdesk_extended.rules.status.before_validate",
+			"helpdesk_extended.ai_triage.gate.ticket_before_validate",
+		],
+		"after_insert": [
+			"helpdesk_extended.rules.triggers.ticket_after_insert",
+			"helpdesk_extended.ai_triage.gate.ticket_after_insert",
+		],
 		"on_update": "helpdesk_extended.rules.triggers.ticket_on_update",
+		"on_trash": "helpdesk_extended.ai_triage.gate.ticket_on_trash",
 	},
 	"Communication": {
+		"validate": "helpdesk_extended.ai_triage.gate.communication_validate",
 		"before_insert": "helpdesk_extended.rules.triggers.communication_before_insert",
 		"after_insert": "helpdesk_extended.rules.triggers.communication_after_insert",
 		"on_update": "helpdesk_extended.rules.triggers.communication_on_update",
 	},
 	"HD Ticket Comment": {
+		"before_insert": "helpdesk_extended.ai_triage.gate.comment_before_insert",
 		"after_insert": "helpdesk_extended.rules.triggers.comment_after_insert",
 	},
 	"Tag Link": {
@@ -174,6 +188,9 @@ doc_events = {
 scheduler_events = {
 	"hourly_long": [
 		"helpdesk_extended.rules.automation.execute",
+	],
+	"daily": [
+		"helpdesk_extended.ai_triage.gate.release_expired_passes",
 	],
 }
 
@@ -272,5 +289,11 @@ export_python_type_annotations = True
 # ignore_translatable_strings_from = []
 
 # Registries (helpdesk_extended.common.registry); client apps add entries under the same keys.
-hdx_view_filterable_fields = []
-hdx_view_filter_resolvers = []
+# AI triage registers into each; its callables return nothing while AI triage is off.
+hdx_view_filterable_fields = ["helpdesk_extended.ai_triage.views.filterable_fields"]
+hdx_view_filter_resolvers = ["helpdesk_extended.ai_triage.views.filter_resolvers"]
+hdx_rule_conditions = ["helpdesk_extended.ai_triage.rules.get_conditions"]
+hdx_rule_actions = ["helpdesk_extended.ai_triage.rules.get_actions"]
+hdx_defer_created_pass = ["helpdesk_extended.ai_triage.gate.defer_created_pass"]
+hdx_macro_fields = ["helpdesk_extended.ai_triage.macros.get_macro_fields"]
+hdx_macro_before_apply = ["helpdesk_extended.ai_triage.macros.before_apply"]

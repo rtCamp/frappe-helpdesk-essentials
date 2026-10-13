@@ -22,6 +22,8 @@ declare module "vue-router" {
     parent?: string;
     /** Helpdesk Extended: the doctype the user must be able to read to open the page. */
     requiresDocPerm?: string;
+    /** Helpdesk Extended: open only while AI triage is on. */
+    requiresAI?: boolean;
   }
 }
 
@@ -190,6 +192,74 @@ const portalRoutes = [
     },
   },
   {
+    path: "/intent",
+    name: "IntentList",
+    component: () => import("@/pages/ai_triage/IntentList.vue"),
+    meta: {
+      requiresDocPerm: "HDX Triage Intent",
+      requiresAI: true,
+    },
+  },
+  {
+    path: "/intent/:intentId",
+    name: "IntentDetail",
+    component: () => import("@/pages/ai_triage/IntentDetail.vue"),
+    props: true,
+    meta: {
+      parent: "IntentList",
+      requiresDocPerm: "HDX Triage Intent",
+      requiresAI: true,
+    },
+  },
+  {
+    path: "/sub-intent",
+    name: "SubIntentList",
+    component: () => import("@/pages/ai_triage/SubIntentList.vue"),
+    meta: {
+      requiresDocPerm: "HDX Triage Sub Intent",
+      requiresAI: true,
+    },
+  },
+  {
+    path: "/sub-intent/:subIntentId",
+    name: "SubIntentDetail",
+    component: () => import("@/pages/ai_triage/SubIntentDetail.vue"),
+    props: true,
+    meta: {
+      parent: "SubIntentList",
+      requiresDocPerm: "HDX Triage Sub Intent",
+      requiresAI: true,
+    },
+  },
+  {
+    path: "/sentiment",
+    name: "SentimentList",
+    component: () => import("@/pages/ai_triage/SentimentList.vue"),
+    meta: {
+      requiresDocPerm: "HDX Triage Sentiment",
+      requiresAI: true,
+    },
+  },
+  {
+    path: "/sentiment/:sentimentId",
+    name: "SentimentDetail",
+    component: () => import("@/pages/ai_triage/SentimentDetail.vue"),
+    props: true,
+    meta: {
+      parent: "SentimentList",
+      requiresDocPerm: "HDX Triage Sentiment",
+      requiresAI: true,
+    },
+  },
+  {
+    path: "/extended-settings",
+    name: "HDXSettings",
+    component: () => import("@/pages/HDXSettings.vue"),
+    meta: {
+      requiresDocPerm: "HDX Settings",
+    },
+  },
+  {
     path: "/call-logs",
     name: "CallLogs",
     component: () => import("@/pages/call-logs/CallLogs.vue"),
@@ -307,7 +377,10 @@ router.beforeEach(async (to, _, next) => {
       (redirectURL ? `?redirect-to=/helpdesk${redirectURL}` : "/helpdesk");
   } else if (!to.meta.public && !authStore.hasDeskAccess) {
     next({ name: "TicketsCustomer" });
-  } else if (to.meta.requiresDocPerm && !(await canOpenHdxPage(to.meta.requiresDocPerm))) {
+  } else if (
+    to.meta.requiresDocPerm &&
+    !(await canOpenHdxPage(to.meta.requiresDocPerm, to.meta.requiresAI))
+  ) {
     next({ name: "TicketsAgent" });
   } else if (to.name === "TicketAgent" && !authStore.isAgent) {
     const ticketId = to.params.ticketId;
@@ -320,10 +393,10 @@ router.beforeEach(async (to, _, next) => {
   }
 });
 
-async function canOpenHdxPage(doctype: string): Promise<boolean> {
+async function canOpenHdxPage(doctype: string, requiresAI = false): Promise<boolean> {
   const hdx = useHdxPermissions();
   await hdx.init();
-  return hdx.canRead(doctype);
+  return hdx.canRead(doctype) && (!requiresAI || hdx.perms.ai_enabled);
 }
 
 router.afterEach(async (to) => {

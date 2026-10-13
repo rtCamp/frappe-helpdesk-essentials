@@ -637,7 +637,9 @@ def tag_link_changed(doc, method=None):
 	Stock's tag removal deletes Tag Link rows with frappe.db.delete, which runs no on_trash; only removals
 	through Document.delete reach here.
 	"""
-	if doc.document_type != "HD Ticket" or _skip_ticket(doc.document_name):
+	if doc.document_type != "HD Ticket" or frappe.flags.get("hdx_syncing_tag_links"):
+		return
+	if _skip_ticket(doc.document_name):
 		return
 	process_triggers(frappe.get_doc("HD Ticket", doc.document_name), event="updated")
 

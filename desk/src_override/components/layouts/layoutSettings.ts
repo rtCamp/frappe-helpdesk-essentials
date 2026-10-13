@@ -1,4 +1,4 @@
-// Overrides helpdesk desk/src/components/layouts/layoutSettings.ts: adds the Helpdesk Extended sidebar options.
+// Overrides helpdesk desk/src/components/layouts/layoutSettings.ts: adds the Helpdesk Extended sidebar options (Automation and AI Triage sections).
 import { ref } from "vue";
 import LucideBookOpen from "~icons/lucide/book-open";
 import LucideUsers from "~icons/lucide/users";
@@ -11,6 +11,10 @@ import { __ } from "@/translation";
 import LucideRoute from "~icons/lucide/route";
 import LucideRotateCw from "~icons/lucide/rotate-cw";
 import LucideZap from "~icons/lucide/zap";
+import LucideSettings from "~icons/lucide/settings";
+import LucideBrain from "~icons/lucide/brain";
+import LucideGitBranch from "~icons/lucide/git-branch";
+import LucideSmile from "~icons/lucide/smile";
 
 /**
  * Shared rather than local to Sidebar.vue: the command palette opens it too, and
@@ -74,4 +78,12 @@ export const hdxSidebarOptions = [
   { label: __("Triggers"), icon: LucideRoute, to: "TriggerList", doctype: "HDX Trigger" },
   { label: __("Automations"), icon: LucideRotateCw, to: "Automations", doctype: "HDX Automation" },
   { label: __("Macros"), icon: LucideZap, to: "MacrosPage", doctype: "HDX Macro" },
+  { label: __("Extended Settings"), icon: LucideSettings, to: "HDXSettings", doctype: "HDX Settings" },
+];
+
+// Helpdesk Extended: the sidebar's AI Triage section, shown while AI triage is on.
+export const hdxTriageOptions = [
+  { label: __("Intent"), icon: LucideBrain, to: "IntentList", doctype: "HDX Triage Intent" },
+  { label: __("Sub Intent"), icon: LucideGitBranch, to: "SubIntentList", doctype: "HDX Triage Sub Intent" },
+  { label: __("Sentiment"), icon: LucideSmile, to: "SentimentList", doctype: "HDX Triage Sentiment" },
 ];

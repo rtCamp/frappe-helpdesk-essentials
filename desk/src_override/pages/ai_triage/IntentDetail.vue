@@ -1,0 +1,262 @@
+<!-- New file (no stock equivalent): AI triage intent page. -->
+<template>
+  <div class="flex flex-col h-full">
+    <LayoutHeader>
+      <template #left-header>
+        <Breadcrumbs
+          :items="[
+            { label: __('Intent'), route: { name: 'IntentList' } },
+            { label: currentIntentId, route: { name: 'IntentDetail' } },
+          ]"
+        />
+      </template>
+      <template #right-header>
+        <GenericNavigation
+          doctype="HDX Triage Intent"
+          :current-id="currentIntentId"
+          route-name="IntentDetail"
+          id-param="intentId"
+        />
+      </template>
+    </LayoutHeader>
+
+    <div v-if="docWithMeta.data || docWithMeta.loading" class="flex flex-1 overflow-hidden">
+      <div class="flex-1 overflow-hidden">
+        <Tabs
+          v-model="tabIndex"
+          :tabs="pageTabs"
+          class="flex flex-col h-full [&_[role='tab']]:px-0 [&_[role='tablist']]:px-5 [&_[role='tablist']]:gap-7.5"
+        >
+          <template #tab-panel="{ tab }: { tab: any }">
+            <div class="flex-1 overflow-y-auto px-5 pb-5">
+              <!-- Data tab -->
+              <div v-if="tab.label === __('Detail')" class="mt-4 flex flex-col gap-4">
+                <div class="flex items-center justify-end">
+                  <div v-if="canWrite" class="flex items-center gap-2">
+                    <Button
+                      v-if="isDirty"
+                      :label="__('Discard')"
+                      variant="subtle"
+                      size="sm"
+                      @click="cancelEdit"
+                    />
+                    <Button
+                      :label="__('Save')"
+                      variant="solid"
+                      size="sm"
+                      :disabled="!isDirty"
+                      @click="() => formViewRef?.submitForm()"
+                    />
+                  </div>
+                </div>
+
+                <div v-if="docWithMeta.loading" class="flex justify-center mt-10">
+                  <LoadingIndicator :scale="5" />
+                </div>
+                <div v-else-if="formViewTabs">
+                  <FormView
+                    ref="formViewRef"
+                    :docname="currentIntentId"
+                    doctype="HDX Triage Intent"
+                    :tabs="formViewTabs"
+                    :read-only="!canWrite"
+                    :field-config="fieldConfig"
+                    :mutate-data="() => docWithMeta.reload()"
+                    @change="onFormChange"
+                    @submit="onFormSubmit"
+                  />
+                </div>
+              </div>
+
+              <!-- Activity tab -->
+              <div v-else-if="tab.label === __('Activity')" class="mt-4 flex flex-col gap-4">
+                <h2 class="text-lg font-semibold text-ink-gray-8">
+                  {{ __("Activity") }}
+                </h2>
+
+                <div v-if="history.loading" class="flex justify-center mt-10">
+                  <LoadingIndicator :scale="5" />
+                </div>
+                <div v-else-if="!history.data?.length" class="text-ink-gray-4 text-center mt-10 text-sm">
+                  {{ __("No activity found") }}
+                </div>
+                <div v-for="activity in history.data" v-else :key="activity.creation" class="px-2">
+                  <HistoryBox :activity="activity" />
+                </div>
+              </div>
+            </div>
+          </template>
+        </Tabs>
+      </div>
+
+      <DocSidebar
+        v-if="docWithMeta.data && docMeta?.creation"
+        doctype="HDX Triage Intent"
+        :doc-name="currentIntentId"
+        :owner="docMeta.owner || ''"
+        :creation="docMeta.creation || ''"
+        :modified="docMeta.modified || ''"
+        :read-only="!canWrite"
+      />
+    </div>
+
+    <div v-else class="flex items-center justify-center h-full">
+      <LoadingIndicator :scale="10" />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, watch } from "vue";
+import { LayoutHeader } from "@/components";
+import GenericNavigation from "@/components/GenericNavigation.vue";
+import HistoryBox from "@/components/HistoryBox.vue";
+import DocSidebar from "@/components/DocSidebar.vue";
+import { FormView } from "@/components/form-view";
+import type { FieldConfigType } from "@/components/form-view/types";
+import { __ } from "@/translation";
+import {
+  Breadcrumbs,
+  Button,
+  call,
+  createResource,
+  LoadingIndicator,
+  Tabs,
+  toast,
+} from "frappe-ui";
+import { useHdxPermissions } from "@/stores/hdxPermissions";
+import { HDX_DOCTYPES } from "@/utils/hdxConstants";
+import { parseFrappeErrorMsg } from "@/utils/frappeError";
+
+const props = defineProps<{ intentId: string }>();
+const { perms } = useHdxPermissions();
+const canWrite = computed(() => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false);
+const currentIntentId = ref(decodeURIComponent(props.intentId));
+const tabIndex = ref(0);
+const isDirty = ref(false);
+const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
+
+/**
+ * Fetch the document together with all field metadata and current values,
+ * organised into tabs — returned by get_doc_with_meta.
+ * The response shape is: { message: { tabs: Record<string, Field[]> } }
+ */
+const docWithMeta = createResource({
+  url: "helpdesk_extended.common.api.get_doc_with_meta",
+  params: { doctype: "HDX Triage Intent", docname: currentIntentId.value },
+  auto: true,
+  onSuccess() {
+    isDirty.value = false;
+  },
+});
+
+const history = createResource({
+  url: "helpdesk_extended.common.api.get_doc_history",
+  params: { doctype: "HDX Triage Intent", docname: currentIntentId.value },
+  auto: true,
+});
+
+watch(() => props.intentId, (newId) => {
+  currentIntentId.value = decodeURIComponent(newId);
+  docWithMeta.update({ params: { doctype: "HDX Triage Intent", docname: currentIntentId.value } });
+  docWithMeta.reload();
+  history.update({ params: { doctype: "HDX Triage Intent", docname: currentIntentId.value } });
+  history.reload();
+  isDirty.value = false;
+  tabIndex.value = 0;
+});
+
+/** Tabs fed directly from the API response — keys become tab names */
+const formViewTabs = computed(() => {
+  const tabs = docWithMeta.data?.tabs;
+  if (!tabs) return null;
+
+  const firstTabKey = Object.keys(tabs)[0];
+
+  return {
+    ...tabs,
+    [firstTabKey]: [
+  { label: null, fieldname: "_col_break_1", fieldtype: "Column Break" },
+  ...(tabs[firstTabKey] || []).filter(f => f.fieldname !== "description"),
+  { label: null, fieldname: "_sec_break_1", fieldtype: "Section Break" },
+  ...(tabs[firstTabKey] || []).filter(f => f.fieldname === "description"),
+],
+  };
+});
+
+
+/**
+ * The API puts doc.creation / doc.modified on every field_info entry.
+ * owner comes from the "owner" field's value in the fields list.
+ * Extract both for the sidebar.
+ */
+const docMeta = computed(() => {
+  const tabs = docWithMeta.data?.tabs;
+  if (!tabs) return null;
+  let creation = "";
+  let modified = "";
+  let owner = "";
+  for (const fields of Object.values(tabs) as Record<string, unknown>[][]) {
+    for (const f of fields || []) {
+      const field = f as Record<string, unknown>;
+      if (!creation && field.creation) creation = String(field.creation);
+      if (!modified && field.modified) modified = String(field.modified);
+      if (!owner && field.fieldname === "owner") owner = String(field.value || "");
+      if (creation && modified && owner) break;
+    }
+    if (creation && modified && owner) break;
+  }
+  return { creation, modified, owner };
+});
+
+/** Page-level tabs (Data + Activity) for the outer Tabs component */
+const pageTabs = computed(() => [
+  { label: __("Detail"), name: "data" },
+  { label: __("Activity"), name: "activity" },
+]);
+
+/** Hide system fields and make name read-only */
+const fieldConfig = computed<FieldConfigType>(() => ({
+  creation: { hidden: true },
+  modified: { hidden: true },
+  modified_by: { hidden: true },
+  owner: { hidden: true },
+  docstatus: { hidden: true },
+  idx: { hidden: true },
+  name: { readOnly: true },
+}));
+
+const onFormChange = (values: Record<string, unknown> | null) => {
+  isDirty.value = !!values;
+};
+
+const onFormSubmit = async (diff: Record<string, unknown>) => {
+  await persist(diff);
+};
+
+const cancelEdit = () => {
+  formViewRef.value?.resetForm();
+  isDirty.value = false;
+};
+
+async function persist(diff: Record<string, unknown>) {
+  try {
+    const { ...fieldUpdates } = diff;
+
+    if (Object.keys(fieldUpdates).length > 0) {
+      await call("frappe.client.set_value", {
+        doctype: "HDX Triage Intent",
+        name: currentIntentId.value,
+        fieldname: fieldUpdates,
+      });
+    }
+
+    isDirty.value = false;
+    toast.success(__("Intent saved"));
+    await docWithMeta.reload();
+    history.reload();
+  } catch (err: unknown) {
+    toast.error(parseFrappeErrorMsg(err));
+  }
+}
+</script>

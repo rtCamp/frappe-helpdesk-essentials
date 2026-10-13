@@ -3,20 +3,32 @@
 Triggers, automations, macros, team-restricted views and AI triage for [Frappe Helpdesk](https://github.com/frappe/helpdesk).
 The app adds these features and serves Helpdesk's agent UI at `/helpdesk` with them built in.
 
-**Status:** views are done (team-restricted and disabled views, the Settings > Views editor). Triggers,
-automations, macros and AI triage come next; their data model is already in place.
+**Status:** 0.1.0. All five features are in place and tested: triggers and trigger categories, hourly
+automations, macros, team-restricted and disabled views, and AI triage.
 
 ## Requirements
 
-- Frappe v16 and Helpdesk **v1.29.0**. The UI is built from that version's source; another Helpdesk
-  version needs the UI overrides re-checked (see "UI" below).
+- Frappe v16 (tested on 16.30.0), Helpdesk **v1.29.0** and Python 3.14. The UI is built from that Helpdesk
+  version's source; another version needs the UI overrides re-checked (see "UI" below).
+- Node and yarn to build the UI.
+- The bench's scheduler (hourly automations, the daily triage sweep) and a worker on the `long` queue
+  (AI triage jobs, bulk macro apply).
 
 ## Install
 
 ```bash
 bench get-app <repository URL> --branch develop
 bench --site <site> install-app helpdesk_extended
+bench build --app helpdesk_extended   # or: cd apps/helpdesk_extended && yarn build
+bench restart
 ```
+
+Then, as a System Manager or Agent Manager:
+
+1. **Extended Settings** (sidebar, Automation section): automations run hourly while
+   "Automations Enabled" is on. AI triage stays off until you set a provider and switch it on.
+2. **Triggers, Automations, Macros**: create rules.
+3. **Settings > Views**: restrict views to teams, or disable them.
 
 Install the app before loading a large number of tickets: it adds five columns and indexes to
 `HD Ticket`, and altering a table with millions of rows is slow.
@@ -29,7 +41,7 @@ What install adds to Helpdesk's own doctypes:
 | `HD View` | `hdx_team_restricted`, `hdx_teams` (Table of `HDX View Team`), `hdx_disabled` |
 
 Indexes: `HD Ticket (status, hdx_status_changed_on)`, `HD Ticket (status, modified)`,
-`ToDo (reference_type, allocated_to, status)`, `HD View (user)`, `HD Team Member (user)`.
+`ToDo (reference_type, allocated_to, status)`, `User (email)`, `HD View (user)`, `HD Team Member (user)`.
 
 Uninstalling drops these fields, columns and indexes again, along with the app's own doctypes.
 
@@ -65,6 +77,35 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
 - **Hourly automations** run from `scheduler_events.hourly_long` while `HDX Settings.automations_enabled`
   is on.
 
+## AI triage
+
+Off by default (`HDX Settings.ai_enabled`). While it is off nothing registers into rules, macros or views, no
+triage row is created and no model is called.
+
+- **Provider:** an OpenAI-compatible `/chat/completions` endpoint (OpenAI, vLLM, Ollama, LiteLLM, …) or Azure
+  OpenAI (`model` is the deployment). The model answers in a strict JSON schema; intents, sub-intents and
+  sentiments are enums of the enabled records. The prompt is `prompt_template`, or a neutral default.
+- **Intents and sub-intents** are named by their title, or by an explicit key (inserted with
+  `flags.name_set`); the model always sees titles, which are mapped back to names.
+- **New tickets** (`auto_triage_on_create`) get a Pending `HDX Ticket Triage` row and one job on the `long`
+  queue (deduplicated per ticket). The ticket page shows the result in a sidebar panel, editable, with
+  **Re Triage** in the actions menu; `hdx:triage_complete` refreshes open pages.
+- **Rules wait for triage** with `require_triage_before_triggers`: the ticket's "created" trigger pass is held
+  until triage settles, so "AI Triage" conditions can match on creation. Meanwhile agents cannot save the ticket,
+  reply, comment or apply macros, for at most `lock_timeout_minutes` after creation. A pass released after that
+  timeout is claimed but not run, and a daily sweep releases passes whose job was lost, so the ticket is not kept
+  out of hourly automations. `block_macros_while_pending` also blocks macros while a re-triage is pending.
+- **Rules:** the "AI Triage" condition category reads the triage row (hourly automations push it into SQL); the
+  action category sets triage fields. **Macros:** `_triage__<field>` actions. **Views:** `_triage__<field>`
+  filters (status, intent, sub_intent, sentiment, language, priority, summary).
+- **Read-only fields** (never set by rules, macros or the panel): ticket, status, model, triaged_at, tokens,
+  raw_response, error and the confidences.
+- **Permissions:** triage rows are for agents, and a row is readable or writable when its ticket is.
+- **Ticket page:** the triage panel and Re Triage are on the desktop and mobile ticket pages; intents and
+  sub-intents are picked and shown by title.
+- **Pages:** Intent, Sub Intent and Sentiment lists in the sidebar's AI Triage section (while AI triage is on),
+  and Extended Settings for all of the above.
+
 ## Assignment
 
 The app uses Helpdesk's own assignment everywhere: `_assign` and `ToDo` through
@@ -86,11 +127,35 @@ The build needs Helpdesk's own build on the bench (icons come from `/assets/help
 and `apps/frappe/ui`. Each file in `desk/src_override` starts with a comment naming the stock file it
 replaces; re-check those files when Helpdesk is upgraded.
 
+### Upgrading Helpdesk
+
+The UI overrides start from Helpdesk v1.29.0's own files. After a Helpdesk upgrade, diff each overridden
+file against its new stock version and carry the change over before building:
+
+| Override (in `desk/src_override`) | Adds |
+|---|---|
+| `router/index.ts` | the app's routes and their access check |
+| `components/layouts/AppSidebar.vue`, `layoutSettings.ts` | the Automation and AI Triage sections |
+| `components/ListViewBuilder.vue`, `ListRows.vue` | who may save a view; row labels, quick filters |
+| `components/ViewModal.vue`, `composables/useView.ts`, `components/Settings/settingsModal.ts` | team views; Settings > Views |
+| `components/CommunicationArea.vue`, `pages/ticket/Tickets.vue` | Apply Macro, bulk Apply Macro |
+| `pages/ticket/TicketAgent.vue`, `components/ticket-agent/TicketDetailsTab.vue`, `TicketHeader.vue` | the triage panel, Re Triage, the triage banner |
+| `pages/ticket/MobileTicketAgent.vue` | the same on the mobile ticket page |
+| `components/EmailContent.vue` | the email stylesheet path under this app's assets |
+
+Every other file there is new and has no stock counterpart.
+
+## Known limitations
+
+- A "created" trigger cannot match on tags: Helpdesk tickets get tags only after they are created.
+
 ## Tests
 
 ```bash
 bench --site <test site> run-tests --app helpdesk_extended
 ```
+
+The site needs `allow_tests`. AI triage tests mock the provider and make no network calls.
 
 # Rules, macros and views: the data contract
 

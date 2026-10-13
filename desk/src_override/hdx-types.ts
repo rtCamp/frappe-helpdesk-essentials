@@ -33,3 +33,15 @@ export interface MacroPreviewResult {
   response_type?: string;
   attachments?: { name: string; file_name: string; file_url: string }[];
 }
+
+// AI triage: the ticket page provides its triage row, and reload / re-triage actions, to the sidebar and header.
+
+import type { ComputedRef, InjectionKey } from "vue";
+import type { TicketTriageData } from "@/composables/useTicketTriage";
+
+export const HDXTicketTriageSymbol: InjectionKey<ComputedRef<TicketTriageData | null>> =
+  Symbol("HDXTicketTriage");
+
+export const HDXTriageReloadSymbol: InjectionKey<() => void> = Symbol("HDXTriageReload");
+
+export const HDXTriageRetriageSymbol: InjectionKey<() => void> = Symbol("HDXTriageRetriage");

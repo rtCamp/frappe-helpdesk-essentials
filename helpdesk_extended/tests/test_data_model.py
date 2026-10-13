@@ -153,10 +153,20 @@ class TestDataModel(IntegrationTestCase):
 				self.assertEqual(bool(meta.istable), doctype in CHILD_TABLES)
 				self.assertEqual(bool(meta.issingle), doctype == names.SETTINGS)
 
-	def test_intents_are_named_by_title(self):
+	def test_intents_are_named_by_title_unless_named_explicitly(self):
 		for doctype in (names.TRIAGE_INTENT, names.TRIAGE_SUB_INTENT):
 			with self.subTest(doctype=doctype):
-				self.assertEqual(frappe.get_meta(doctype).autoname, "field:title")
+				by_title = frappe.get_doc({"doctype": doctype, "title": "_hdx_test_ Refund request"}).insert()
+				self.assertEqual(by_title.name, "_hdx_test_ Refund request")
+				# Named by an explicit key, titled for people.
+				named = frappe.get_doc(
+					{"doctype": doctype, "name": "_hdx_test_refund_key", "title": "_hdx_test_ Refund"}
+				)
+				named.flags.name_set = True
+				named.insert()
+				self.assertEqual(named.name, "_hdx_test_refund_key")
+				self.assertEqual(frappe.db.get_value(doctype, named.name, "title"), "_hdx_test_ Refund")
+				frappe.db.rollback()
 
 	def test_settings_defaults(self):
 		defaults = {f.fieldname: f.default for f in frappe.get_meta(names.SETTINGS).fields}

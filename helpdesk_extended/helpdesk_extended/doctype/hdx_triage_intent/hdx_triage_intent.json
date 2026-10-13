@@ -2,7 +2,7 @@
  "actions": [],
  "allow_bulk_edit": 1,
  "allow_import": 1,
- "autoname": "field:title",
+ "autoname": "",
  "creation": "2026-10-08 12:00:00.000000",
  "doctype": "DocType",
  "document_type": "Setup",
@@ -40,7 +40,6 @@
  "modified_by": "Administrator",
  "module": "Helpdesk Extended",
  "name": "HDX Triage Intent",
- "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
   {

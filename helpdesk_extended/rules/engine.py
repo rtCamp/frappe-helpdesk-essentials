@@ -466,6 +466,8 @@ def flush_pending(ticket, pending: dict, source: str, event: str | None = None, 
 	if plain_fields:
 		previous = frappe.db.get_value("HD Ticket", ticket.name, plain_fields, as_dict=True) or {}
 
+	from helpdesk_extended.rules.tags import sync_tag_links
+
 	previous_flag = frappe.flags.get("hdx_rules_flushing")
 	frappe.flags.hdx_rules_flushing = True
 	try:
@@ -475,6 +477,8 @@ def flush_pending(ticket, pending: dict, source: str, event: str | None = None, 
 				apply_assignee(ticket, fields.pop(ASSIGNEE_KEY))
 			if fields:
 				frappe.db.set_value(doctype, name, fields, update_modified=True)
+			if "_user_tags" in fields:
+				sync_tag_links(doctype, name, (fields["_user_tags"] or "").split(","))
 	finally:
 		frappe.flags.hdx_rules_flushing = previous_flag
 

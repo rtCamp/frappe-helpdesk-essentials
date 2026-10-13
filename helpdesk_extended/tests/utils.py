@@ -11,6 +11,8 @@ PREFIX = "_hdx_test_"
 REQUESTER = "hdx.requester@example.com"
 
 REQUEST_STATE = (
+	"hdx_triage_inserting",
+	"hdx_triage_inbound",
 	"hdx_trigger_list",
 	"hdx_processed_triggers",
 	"hdx_rules_processing",

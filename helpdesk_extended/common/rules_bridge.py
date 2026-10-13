@@ -38,7 +38,12 @@ def run_deferred_created_pass(ticket_name, *, fire: bool = True) -> bool:
 
 
 def run_updated_pass(ticket_name) -> None:
-	"""Run the ``updated`` trigger pass on a ticket whose related data changed (e.g. its triage row)."""
+	"""Run the ``updated`` trigger pass on a ticket whose related data changed (e.g. its triage row).
+
+	Not while the ticket is being inserted in this request: its "created" pass covers that.
+	"""
 	from helpdesk_extended.rules.triggers import process_triggers
 
+	if str(ticket_name) in (getattr(frappe.local, "hdx_inserted_tickets", None) or ()):
+		return
 	process_triggers(frappe.get_doc("HD Ticket", str(ticket_name)), event="updated")

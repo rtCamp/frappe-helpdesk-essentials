@@ -1,8 +1,8 @@
 """Utility functions for managing HD Ticket tags.
 
-All tag state is stored exclusively in the ``_user_tags`` CSV field on HD Ticket.
-The ``Tag`` master doctype is still used for autocomplete / global tag listing.
-``Tag Link`` records are NOT created or deleted by this module.
+A ticket's tags live in its ``_user_tags`` CSV field, which rules read, and in ``Tag Link`` rows, which stock
+Helpdesk and Frappe use to list and count documents by tag. Every write here keeps both in step
+(``sync_tag_links``). The ``Tag`` master is created as needed.
 """
 
 from __future__ import annotations
@@ -53,12 +53,54 @@ def ensure_tag_master(tag: str, color: str | None = None) -> None:
 	frappe.get_doc(doc).insert(ignore_permissions=True, ignore_if_duplicate=True)
 
 
+def sync_tag_links(doctype, docname, tags: Iterable[str]) -> None:
+	"""Make the doc's ``Tag Link`` rows match ``tags``, as frappe's own ``update_tags`` does.
+
+	Rows written here start no trigger run of their own (``tag_link_changed`` skips them): the caller's
+	``_user_tags`` write is the change rules react to.
+	"""
+	name = parse_doc_name(docname)
+	wanted = {t.strip() for t in tags if t and t.strip()}
+	existing = set(
+		frappe.get_all("Tag Link", filters={"document_type": doctype, "document_name": name}, pluck="tag")
+	)
+	added, removed = wanted - existing, existing - wanted
+	if not (added or removed):
+		return
+
+	previous = frappe.flags.get("hdx_syncing_tag_links")
+	frappe.flags.hdx_syncing_tag_links = True
+	try:
+		title = None
+		for tag in sorted(added):
+			ensure_tag_master(tag)
+			if title is None:
+				title_field = frappe.get_meta(doctype).get_title_field()
+				title = str(frappe.db.get_value(doctype, name, title_field) or "") if title_field else ""
+			frappe.get_doc(
+				{
+					"doctype": "Tag Link",
+					"document_type": doctype,
+					"document_name": name,
+					"title": title,
+					"tag": tag,
+				}
+			).insert(ignore_permissions=True)
+		if removed:
+			frappe.db.delete(
+				"Tag Link",
+				{"document_type": doctype, "document_name": name, "tag": ["in", list(removed)]},
+			)
+	finally:
+		frappe.flags.hdx_syncing_tag_links = previous
+
+
 def add_tags(
 	doctype, docname, tags_value: str, _skip_triggers: bool = False, color: str | None = None
 ) -> None:
 	"""Add tags to a doc without duplicating existing ones.
 
-	Writes to ``_user_tags`` only — no ``Tag Link`` rows are created.
+	Writes ``_user_tags`` and the matching ``Tag Link`` rows.
 	Creates ``Tag`` master records as needed, applying ``color`` to any that
 	have to be created.
 	Fires ``process_triggers`` unless already inside an active trigger cycle
@@ -82,6 +124,7 @@ def add_tags(
 	name = parse_doc_name(docname)
 
 	frappe.db.set_value(doctype, name, "_user_tags", tags_csv(merged), update_modified=False)
+	sync_tag_links(doctype, name, merged)
 
 	if not _skip_triggers and doctype == "HD Ticket":
 		_fire_triggers_if_safe(name)
@@ -90,7 +133,7 @@ def add_tags(
 def remove_tags(doctype, docname, tags_value: str, _skip_triggers: bool = False) -> None:
 	"""Remove tags from a doc.
 
-	Writes to ``_user_tags`` only — no ``Tag Link`` rows are deleted.
+	Writes ``_user_tags`` and deletes the matching ``Tag Link`` rows.
 	Fires ``process_triggers`` unless already inside an active trigger cycle
 	or ``_skip_triggers`` is explicitly set to True.
 	"""
@@ -108,6 +151,7 @@ def remove_tags(doctype, docname, tags_value: str, _skip_triggers: bool = False)
 
 	name = parse_doc_name(docname)
 	frappe.db.set_value(doctype, name, "_user_tags", tags_csv(remaining), update_modified=False)
+	sync_tag_links(doctype, name, remaining)
 
 	if not _skip_triggers and doctype == "HD Ticket":
 		_fire_triggers_if_safe(name)
@@ -116,7 +160,7 @@ def remove_tags(doctype, docname, tags_value: str, _skip_triggers: bool = False)
 def set_tags(doctype, docname, tags_value: str, _skip_triggers: bool = False) -> None:
 	"""Replace all existing tags on the doc with the given set.
 
-	Writes to ``_user_tags`` only — no ``Tag Link`` rows are created or deleted.
+	Writes ``_user_tags`` and the matching ``Tag Link`` rows.
 	Creates ``Tag`` master records as needed.
 	Fires ``process_triggers`` unless already inside an active trigger cycle
 	or ``_skip_triggers`` is explicitly set to True.
@@ -132,6 +176,7 @@ def set_tags(doctype, docname, tags_value: str, _skip_triggers: bool = False) ->
 
 	name = parse_doc_name(docname)
 	frappe.db.set_value(doctype, name, "_user_tags", tags_csv(new_tags), update_modified=False)
+	sync_tag_links(doctype, name, new_tags)
 
 	if not _skip_triggers and doctype == "HD Ticket":
 		_fire_triggers_if_safe(name)

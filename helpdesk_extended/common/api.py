@@ -3,6 +3,7 @@
 import json
 
 import frappe
+from frappe.utils import get_url_to_list
 from helpdesk.utils import agent_only
 
 from helpdesk_extended.common import names
@@ -14,6 +15,10 @@ UI_DOCTYPES = (
 	names.AUTOMATION,
 	names.MACRO,
 	names.SETTINGS,
+	names.TICKET_TRIAGE,
+	names.TRIAGE_INTENT,
+	names.TRIAGE_SUB_INTENT,
+	names.TRIAGE_SENTIMENT,
 	"HD View",
 	"HD Team",
 )
@@ -209,3 +214,148 @@ def get_doc_history(
 	if provided_pagination:
 		return {"data": history, "total": total_count}
 	return history
+
+
+def _field_info(field, doc) -> dict:
+	value = doc.get(field.fieldname)
+	info = {
+		"label": field.label,
+		"fieldname": field.fieldname,
+		"fieldtype": field.fieldtype,
+		"description": getattr(field, "description", ""),
+		"value": value,
+		"creation": doc.creation,
+		"modified": doc.modified,
+		"options": getattr(field, "options", None),
+		"reqd": getattr(field, "reqd", 0),
+		"default": getattr(field, "default", None),
+		"read_only": getattr(field, "read_only", 0),
+		"hidden": getattr(field, "hidden", 0),
+		"precision": getattr(field, "precision", None),
+		"in_list_view": getattr(field, "in_list_view", 0),
+		"depends_on": getattr(field, "depends_on", None),
+		"fetch_from": getattr(field, "fetch_from", None),
+		"collapsible": getattr(field, "collapsible", None),
+	}
+	if field.fieldtype in ("Attach Image", "Attach"):
+		info["make_attachment_public"] = getattr(field, "make_attachment_public", 0)
+	if field.fieldtype == "Link" and value:
+		link = {
+			"doctype": field.options,
+			"name": value,
+			"route": get_url_to_list(field.options) + f"/{value}",
+		}
+		linked_meta = frappe.get_meta(field.options)
+		if linked_meta.title_field and linked_meta.show_title_field_in_link:
+			title = frappe.db.get_value(field.options, value, linked_meta.title_field)
+			if title:
+				link["title_field_value"] = title
+		info["link"] = link
+	if field.fieldtype in ("Table", "Table MultiSelect"):
+		info.update(_child_table_info(field, value))
+	return info
+
+
+def _child_table_info(field, rows) -> dict:
+	child_meta = frappe.get_meta(field.options)
+	child_fields, link_title_map = [], {}
+	for f in child_meta.fields:
+		entry = {
+			"label": f.label,
+			"fieldname": f.fieldname,
+			"fieldtype": f.fieldtype,
+			"depends_on": getattr(f, "depends_on", None),
+			"description": getattr(f, "description", ""),
+			"options": getattr(f, "options", None),
+			"reqd": getattr(f, "reqd", 0),
+			"default": getattr(f, "default", None),
+			"read_only": getattr(f, "read_only", 0),
+			"hidden": getattr(f, "hidden", 0),
+			"in_list_view": getattr(f, "in_list_view", None),
+			"link_filters": getattr(f, "link_filters", None),
+			"fetch_from": getattr(f, "fetch_from", None),
+			"parentfield": field.fieldname,
+			"link": {"doctype": f.options} if f.fieldtype == "Link" and f.options else None,
+			"title_field": None,
+		}
+		if f.fieldtype in ("Attach Image", "Attach"):
+			entry["make_attachment_public"] = getattr(f, "make_attachment_public", 0)
+		if f.fieldtype == "Link" and f.options:
+			linked_meta = frappe.get_meta(f.options)
+			if linked_meta.title_field and linked_meta.show_title_field_in_link:
+				entry["title_field"] = linked_meta.title_field
+				link_title_map[f.fieldname] = (f.options, linked_meta.title_field)
+		child_fields.append(entry)
+
+	titles = {}
+	for fieldname, (linked_doctype, title_field) in link_title_map.items():
+		values = {row.get(fieldname) for row in rows or [] if row.get(fieldname)}
+		if values:
+			found = frappe.get_all(linked_doctype, {"name": ["in", list(values)]}, ["name", title_field])
+			titles[fieldname] = {t.name: t.get(title_field) for t in found}
+
+	return {
+		"child_meta": child_fields,
+		"value": [
+			{
+				**row.as_dict(),
+				"parenttype": row.parenttype,
+				"parent": row.parent,
+				"parentfield": row.parentfield,
+				"idx": row.idx,
+				**{
+					f"{fn}_title_value": titles.get(fn, {}).get(row.get(fn)) or ""
+					for fn in link_title_map
+					if row.get(fn)
+				},
+			}
+			for row in rows or []
+		],
+	}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_doc_with_meta(doctype: str, docname: str | int | None = None):
+	"""A document's permitted fields with their values and field meta, grouped by tab (a new doc without
+	`docname`; the single for a single doctype)."""
+	if docname:
+		frappe.has_permission(doctype, "read", docname, throw=True)
+		doc = frappe.get_doc(doctype, docname)
+	else:
+		frappe.has_permission(doctype, "read", throw=True)
+		doc = frappe.get_doc(doctype) if frappe.get_meta(doctype).issingle else frappe.new_doc(doctype)
+
+	permitted = doc.meta.get_permitted_fieldnames()
+	tabs, current_tab = {}, "Details"
+	for field in doc.meta.fields:
+		if field.fieldtype == "Tab Break":
+			current_tab = field.label
+			if current_tab != "Connections":
+				tabs[current_tab] = []
+			continue
+		if current_tab == "Connections":
+			continue
+		if (
+			field.fieldtype not in ("Section Break", "Column Break", "Table", "Table MultiSelect")
+			and field.fieldname not in permitted
+		):
+			continue
+		tabs.setdefault(current_tab, []).append(_field_info(field, doc))
+	return {"tabs": tabs}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_link_titles(doctype: str, names: list[str] | str) -> dict[str, str]:
+	"""Map each name to its title, permission-checked; names without a readable title are left out."""
+	if isinstance(names, str):
+		names = frappe.parse_json(names)
+	names = [str(n) for n in names or [] if n]
+	if not names:
+		return {}
+	title_field = frappe.get_meta(doctype).title_field
+	if not title_field or title_field == "name":
+		return {}
+	rows = frappe.get_list(doctype, {"name": ["in", names]}, ["name", title_field], limit=len(names))
+	return {row["name"]: row[title_field] for row in rows if row.get(title_field)}
