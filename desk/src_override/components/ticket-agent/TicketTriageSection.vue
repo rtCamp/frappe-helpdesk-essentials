@@ -53,7 +53,7 @@ const disabled = computed(
   () => ticket?.value?.doc?.status === "Closed" || isTicketAwaitingTriage.value
 );
 
-// Mirrors READ_ONLY_FIELDS in helpdesk_extended/ai_triage/fields.py.
+// Mirrors READ_ONLY_FIELDS in frappe_helpdesk_extended/ai_triage/fields.py.
 const EXCLUDED_FIELDS = new Set([
   "ticket",
   "status",
@@ -72,8 +72,8 @@ const LAYOUT_FIELDTYPES = new Set(["Section Break", "Column Break", "Tab Break",
 
 // Intents and sub-intents may be named by an explicit key; pick and show them by title.
 const TITLED_OPTIONS: Record<string, string> = {
-  intent: "helpdesk_extended.ai_triage.api.get_intent_options",
-  sub_intent: "helpdesk_extended.ai_triage.api.get_sub_intent_options",
+  intent: "frappe_helpdesk_extended.ai_triage.api.get_intent_options",
+  sub_intent: "frappe_helpdesk_extended.ai_triage.api.get_sub_intent_options",
 };
 
 const { getFields: getTriageFields } = getMeta(HDX_DOCTYPES.TICKET_TRIAGE);

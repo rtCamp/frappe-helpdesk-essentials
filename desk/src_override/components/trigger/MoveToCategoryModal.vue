@@ -31,7 +31,7 @@ const showDialog = defineModel<boolean>();
 const category = ref("");
 
 const moveToCategoryResource = createResource({
-  url: "helpdesk_extended.rules.api.move_to_category",
+  url: "frappe_helpdesk_extended.rules.api.move_to_category",
   onSuccess() {
     showDialog.value = false;
     category.value = "";

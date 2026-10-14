@@ -1,7 +1,7 @@
-// New file (no stock equivalent): ticket fields rule templates may render; mirrors helpdesk_extended/rules/jinja.py.
+// New file (no stock equivalent): ticket fields rule templates may render; mirrors frappe_helpdesk_extended/rules/jinja.py.
 /**
  * Shared allowlist for Jinja template variable fields.
- * Must stay in sync with ALLOWED_FIELDS in helpdesk_extended/rules/jinja.py.
+ * Must stay in sync with ALLOWED_FIELDS in frappe_helpdesk_extended/rules/jinja.py.
  */
 
 import { getMeta } from "@/stores/meta";
@@ -12,7 +12,7 @@ export interface JinjaVar {
   group: string;
 }
 
-// Mirror of ALLOWED_FIELDS in helpdesk_extended/rules/jinja.py
+// Mirror of ALLOWED_FIELDS in frappe_helpdesk_extended/rules/jinja.py
 export const ALLOWED_FIELDS = new Set([
   "first_name",
   "last_name",

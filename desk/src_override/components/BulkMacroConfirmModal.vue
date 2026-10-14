@@ -89,7 +89,7 @@ const shownCount = ref(props.ticketCount);
 let fetchSeq = 0;
 
 const actionsResource = createResource({
-  url: "helpdesk_extended.rules.macros.get_macro_actions",
+  url: "frappe_helpdesk_extended.rules.macros.get_macro_actions",
   makeParams: () => ({ macro_name: props.macro.name }),
 });
 

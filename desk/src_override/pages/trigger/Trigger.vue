@@ -377,7 +377,8 @@ const trigger = createResource({
 });
 
 const history = createResource({
-  url: "helpdesk_extended.common.api.get_doc_history",
+  url: "frappe_helpdesk_extended.common.api.get_doc_history",
+  method: "GET",
   params: { doctype: "HDX Trigger", docname: currentTriggerId.value },
   auto: true,
 });

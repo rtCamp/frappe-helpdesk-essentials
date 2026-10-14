@@ -316,7 +316,8 @@ watch(() => props.macroId, (newId) => {
 
 // History for activity tab
 const history = createResource({
-  url: "helpdesk_extended.common.api.get_doc_history",
+  url: "frappe_helpdesk_extended.common.api.get_doc_history",
+  method: "GET",
   params: { doctype: "HDX Macro", docname: currentMacroId.value },
   auto: !!props.macroId,
 });

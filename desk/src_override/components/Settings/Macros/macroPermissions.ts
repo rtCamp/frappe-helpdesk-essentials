@@ -1,5 +1,5 @@
 // New file (no stock equivalent): who may see and change a macro, as the server decides it in
-// helpdesk_extended/helpdesk_extended/doctype/hdx_macro/hdx_macro.py. Managers (System Manager,
+// frappe_helpdesk_extended/helpdesk_extended/doctype/hdx_macro/hdx_macro.py. Managers (System Manager,
 // Agent Manager, Administrator) manage every macro. Other agents read Global macros and Team macros
 // of their teams, and create, edit and delete only their own Personal macros. `roles` is the
 // user's role list (useHdxPermissions().perms.roles).

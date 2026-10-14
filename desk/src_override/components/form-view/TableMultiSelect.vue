@@ -139,8 +139,8 @@ function getLabel(row: ChildRow): string {
 }
 
 const titleLookup = createResource({
-  url: "helpdesk_extended.common.api.get_link_titles",
-  method: "POST",
+  url: "frappe_helpdesk_extended.common.api.get_link_titles",
+  method: "GET",
 });
 
 watch(
@@ -149,7 +149,7 @@ watch(
     if (!doctype) return;
     const missing = current.map(getValue).filter((v) => v && !(v in titles.value));
     if (!missing.length) return;
-    titleLookup.submit({ doctype, names: missing }).then((found: Record<string, string>) => {
+    titleLookup.submit({ doctype, names: JSON.stringify(missing) }).then((found: Record<string, string>) => {
       titles.value = { ...titles.value, ...(found || {}) };
     });
   },

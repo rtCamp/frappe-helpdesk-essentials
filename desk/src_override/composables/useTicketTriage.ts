@@ -3,7 +3,7 @@ import { globalStore } from "@/stores/globalStore";
 import { createResource,toast } from "frappe-ui";
 import { computed, onMounted, onBeforeUnmount, watch } from "vue";
 
-// Shape returned by helpdesk_extended.ai_triage.api.get_ticket_triage
+// Shape returned by frappe_helpdesk_extended.ai_triage.api.get_ticket_triage
 export interface TicketTriageData {
   name: string;
   status: "Pending" | "Completed" | "Failed";
@@ -24,7 +24,7 @@ export interface TicketTriageData {
   tokens_in?: number;
   tokens_out?: number;
   error?: string;
-  /** Server-computed — see helpdesk_extended.ai_triage.api.get_ticket_triage */
+  /** Server-computed — see frappe_helpdesk_extended.ai_triage.api.get_ticket_triage */
   awaiting_created_triggers?: 0 | 1;
   /** Seconds until the freeze auto-expires; null once unfrozen */
   freeze_seconds_remaining?: number | null;
@@ -34,7 +34,7 @@ export interface TicketTriageData {
  * Composable for AI triage data for a single ticket. `getTicketId` returning "" (e.g. AI triage off)
  * fetches nothing.
  *
- * - Fetches triage data via `helpdesk_extended.ai_triage.api.get_ticket_triage`
+ * - Fetches triage data via `frappe_helpdesk_extended.ai_triage.api.get_ticket_triage`
  * - Automatically reloads when the socket emits `hdx:triage_complete`
  * - Exposes `retriage()` to manually re-trigger AI triage
  * - Exposes `isAwaitingTriage`: true while the ticket is frozen waiting for its
@@ -50,7 +50,8 @@ export function useTicketTriage(getTicketId: () => string) {
 
   // ── Fetch ──────────────────────────────────────────────────────────────────
   const triageResource = createResource<TicketTriageData>({
-    url: "helpdesk_extended.ai_triage.api.get_ticket_triage",
+    url: "frappe_helpdesk_extended.ai_triage.api.get_ticket_triage",
+    method: "GET",
     auto: false,
   });
 
@@ -108,7 +109,7 @@ export function useTicketTriage(getTicketId: () => string) {
 
   // ── Retriage ───────────────────────────────────────────────────────────────
   const retriageResource = createResource({
-    url: "helpdesk_extended.ai_triage.api.retriage_ticket",
+    url: "frappe_helpdesk_extended.ai_triage.api.retriage_ticket",
     auto: false,
     onSuccess: () => {
       const id = getTicketId();

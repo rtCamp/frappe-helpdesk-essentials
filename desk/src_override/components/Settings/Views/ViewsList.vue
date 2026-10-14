@@ -39,7 +39,8 @@ import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import { viewsActiveScreen } from "./viewsActiveScreen";
 
 const viewsListData = createResource({
-	url: "helpdesk_extended.views.api.get_all_views",
+	url: "frappe_helpdesk_extended.views.api.get_all_views",
+	method: "GET",
 	params: { dt: "HD Ticket" },
 	auto: true,
 });

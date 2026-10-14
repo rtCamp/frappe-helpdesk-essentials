@@ -94,7 +94,7 @@ const removeNavGuard = router.beforeEach((to, from) => {
 onUnmounted(() => removeNavGuard());
 
 const deleteTriggers = createResource({ url: "frappe.desk.reportview.delete_items" });
-const deleteCategory = createResource({ url: "helpdesk_extended.rules.api.delete_category" });
+const deleteCategory = createResource({ url: "frappe_helpdesk_extended.rules.api.delete_category" });
 
 const category = reactive({
   title: "",

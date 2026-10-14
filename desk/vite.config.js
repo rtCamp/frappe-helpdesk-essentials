@@ -1,4 +1,5 @@
 // Stock: apps/helpdesk/desk/vite.config.js, plus the src_override plugin and this app's output paths.
+import frameworkUI from "@framework/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import vueJsx from "@vitejs/plugin-vue-jsx";
 import fs from "fs";
@@ -89,9 +90,9 @@ export default defineConfig(async ({ mode }) => {
 				lucideIcons: true,
 				jinjaBootData: true,
 				buildConfig: {
-					outDir: `../helpdesk_extended/public/desk`,
+					outDir: `../frappe_helpdesk_extended/public/desk`,
 					emptyOutDir: true,
-					indexHtmlPath: "../helpdesk_extended/www/helpdesk/index.html",
+					indexHtmlPath: "../frappe_helpdesk_extended/www/helpdesk/index.html",
 				},
 				frappeTypes: {
 					input: {
@@ -108,6 +109,7 @@ export default defineConfig(async ({ mode }) => {
 					},
 				},
 			}),
+			frameworkUI(),
 
 			vue(),
 			vueJsx(),
@@ -159,7 +161,7 @@ export default defineConfig(async ({ mode }) => {
 		server: {
 			allowedHosts: true,
 			fs: {
-				// ".." = apps/helpdesk_extended; "../.." = apps/, so the linked @framework/ui
+				// ".." = apps/frappe_helpdesk_extended; "../.." = apps/, so the linked @framework/ui
 				// (apps/frappe/ui) can be served from source in dev.
 				allow: ["..", "../.."],
 			},
@@ -177,8 +179,12 @@ export default defineConfig(async ({ mode }) => {
 			dedupe: [
 				// @framework/ui imports from vue/frappe-ui; force a single instance of
 				// each so its Combobox shares helpdesk's frappe-ui, not a second copy.
+				// vue-router and dompurify are peers of @framework/ui, so they have
+				// to come from helpdesk's copies
 				"vue",
+				"vue-router",
 				"frappe-ui",
+				"dompurify",
 				"reka-ui",
 				"@tiptap/core",
 				"@tiptap/pm",

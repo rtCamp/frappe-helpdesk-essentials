@@ -57,6 +57,16 @@
       :selections="listSelections"
       @success="listViewRef?.unselectAll()"
     />
+    <BulkEditModal
+      v-model="showBulkEditModal"
+      :selections="listSelections"
+      @success="reset(true)"
+    />
+    <BulkAssignModal
+      v-model="showBulkAssignModal"
+      :selections="listSelections"
+      @success="reset(true)"
+    />
     <MacroSelectorModal
       v-if="showMacroSelectorModal"
       v-model="showMacroSelectorModal"
@@ -80,6 +90,8 @@ import { LayoutHeader, ListViewBuilder } from "@/components";
 import { TicketIcon } from "@/components/icons";
 import IndicatorIcon from "@/components/icons/IndicatorIcon.vue";
 import TicketPriority from "@/components/TicketPriority.vue";
+import BulkAssignModal from "@/components/ticket-agent/BulkAssignModal.vue";
+import BulkEditModal from "@/components/ticket-agent/BulkEditModal.vue";
 import BulkReplyModal from "@/components/ticket-agent/BulkReplyModal.vue";
 import ExportModal from "@/components/ticket/ExportModal.vue";
 import ViewBreadcrumbs from "@/components/ViewBreadcrumbs.vue";
@@ -95,7 +107,7 @@ import { isCustomerPortal, shortDuration } from "@/utils";
 import BulkMacroConfirmModal from "@/components/BulkMacroConfirmModal.vue";
 import MacroSelectorModal from "@/components/MacroSelectorModal.vue";
 import type { MacroListItem } from "@/hdx-types";
-import { Badge, createResource, dayjs, toast, Tooltip, usePageMeta } from "frappe-ui";
+import { Badge, createResource, dayjsLocal, toast, Tooltip, usePageMeta } from "frappe-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -129,6 +141,11 @@ const { getStatus } = useTicketStatusStore();
 const listSelections = ref(new Set());
 
 const showBulkReplyModal = ref(false);
+const showBulkEditModal = ref(false);
+const showBulkAssignModal = ref(false);
+
+// Replying, assigning and editing in bulk are agent-side actions only.
+const agentOnly = () => !isCustomerPortal.value;
 
 const pendingBulkSelections = ref<Set<string>>(new Set());
 const selectedBulkMacro = ref<MacroListItem | null>(null);
@@ -151,7 +168,7 @@ const finalizeBulkMacroProgress = (bulkId: string, progress: BulkMacroProgress) 
 };
 
 const applyMacroBulkResource = createResource({
-  url: "helpdesk_extended.rules.macros.apply_macro_bulk",
+  url: "frappe_helpdesk_extended.rules.macros.apply_macro_bulk",
   onSuccess(result: { enqueued: boolean; bulk_id: string; total_count: number; chunk_count: number }) {
     if (result?.enqueued && result?.bulk_id) {
       const progress = bulkMacroProgress[result.bulk_id];
@@ -242,16 +259,28 @@ function scheduleBulkMacroFallbackReload(bulkId: string) {
 const selectBannerActions = [
   {
     label: __("Apply Macro"),
-    icon: "zap",
+    icon: "lucide-zap",
+    condition: agentOnly,
     onClick: (selections: Set<string>) => onBulkMacroAction(selections),
-    condition: () => !isCustomerPortal.value,
   },
   {
-    label: __("Bulk Reply"),
-    icon: "corner-up-left",
+    label: __("Reply"),
+    icon: "lucide-corner-up-left",
+    inline: true,
+    condition: agentOnly,
     onClick: (selections: Set<string>) => {
       listSelections.value = new Set(selections);
       showBulkReplyModal.value = true;
+    },
+  },
+  {
+    label: __("Assign"),
+    icon: "lucide-user-plus",
+    inline: true,
+    condition: agentOnly,
+    onClick: (selections: Set<string>) => {
+      listSelections.value = new Set(selections);
+      showBulkAssignModal.value = true;
     },
   },
   {
@@ -260,6 +289,15 @@ const selectBannerActions = [
     onClick: (selections: Set<string>) => {
       listSelections.value = new Set(selections);
       showExportModal.value = true;
+    },
+  },
+  {
+    label: __("Edit"),
+    icon: "lucide-pencil",
+    condition: agentOnly,
+    onClick: (selections: Set<string>) => {
+      listSelections.value = new Set(selections);
+      showBulkEditModal.value = true;
     },
   },
 ];
@@ -301,6 +339,7 @@ const options = computed(() => ({
     },
     agreement_status: {
       custom: ({ item }) => {
+        if (!item) return null;
         return h(Badge, {
           label: __(item),
           theme: slaStatusColorMap[item],
@@ -343,41 +382,38 @@ const options = computed(() => ({
 }));
 
 function handleResponseByField(row: any, item: string) {
-  if (!row.first_responded_on && dayjs(item).isBefore(new Date())) {
-    return h(Badge, {
-      label: __("Failed"),
-      theme: "red",
-      variant: "subtle",
-    });
+  if (!row.sla) return null; // nothing promised, so nothing to report against
+  if (row.first_responded_on) {
+    // no target means it was never breached, so responding at all fulfils it
+    const fulfilled =
+      !item || dayjsLocal(row.first_responded_on).isBefore(dayjsLocal(item));
+    return slaOutcomeBadge(fulfilled);
   }
-  if (row.first_responded_on && dayjs(row.first_responded_on).isBefore(item)) {
-    return h(Badge, {
-      label: __("Fulfilled"),
-      theme: "gray",
+  if (!item) return null;
+  if (dayjsLocal(item).isBefore(dayjsLocal())) return slaOutcomeBadge(false);
+  return h(
+    Tooltip,
+    {
+      text: dayjsLocal(item).format("LLLL"),
+    },
+    h(Badge, {
+      label: shortDuration(item),
       variant: "subtle",
-    });
-  } else if (dayjs(row.first_responded_on).isAfter(item)) {
-    return h(Badge, {
-      label: __("Failed"),
-      theme: "red",
-      variant: "subtle",
-    });
-  } else {
-    return h(
-      Tooltip,
-      {
-        text: dayjs(item).format("LLLL"),
-      },
-      h(Badge, {
-        label: shortDuration(item),
-        variant: "subtle",
-        theme: "orange",
-      })
-    );
-  }
+      theme: "orange",
+    })
+  );
+}
+
+function slaOutcomeBadge(fulfilled: boolean) {
+  return h(Badge, {
+    label: fulfilled ? __("Fulfilled") : __("Failed"),
+    theme: fulfilled ? "gray" : "red",
+    variant: "subtle",
+  });
 }
 
 function handleResolutionByField(row: any, item: string) {
+  if (!row.sla) return null;
   const status = getStatus(row.status) || {};
   if (status.category === "Paused") {
     return h(Badge, {
@@ -387,28 +423,18 @@ function handleResolutionByField(row: any, item: string) {
     });
   }
   if (row.resolution_date) {
-    const fulfilled = dayjs(row.resolution_date).isBefore(
-      dayjs(row.resolution_by)
-    );
-    return h(Badge, {
-      label: fulfilled ? __("Fulfilled") : __("Failed"),
-      theme: fulfilled ? "gray" : "red",
-      variant: "subtle",
-    });
+    const fulfilled =
+      !item || dayjsLocal(row.resolution_date).isBefore(dayjsLocal(item));
+    return slaOutcomeBadge(fulfilled);
   }
+  if (!item) return null;
   // In progress but the resolution deadline has already passed.
-  if (dayjs(item).isBefore(dayjs())) {
-    return h(Badge, {
-      label: __("Failed"),
-      theme: "red",
-      variant: "subtle",
-    });
-  }
+  if (dayjsLocal(item).isBefore(dayjsLocal())) return slaOutcomeBadge(false);
   // In progress with a future deadline: show the live countdown.
   return h(
     Tooltip,
     {
-      text: dayjs(item).format("LLLL"),
+      text: dayjsLocal(item).format("LLLL"),
     },
     h(Badge, {
       label: shortDuration(item),

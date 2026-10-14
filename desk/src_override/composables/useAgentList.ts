@@ -11,7 +11,8 @@ export interface AgentOption {
 
 // Shared across all components — fetched once on app load
 export const agentList = createResource({
-  url: "helpdesk_extended.common.api.get_agents",
+  url: "frappe_helpdesk_extended.common.api.get_agents",
+  method: "GET",
   params: { page_length: 100 },
   auto: true,
   initialData: [] as AgentOption[],
@@ -45,7 +46,8 @@ export async function ensureAgent(email: string | null | undefined) {
   if (inList || knownAgents.value[email]) return;
 
   const results: AgentOption[] = await createResource({
-    url: "helpdesk_extended.common.api.get_agents",
+    url: "frappe_helpdesk_extended.common.api.get_agents",
+    method: "GET",
   }).submit({ search: email, page_length: 5 });
 
   const match = (results || []).find((a) => a.name === email);
@@ -59,7 +61,8 @@ export function useAgentSearch() {
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   const searchResource = createResource({
-    url: "helpdesk_extended.common.api.get_agents",
+    url: "frappe_helpdesk_extended.common.api.get_agents",
+    method: "GET",
     initialData: [] as AgentOption[],
   });
 

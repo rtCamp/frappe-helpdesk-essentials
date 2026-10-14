@@ -1,5 +1,5 @@
 // New file (no stock equivalent): what the user may do in Helpdesk Extended, from
-// helpdesk_extended.common.api.get_ui_context, loaded once per session.
+// frappe_helpdesk_extended.common.api.get_ui_context, loaded once per session.
 import { createResource } from "frappe-ui";
 import { reactive } from "vue";
 
@@ -28,7 +28,8 @@ const perms = reactive<HdxPerms>({
 });
 
 const context = createResource({
-  url: "helpdesk_extended.common.api.get_ui_context",
+  url: "frappe_helpdesk_extended.common.api.get_ui_context",
+  method: "GET",
   onSuccess: (data: HdxPerms) => Object.assign(perms, data),
 });
 

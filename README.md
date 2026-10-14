@@ -8,7 +8,7 @@ automations, macros, team-restricted and disabled views, and AI triage.
 
 ## Requirements
 
-- Frappe v16 (tested on 16.30.0), Helpdesk **v1.29.0** and Python 3.14. The UI is built from that Helpdesk
+- Frappe v16 (tested on 16.30.0), Helpdesk **v1.30.2** and Python 3.14. The UI is built from that Helpdesk
   version's source; another version needs the UI overrides re-checked (see "UI" below).
 - Node and yarn to build the UI.
 - The bench's scheduler (hourly automations, the daily triage sweep) and a worker on the `long` queue
@@ -18,8 +18,8 @@ automations, macros, team-restricted and disabled views, and AI triage.
 
 ```bash
 bench get-app <repository URL> --branch develop
-bench --site <site> install-app helpdesk_extended
-bench build --app helpdesk_extended   # or: cd apps/helpdesk_extended && yarn build
+bench --site <site> install-app frappe_helpdesk_extended
+bench build --app frappe_helpdesk_extended   # or: cd apps/frappe_helpdesk_extended && yarn build
 bench restart
 ```
 
@@ -44,6 +44,25 @@ Indexes: `HD Ticket (status, hdx_status_changed_on)`, `HD Ticket (status, modifi
 `ToDo (reference_type, allocated_to, status)`, `User (email)`, `HD View (user)`, `HD Team Member (user)`.
 
 Uninstalling drops these fields, columns and indexes again, along with the app's own doctypes.
+
+## Layout
+
+The app follows rtCamp's [frappe-skeleton](https://github.com/rtCamp/frappe-skeleton); `AGENTS.md` holds the
+development standards. Each feature is its own package with the skeleton's files inside it:
+
+```
+frappe_helpdesk_extended/
+├── hooks.py, install.py, migrate.py      app hooks; install/uninstall and migrate setup
+├── common/        shared: names, registries, permissions, rules bridge, shared APIs (api.py)
+├── rules/         triggers, automations, macros: engine, api.py, tags, Jinja sandbox
+├── views/         team and disabled views: api.py, permissions.py, list endpoint overrides
+├── ai_triage/     AI triage: providers, the job, gate, api.py, permissions.py, registry entries
+├── helpdesk_extended/doctype/   the "Helpdesk Extended" module's doctypes (HDX …)
+├── www/helpdesk/  serves /helpdesk with this app's UI build
+├── patches/, patches.txt
+└── tests/
+desk/              the agent UI build: stock Helpdesk's source with desk/src_override laid over it
+```
 
 ## Settings
 
@@ -116,11 +135,11 @@ Assignment Rules unchanged.
 
 `desk/custom-build.js` copies `apps/helpdesk/desk/src` to `desk/src` and lays `desk/src_override` over it.
 `desk/vite.config.js` is stock Helpdesk's config plus a resolver that prefers `src_override`, and it writes
-the build to `helpdesk_extended/public/desk` and `helpdesk_extended/www/helpdesk/index.html`. Frappe
+the build to `frappe_helpdesk_extended/public/desk` and `frappe_helpdesk_extended/www/helpdesk/index.html`. Frappe
 serves a page from the last installed app first, so this app's `/helpdesk` replaces Helpdesk's.
 
 ```bash
-cd apps/helpdesk_extended && yarn build      # or: bench build --app helpdesk_extended
+cd apps/frappe_helpdesk_extended && yarn build      # or: bench build --app frappe_helpdesk_extended
 ```
 
 The build needs Helpdesk's own build on the bench (icons come from `/assets/helpdesk/desk/manifest`)
@@ -129,8 +148,16 @@ replaces; re-check those files when Helpdesk is upgraded.
 
 ### Upgrading Helpdesk
 
-The UI overrides start from Helpdesk v1.29.0's own files. After a Helpdesk upgrade, diff each overridden
-file against its new stock version and carry the change over before building:
+The UI overrides are based on Helpdesk v1.30.2's own files. After a Helpdesk upgrade, carry each stock change
+into its override before building. A three-way merge does most of it; from the bench's `apps` folder, per file:
+
+```bash
+git -C helpdesk show <old tag>:desk/src/<file> > /tmp/base
+git -C helpdesk show <new tag>:desk/src/<file> > /tmp/new
+git merge-file -p frappe_helpdesk_extended/desk/src_override/<file> /tmp/base /tmp/new
+```
+
+Resolve any conflicts by hand, and compare `desk/vite.config.js` and `desk/package.json` with stock's too.
 
 | Override (in `desk/src_override`) | Adds |
 |---|---|
@@ -148,11 +175,14 @@ Every other file there is new and has no stock counterpart.
 ## Known limitations
 
 - A "created" trigger cannot match on tags: Helpdesk tickets get tags only after they are created.
+- Triggers run once per ticket and event in a request. Stock Saved Reply actions save the ticket, then
+  assign and tag it in the same request, so triggers see their field changes but not their assignee or
+  tag changes. HDX macros write tags before their save, so only their assignee change is missed.
 
 ## Tests
 
 ```bash
-bench --site <test site> run-tests --app helpdesk_extended
+bench --site <test site> run-tests --app frappe_helpdesk_extended
 ```
 
 The site needs `allow_tests`. AI triage tests mock the provider and make no network calls.
@@ -383,7 +413,7 @@ def on_rules_applied(ticket, *, source, event, fired, changes, previous) -> None
 # Hold back the "created" pass. Any True defers it; core sets hdx_created_pass_pending.
 hdx_defer_created_pass = ["my_app.rules.defer_created_pass"]
 def defer_created_pass(ticket) -> bool: ...
-# Release with helpdesk_extended.common.rules_bridge.run_deferred_created_pass(ticket_name, fire=True).
+# Release with frappe_helpdesk_extended.common.rules_bridge.run_deferred_created_pass(ticket_name, fire=True).
 
 # Extra macro fields under a prefix.
 hdx_macro_fields = ["my_app.rules.get_macro_fields"]
@@ -419,16 +449,14 @@ triage row changes) without importing `rules`. `common/rules_bridge.py` provides
 This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
 
 ```bash
-cd apps/helpdesk_extended
+cd apps/frappe_helpdesk_extended
 pre-commit install
 ```
 
-Pre-commit is configured to use the following tools for checking and formatting your code:
-
-- ruff
-- eslint
-- prettier
-- pyupgrade
+Pre-commit runs, as in rtCamp's frappe-skeleton: ruff (imports, lint, format: 4 spaces, 120 columns),
+semgrep with Frappe's rules (`frappe/semgrep-rules`, cloned into `.frappe-semgrep`) and Python correctness
+rules, prettier and eslint. Commits follow [Conventional Commits](https://www.conventionalcommits.org/);
+`AGENTS.md` lists the development standards and `SECURITY.md` how to report a vulnerability.
 
 ## License
 

@@ -55,8 +55,10 @@ jspm_packages/
 .aider*
 
 # Built UI
-helpdesk_extended/public/desk
-helpdesk_extended/www/helpdesk/index.html
+frappe_helpdesk_extended/public/desk
+frappe_helpdesk_extended/www/helpdesk/index.html
 desk/components.d.ts
 desk/auto-imports.d.ts
-helpdesk_extended/public/node_modules
+frappe_helpdesk_extended/public/node_modules
+.frappe-semgrep
+.ruff_cache

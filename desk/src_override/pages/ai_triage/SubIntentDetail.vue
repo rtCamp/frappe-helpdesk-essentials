@@ -142,7 +142,8 @@ const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
  * The response shape is: { message: { tabs: Record<string, Field[]> } }
  */
 const docWithMeta = createResource({
-  url: "helpdesk_extended.common.api.get_doc_with_meta",
+  url: "frappe_helpdesk_extended.common.api.get_doc_with_meta",
+  method: "GET",
   params: { doctype: "HDX Triage Sub Intent", docname: currentSubIntentId.value },
   auto: true,
   onSuccess() {
@@ -151,7 +152,8 @@ const docWithMeta = createResource({
 });
 
 const history = createResource({
-  url: "helpdesk_extended.common.api.get_doc_history",
+  url: "frappe_helpdesk_extended.common.api.get_doc_history",
+  method: "GET",
   params: { doctype: "HDX Triage Sub Intent", docname: currentSubIntentId.value },
   auto: true,
 });

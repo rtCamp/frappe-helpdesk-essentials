@@ -19,7 +19,11 @@ const props = defineProps({
 });
 
 const iframeRef = ref<HTMLIFrameElement | null>(null);
-const _content = ref(stripEmailColors(props.content));
+const _content = ref(props.content);
+
+const themedContent = computed(() =>
+  dataTheme.value === "dark" ? stripEmailColors(_content.value) : _content.value
+);
 
 // Get CSS path - in dev Vite serves it directly, in prod we need the built path
 const cssHref = computed(() => {
@@ -30,12 +34,12 @@ const cssHref = computed(() => {
   const links = document.querySelectorAll('link[rel="stylesheet"]');
   for (const link of links) {
     const href = link.getAttribute("href");
-    if (href?.includes("/assets/helpdesk_extended/desk/") && href.endsWith(".css")) {
+    if (href?.includes("/assets/frappe_helpdesk_extended/desk/") && href.endsWith(".css")) {
       return href;
     }
   }
   // Fallback to a reasonable path
-  return "/assets/helpdesk_extended/desk/index.css";
+  return "/assets/frappe_helpdesk_extended/desk/index.css";
 });
 
 const parser = new DOMParser();
@@ -199,7 +203,7 @@ const htmlContent = computed(
     </style>
   </head>
   <body>
-    <div class="email-content prose-f">${_content.value}</div>
+    <div class="email-content prose-f">${themedContent.value}</div>
   </body>
   </html>
   `

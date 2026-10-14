@@ -42,7 +42,7 @@ const showDialog = defineModel<boolean>();
 const toCategory = ref("");
 
 const mergeCategoryResource = createResource({
-  url: "helpdesk_extended.rules.api.merge_category",
+  url: "frappe_helpdesk_extended.rules.api.merge_category",
   onSuccess() {
     showDialog.value = false;
     toCategory.value = "";
