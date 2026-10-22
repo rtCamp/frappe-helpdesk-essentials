@@ -1,4 +1,7 @@
-<!-- Overrides helpdesk desk/src/components/CommunicationArea.vue: adds Apply Macro (button and "/" outside editors), which applies the macro's field changes and puts its response in the reply or comment editor. -->
+<!-- Overrides helpdesk desk/src/components/CommunicationArea.vue: adds Apply Macro (button and "/" outside editors).
+     A macro with a response puts it in the reply or comment editor and stages its field changes, which the
+     editor sends with the message in one request; "Apply now" applies them alone. A macro without a response
+     applies at once. -->
 <template>
   <div class="comm-area">
     <div
@@ -42,6 +45,38 @@
         </Button>
         <TypingIndicator :ticketId="ticketId" />
       </div>
+    </div>
+    <div
+      v-if="stagedMacro"
+      class="mx-6 md:mx-5 mb-2 flex items-center gap-2 rounded-lg border border-outline-gray-1 bg-surface-gray-1 ps-3 pe-1.5 py-1 text-sm"
+    >
+      <LucideZap class="size-3 shrink-0 text-ink-gray-6" />
+      <Tooltip :text="stagedMacro.changes.join(', ')">
+        <span class="min-w-0 truncate text-ink-gray-7">
+          {{
+            __("{0}: {1} change(s) apply when you send", [
+              stagedMacro.title,
+              stagedMacro.changes.length,
+            ])
+          }}
+        </span>
+      </Tooltip>
+      <Button
+        class="ms-auto shrink-0"
+        variant="ghost"
+        size="xs"
+        :label="__('Apply now')"
+        :loading="applyingNow"
+        @click="applyStagedNow"
+      />
+      <Button
+        class="shrink-0"
+        variant="ghost"
+        size="xs"
+        icon="lucide-x"
+        :label="__('Discard the macro\'s changes')"
+        @click="stagedMacro = null"
+      />
     </div>
     <Transition name="slide">
       <div
@@ -131,7 +166,8 @@ import { useScreenSize } from "@/composables/screen";
 import { useShortcut } from "@/composables/shortcuts";
 import { showCommentBox, showEmailBox } from "@/pages/ticket/modalStates";
 import { onClickOutside } from "@vueuse/core";
-import { call, toast } from "frappe-ui";
+import { Tooltip, call, toast } from "frappe-ui";
+import { useStagedMacro } from "@/composables/useStagedMacro";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import LucideZap from "~icons/lucide/zap";
 import MacroSelectorModal from "./MacroSelectorModal.vue";
@@ -183,32 +219,57 @@ function openMacroSelector() {
   showMacroSelectorModal.value = true;
 }
 
-// The macro's field changes are written straight away; its response goes into the reply or comment
-// editor for the agent to review and send (apply_macro is told not to send it).
+const applyingNow = ref(false);
+
+function describeChanges(preview: MacroPreviewResult): string[] {
+  return preview.field_updates.map(
+    (u) => `${u.label}: ${describeMacroValue(u.new_value, __("(clear)"))}`
+  );
+}
+
+async function applyMacroNow(macroName: string, title: string, changes: string[]) {
+  await call("frappe_helpdesk_extended.rules.macros.apply_macro", {
+    macro_name: macroName,
+    ticket_id: props.ticketId,
+    response: "",
+  });
+  if (changes.length) toast.success(__("Applied {0}: {1}", [title, changes.join(", ")]));
+  emit("update");
+}
+
+/** "Apply now": the staged changes on their own; the message stays in the editor. */
+async function applyStagedNow() {
+  if (!stagedMacro.value) return;
+  applyingNow.value = true;
+  const { name, title, changes } = stagedMacro.value;
+  try {
+    await applyMacroNow(name, title, changes);
+    stagedMacro.value = null;
+  } catch (error) {
+    toast.error(parseFrappeErrorMsg(error, __("Could not apply the macro")));
+  } finally {
+    applyingNow.value = false;
+  }
+}
+
+// With a response, the macro's changes wait for the message: the editor sends both in one request. Without
+// one there is nothing to send them with, so they apply now.
 async function onMacroPreview(payload: { macro: MacroListItem; preview: MacroPreviewResult }) {
   showMacroSelectorModal.value = false;
   if (!props.ticketId) return;
   const { macro, preview } = payload;
+  const changes = describeChanges(preview);
 
-  try {
-    await call("frappe_helpdesk_extended.rules.macros.apply_macro", {
-      macro_name: macro.name,
-      ticket_id: props.ticketId,
-      response: "",
-    });
-  } catch (error) {
-    toast.error(parseFrappeErrorMsg(error, __("Could not apply the macro")));
+  if (!preview.response) {
+    try {
+      await applyMacroNow(macro.name, macro.title, changes);
+    } catch (error) {
+      toast.error(parseFrappeErrorMsg(error, __("Could not apply the macro")));
+    }
     return;
   }
-  if (preview.field_updates.length) {
-    const summary = preview.field_updates
-      .map((u) => `${u.label}: ${describeMacroValue(u.new_value, __("(clear)"))}`)
-      .join(", ");
-    toast.success(__("Applied {0}: {1}", [macro.title, summary]));
-  }
-  emit("update");
 
-  if (!preview.response) return;
+  stagedMacro.value = changes.length ? { name: macro.name, title: macro.title, changes } : null;
   const isComment = preview.response_type === "Comment";
   showCommentBox.value = isComment;
   showEmailBox.value = !isComment;
@@ -273,6 +334,9 @@ const props = defineProps({
     default: () => [],
   },
 });
+
+// A picked macro's changes, waiting for the message (see onMacroPreview)
+const stagedMacro = useStagedMacro(props.ticketId);
 
 watch(
   () => showEmailBox.value,

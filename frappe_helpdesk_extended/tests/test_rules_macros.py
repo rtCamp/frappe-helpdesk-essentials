@@ -288,3 +288,78 @@ class TestMacroPermissions(RulesTestCase):
 
     def test_customers_get_nothing(self):
         self.assertFalse(has_permission(self.global_macro, "read", "Guest"))
+
+
+class TestMacroAllAtOnce(RulesTestCase):
+    """A macro's changes and the message go together: one request, one trigger run that sees all of it."""
+
+    def setUp(self):
+        super().setUp()
+        make_agent(AGENT)
+        # No outgoing account on test sites: replies are recorded, not emailed
+        frappe.db.set_single_value("HD Settings", "enable_reply_email_via_agent", 0)
+        self.ticket = make_ticket()
+        self.macro = make_macro(
+            [act("priority", "High"), act("_add_tags", "escalated"), act("_assignee", AGENT)],
+            label="all at once",
+            has_response=1,
+            response="<p>Escalated</p>",
+        )
+        state = [["Ticket", "priority", "==", "High"], ["Ticket", "_tags", "in", "escalated"]]
+        state.append(["Ticket", "_assignee", "==", AGENT])
+        updated = ["Ticket", "_ticket_event", "is", "updated"]
+        make_trigger(
+            [updated, ["Ticket", "_communication", "is", "sent"], *state],
+            actions=[action("Ticket", "_add_tags", "saw-reply-and-changes")],
+            label="reply and changes",
+        )
+        make_trigger([updated, *state], actions=[action("Ticket", "_add_tags", "saw-changes")], label="changes")
+        # Fires once per run, so its notes count the runs
+        make_trigger(
+            [updated],
+            actions=[{"category": "Ticket", "sub_category": "_add_comment", "message": "<p>run marker</p>"}],
+            label="count runs",
+        )
+
+    def runs(self):
+        return frappe.db.count(
+            "HD Ticket Comment", {"reference_ticket": self.ticket.name, "content": ["like", "%run marker%"]}
+        )
+
+    def test_submit_sends_the_reply_with_the_changes(self):
+        macros.submit_ticket_changes(
+            self.ticket.name,
+            macro_name=self.macro.name,
+            reply={"message": "<p>Edited</p>", "to": self.ticket.raised_by},
+        )
+        self.assertTrue({"saw-reply-and-changes", "saw-changes", "escalated"} <= tags(self.ticket.name))
+        self.assertEqual(assignees(self.ticket.name), [AGENT])
+        self.assertTrue(
+            frappe.db.exists("Communication", {"reference_name": self.ticket.name, "content": "<p>Edited</p>"})
+        )
+        self.assertEqual(self.runs(), 1)
+
+    def test_submit_adds_a_comment_with_the_changes(self):
+        macros.submit_ticket_changes(self.ticket.name, macro_name=self.macro.name, comment={"content": "<p>Note</p>"})
+        self.assertIn("saw-changes", tags(self.ticket.name))
+        self.assertTrue(
+            frappe.db.exists("HD Ticket Comment", {"reference_ticket": self.ticket.name, "content": "<p>Note</p>"})
+        )
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_macro_with_its_response_in_one_request(self):
+        macros.apply_macro(self.macro.name, self.ticket.name)
+        self.assertTrue({"saw-reply-and-changes", "saw-changes"} <= tags(self.ticket.name))
+        self.assertEqual(self.runs(), 1)
+
+    def test_apply_now_sees_the_assignee_and_tags(self):
+        macros.apply_macro(self.macro.name, self.ticket.name, response="")
+        found = tags(self.ticket.name)
+        self.assertIn("saw-changes", found)
+        self.assertNotIn("saw-reply-and-changes", found)
+
+    def test_reply_and_comment_together_are_refused(self):
+        with self.assertRaises(frappe.ValidationError):
+            macros.submit_ticket_changes(
+                self.ticket.name, macro_name=self.macro.name, reply={"message": "a"}, comment={"content": "b"}
+            )

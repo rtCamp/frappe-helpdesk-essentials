@@ -10,6 +10,8 @@ Events: the ticket's first Communication starts the "created" pass (unless an ap
 """
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import frappe
@@ -44,6 +46,56 @@ def is_processing(ticket_name: str | int) -> bool:
 
 def _was_inserted_in_this_request(ticket_name: str | int) -> bool:
     return str(ticket_name) in local("hdx_inserted_tickets", set)
+
+
+@contextmanager
+def single_trigger_run(ticket_name: str | int) -> Iterator[None]:
+    """Hold the ticket's "updated" passes while the block runs, then run triggers once against the result.
+
+    A request that makes several writes (field save, assignment, tags, a reply or comment) would otherwise run
+    triggers at the first write and skip the rest. Inside the block those passes are only noted; on a clean
+    exit one pass runs with the ticket as the block left it, compared with the ticket as it entered, and with
+    the reply or comment the block added. On an error nothing runs. Nested blocks join the outer one.
+    """
+    key = str(ticket_name)
+    batches = local("hdx_trigger_batches", dict)
+    if key in batches:
+        yield
+        return
+    batches[key] = frappe._dict(before=frappe.get_doc("HD Ticket", key), noted=False, communication=None, comment=None)
+    try:
+        yield
+    except BaseException:
+        batches.pop(key, None)
+        raise
+    batch = batches.pop(key)
+    if not batch.noted:
+        return
+    local("hdx_processed_triggers", set).discard(f"{key}:updated")
+    process_triggers(
+        frappe.get_doc("HD Ticket", key),
+        event="updated",
+        before_doc=batch.before,
+        communication=batch.communication,
+        comment=batch.comment,
+    )
+
+
+def note_ticket_update(ticket_name: str | int) -> None:
+    """Inside single_trigger_run: make sure the closing run happens, for writes that start no pass of their own
+    (e.g. a tag removed with frappe.db.delete)."""
+    _note_batched_pass(ticket_name, None, None)
+
+
+def _note_batched_pass(ticket_name: str | int, communication: Document | None, comment: Document | None) -> bool:
+    """Inside single_trigger_run: note the pass (and its reply or comment) for the closing run instead."""
+    batch = local("hdx_trigger_batches", dict).get(str(ticket_name))
+    if batch is None:
+        return False
+    batch.noted = True
+    batch.communication = communication or batch.communication
+    batch.comment = comment or batch.comment
+    return True
 
 
 def _load_enabled_triggers() -> list[frappe._dict]:
@@ -120,6 +172,10 @@ def process_triggers(
     processing = local("hdx_rules_processing", set)
     if str(doc.name) in processing:
         trigger_logger.debug("Ticket %s | event=%s | skipped: trigger run already in-flight", doc.name, event)
+        return
+
+    if event == "updated" and _note_batched_pass(doc.name, communication, comment):
+        trigger_logger.debug("Ticket %s | event=%s | held for the single run", doc.name, event)
         return
 
     if event != "created" and before_doc is None:

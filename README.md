@@ -95,6 +95,14 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
   agents create and edit only Personal macros, managers any.
 - **Hourly automations** run from `scheduler_events.hourly_long` while `HDX Settings.automations_enabled`
   is on.
+- **A macro applies all at once.** On the ticket page, a macro with a response puts it in the reply or comment
+  editor and *stages* its field changes (a bar under the Reply / Comment buttons, with **Apply now** and
+  discard). Send or Comment then calls `rules.macros.submit_ticket_changes`, which applies the changes and
+  sends the message in one request; a failure (e.g. no outgoing email account) rolls back both. A macro
+  without a response applies when picked.
+- **One trigger run per macro:** `rules.triggers.single_trigger_run(ticket)` holds a ticket's "updated"
+  passes while a macro writes (field save, assignee, tags, followers, the reply or comment) and then runs
+  triggers once, with all of it in view. Without it, triggers ran at the first write and missed the rest.
 
 ## AI triage
 
@@ -158,6 +166,7 @@ git merge-file -p frappe_helpdesk_extended/desk/src_override/<file> /tmp/base /t
 ```
 
 Resolve any conflicts by hand, and compare `desk/vite.config.js` and `desk/package.json` with stock's too.
+`desk/.prettierrc.json` is Helpdesk's prettier setup, so formatting an override leaves stock's lines as they are.
 
 | Override (in `desk/src_override`) | Adds |
 |---|---|
@@ -165,7 +174,8 @@ Resolve any conflicts by hand, and compare `desk/vite.config.js` and `desk/packa
 | `components/layouts/AppSidebar.vue`, `layoutSettings.ts` | the Automation and AI Triage sections |
 | `components/ListViewBuilder.vue`, `ListRows.vue` | who may save a view; row labels, quick filters |
 | `components/ViewModal.vue`, `composables/useView.ts`, `components/Settings/settingsModal.ts` | team views; Settings > Views |
-| `components/CommunicationArea.vue`, `pages/ticket/Tickets.vue` | Apply Macro, bulk Apply Macro |
+| `components/CommunicationArea.vue`, `pages/ticket/Tickets.vue` | Apply Macro and its staged changes, bulk Apply Macro |
+| `components/EmailEditor.vue`, `components/CommentTextEditor.vue` | sending a staged macro's changes with the message |
 | `pages/ticket/TicketAgent.vue`, `components/ticket-agent/TicketDetailsTab.vue`, `TicketHeader.vue` | the triage panel, Re Triage, the triage banner |
 | `pages/ticket/MobileTicketAgent.vue` | the same on the mobile ticket page |
 | `components/EmailContent.vue` | the email stylesheet path under this app's assets |
@@ -364,9 +374,10 @@ Protected (never set by a macro): SLA and response-time fields, feedback fields,
 `status_category`, merge and split fields, `via_customer_portal`, `template`, `key`.
 
 Response: when `has_response`, `response` (Jinja, 2.1) is sent as a reply (`Communication`) or an internal
-comment (`Comment`), with copies of the macro's attachments. Bulk apply sends it; on the ticket page the
-macro's field changes are written at once and the rendered response is put in the reply or comment editor
-for the agent to send.
+comment (`Comment`), with copies of the macro's attachments. Bulk apply sends it. On the ticket page the
+rendered response goes into the reply or comment editor and the field changes wait for it:
+`submit_ticket_changes(ticket_id, macro_name, field_updates, reply | comment)` applies them with what the
+agent sends, in one request.
 
 ## 4. Views
 

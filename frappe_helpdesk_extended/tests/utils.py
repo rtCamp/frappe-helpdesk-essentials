@@ -19,6 +19,7 @@ REQUEST_STATE = (
     "hdx_inserted_tickets",
     "hdx_rule_communications",
     "hdx_rule_registry",
+    "hdx_trigger_batches",
 )
 
 

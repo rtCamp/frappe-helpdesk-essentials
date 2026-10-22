@@ -330,6 +330,10 @@ def apply_field_updates(ticket: Document, field_updates: list[dict] | dict | Non
     for entry, updates in registered_updates.values():
         frappe.get_attr(entry["apply"])(ticket, updates)
 
+    from frappe_helpdesk_extended.rules.triggers import note_ticket_update
+
+    # Inside single_trigger_run: a write that starts no pass of its own (a tag removal) still gets the run
+    note_ticket_update(ticket.name)
     return list(merged_updates.keys())
 
 
@@ -340,9 +344,21 @@ def _apply_macro_to_ticket(
     response: str | None = None,
     source: str = "macro",
 ) -> None:
+    from frappe_helpdesk_extended.rules.triggers import single_trigger_run
+
     _ensure_ticket_not_closed(ticket)
     registry.macro_before_apply(ticket, macro=macro, field_updates=field_updates, source=source)
-    _apply_macro_to_ticket_inner(macro, ticket, field_updates, response)
+    # One trigger run after the field changes, assignee, tags and the response, instead of one at the first write
+    with single_trigger_run(ticket.name):
+        _apply_macro_to_ticket_inner(macro, ticket, field_updates, response)
+
+
+def merged_macro_updates(macro: Document | None, field_updates: list[dict] | None) -> dict:
+    """The macro's actions, with the agent's overrides on top."""
+    merged = {action.field.strip().lower(): action.value for action in macro.actions} if macro else {}
+    for update in field_updates or []:
+        merged[update["field"].strip().lower()] = update["value"]
+    return merged
 
 
 def _apply_macro_to_ticket_inner(
@@ -351,13 +367,7 @@ def _apply_macro_to_ticket_inner(
     field_updates: list[dict] | None,
     response: str | None,
 ) -> None:
-    merged_updates = {action.field.strip().lower(): action.value for action in macro.actions}
-
-    if field_updates:
-        for update in field_updates:
-            merged_updates[update["field"].strip().lower()] = update["value"]
-
-    apply_field_updates(ticket, merged_updates)
+    apply_field_updates(ticket, merged_macro_updates(macro, field_updates))
 
     if response is not None:
         final_response = response
@@ -558,6 +568,74 @@ def apply_macro(
         field_updates=field_updates,
         response=response,
     )
+
+
+@frappe.whitelist(methods=["POST"])
+def submit_ticket_changes(
+    ticket_id: str | int,
+    macro_name: str | None = None,
+    field_updates: str | list[dict] | None = None,
+    reply: str | dict | None = None,
+    comment: str | dict | None = None,
+) -> dict:
+    """Apply a staged macro's changes and send the reply, or add the comment, in one request.
+
+    The changes are the macro's actions (``macro_name``), with ``field_updates`` on top; the message is what
+    the agent sends from the editor (``reply``: ``{"message", "to", "cc", "bcc", "attachments",
+    "from_email"}`` as reply_via_agent takes them; ``comment``: ``{"content", "attachments"}``), not the
+    macro's response. One trigger run sees the changes and the message together, and a failure anywhere (e.g.
+    no outgoing email account) rolls back all of it.
+    """
+    from frappe_helpdesk_extended.rules.triggers import single_trigger_run
+
+    if not is_agent():
+        frappe.throw(_("Only agents can apply macros."), frappe.PermissionError)
+    if isinstance(field_updates, str):
+        field_updates = frappe.parse_json(field_updates)
+    _validate_field_updates(field_updates)
+    reply, comment = _as_dict(reply, "reply"), _as_dict(comment, "comment")
+    if reply and comment:
+        frappe.throw(_("Send a reply or a comment, not both."))
+
+    macro = None
+    if macro_name:
+        macro = frappe.get_doc(names.MACRO, macro_name)
+        macro.check_permission("read")
+        _ensure_macro_enabled(macro)
+
+    ticket = frappe.get_doc("HD Ticket", str(ticket_id))
+    ticket.check_permission("write")
+    _ensure_ticket_not_closed(ticket)
+    registry.macro_before_apply(ticket, macro=macro, field_updates=field_updates, source="submit")
+
+    updated: list[str] = []
+    with single_trigger_run(ticket.name):
+        if macro or field_updates:
+            updated = apply_field_updates(ticket, merged_macro_updates(macro, field_updates))
+            # The save moved the ticket on; the message goes out from the saved state
+            ticket = frappe.get_doc("HD Ticket", ticket.name)
+        if reply:
+            ticket.reply_via_agent(
+                reply.get("message") or "",
+                from_email=reply.get("from_email") or None,
+                to=reply.get("to") or None,
+                cc=reply.get("cc") or None,
+                bcc=reply.get("bcc") or None,
+                attachments=reply.get("attachments") or [],
+            )
+        elif comment:
+            ticket.new_comment(comment.get("content") or "", attachments=comment.get("attachments") or [])
+    return {"updated_fields": updated}
+
+
+def _as_dict(value: str | dict | None, name: str) -> dict | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, str):
+        value = frappe.parse_json(value)
+    if not isinstance(value, dict):
+        frappe.throw(_("{0} must be an object.").format(name))
+    return value
 
 
 BULK_MACRO_CHUNK_SIZE = 100
