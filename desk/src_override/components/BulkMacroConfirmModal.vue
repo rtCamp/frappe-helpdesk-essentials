@@ -1,5 +1,5 @@
-<!-- New file (no stock equivalent): confirm dialog listing a macro's field changes before it is applied to selected tickets. -->
-<!-- New component — bulk macro confirm listing the macro's field actions first. -->
+<!-- New file (no stock equivalent): confirm dialog that lists a macro's field
+     changes before it is applied to the selected tickets. -->
 <template>
   <Dialog
     v-model="show"
@@ -36,8 +36,14 @@
               {{ __("Ticket fields this macro sets:") }}
             </p>
             <ul class="flex flex-col gap-1 rounded bg-surface-gray-1 px-3 py-2">
-              <li v-for="action in fieldActions" :key="action.field" class="flex gap-2">
-                <span class="min-w-24 shrink-0 text-ink-gray-6">{{ action.label }}</span>
+              <li
+                v-for="action in fieldActions"
+                :key="action.field"
+                class="flex gap-2"
+              >
+                <span class="min-w-24 shrink-0 text-ink-gray-6">{{
+                  action.label
+                }}</span>
                 <span class="font-medium text-ink-gray-8">
                   {{ describeMacroValue(action.value, __("(clear)")) }}
                 </span>
@@ -48,7 +54,11 @@
             {{ __("This macro sets no ticket field.") }}
           </p>
           <p class="text-sm text-ink-gray-5">
-            {{ __("Any tag, follower or response actions of this macro are applied as well.") }}
+            {{
+              __(
+                "Any tag, follower or response actions of this macro are applied as well."
+              )
+            }}
           </p>
         </template>
       </div>
@@ -93,7 +103,9 @@ const actionsResource = createResource({
   makeParams: () => ({ macro_name: props.macro.name }),
 });
 
-const fieldActions = computed<MacroFieldAction[]>(() => actionsResource.data?.actions ?? []);
+const fieldActions = computed<MacroFieldAction[]>(
+  () => actionsResource.data?.actions ?? []
+);
 
 watch(
   show,
@@ -102,11 +114,11 @@ watch(
     shownCount.value = props.ticketCount;
     loadError.value = false;
     actionsResource.data = null;
-    const seq = ++fetchSeq;
-    // Global error toast already reports the failure; ignore a superseded fetch.
+    const fetchId = ++fetchSeq;
+    // The global error toast reports the failure. A superseded fetch is ignored.
     actionsResource.fetch().catch(() => {
-      if (seq !== fetchSeq) return;
-      // frappe-ui restores previous data on failure; never show it.
+      if (fetchId !== fetchSeq) return;
+      // frappe-ui restores the previous data on failure, so clear it again.
       actionsResource.data = null;
       loadError.value = true;
     });

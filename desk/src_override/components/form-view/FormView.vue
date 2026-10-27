@@ -1,9 +1,12 @@
-<!-- New file (no stock equivalent): meta-driven form used by the AI triage and settings pages. -->
+<!-- New file (no stock equivalent): meta-driven doctype form with optional tabs, used by the AI triage and settings pages. -->
 <template>
   <div class="w-full">
-    <!-- Single tab: render fields directly without tab header -->
+    <!-- A single tab renders without a tab header. -->
     <template v-if="tabKeys.length === 1">
-      <div :class="tabBodyClassName" class="border border-outline-gray-1 rounded-lg bg-transparent">
+      <div
+        :class="tabBodyClassName"
+        class="border border-outline-gray-1 rounded-lg bg-transparent"
+      >
         <template v-if="isCustomTab(tabKeys[0])">
           <component :is="getCustomComponent(tabKeys[0])" />
         </template>
@@ -24,7 +27,6 @@
       </div>
     </template>
 
-    <!-- Multiple tabs: render with tab header navigation -->
     <Tabs
       v-else-if="tabKeys.length > 1"
       v-model="activeTab"
@@ -33,7 +35,10 @@
       :class="tabHeaderClassName"
     >
       <template #tab-panel="{ tab }: { tab: any }">
-        <div :class="tabBodyClassName" class="border border-outline-gray-1 rounded-lg bg-transparent">
+        <div
+          :class="tabBodyClassName"
+          class="border border-outline-gray-1 rounded-lg bg-transparent"
+        >
           <template v-if="isCustomTab(tab.name)">
             <component :is="getCustomComponent(tab.name)" />
           </template>
@@ -92,19 +97,17 @@ const emit = defineEmits<{
   (e: "submit", values: Record<string, unknown>): void;
 }>();
 
-// Provide context
-const ctx = provideFormView();
+const formContext = provideFormView();
 watch(
   () => [props.docname, props.doctype],
-  ([dn, dt]) => {
-    ctx.docname.value = dn;
-    ctx.doctype.value = dt;
-    ctx.mutateData.value = props.mutateData || null;
+  ([docname, doctype]) => {
+    formContext.docname.value = docname;
+    formContext.doctype.value = doctype;
+    formContext.mutateData.value = props.mutateData || null;
   },
   { immediate: true }
 );
 
-// Tab management
 const tabKeys = computed(() => Object.keys(props.tabs ?? {}));
 
 const activeTab = ref(0);
@@ -129,16 +132,15 @@ const getTabFields = (key: string): Field[] => {
   return Array.isArray(tab) ? tab : [];
 };
 
-/** Only standard (Field[]) tabs, used by FieldRenderer for baseline computation */
+// Field tabs only; FieldRenderer builds its baseline values from these.
 const standardTabsMap = computed(() => {
   const result: Record<string, Field[]> = {};
-  for (const [key, val] of Object.entries(props.tabs)) {
-    if (Array.isArray(val)) result[key] = val;
+  for (const [key, tab] of Object.entries(props.tabs)) {
+    if (Array.isArray(tab)) result[key] = tab;
   }
   return result;
 });
 
-// Ref to child FieldRenderer for imperative submit/reset
 const fieldRendererRef = ref<InstanceType<typeof FieldRenderer> | null>(null);
 
 const handleChange = (values: Record<string, unknown> | null) => {
@@ -149,7 +151,6 @@ const handleSubmit = (values: Record<string, unknown>) => {
   emit("submit", values);
 };
 
-// Expose submit/reset so parent can call them via template ref
 defineExpose({
   submitForm: () => fieldRendererRef.value?.submitForm(),
   resetForm: () => fieldRendererRef.value?.resetForm(),

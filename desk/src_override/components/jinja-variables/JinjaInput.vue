@@ -1,11 +1,5 @@
-<!-- New file (no stock equivalent): Jinja-aware input. -->
-<!--
-  Plain-text input that shows a grouped Jinja variable suggestion dropdown
-  whenever the user types `{{`. Selecting a variable replaces the `{{...`
-  prefix with `{{ variable.name }}`.
-
-  Drop-in replacement for <FormControl type="text"> — same v-model interface.
--->
+<!-- New file (no stock equivalent): text input with v-model that suggests Jinja
+     variables after {{ and inserts the picked one as {{ variable }}. -->
 <template>
   <div class="relative">
     <input
@@ -23,7 +17,7 @@
       @input="onInput"
       @keydown="onKeyDown"
       @blur="onBlur"
-    >
+    />
 
     <JinjaDropdown
       :active="dropState.active"
@@ -31,7 +25,7 @@
       :selected-index="dropState.selectedIndex"
       :anchor-rect="dropState.anchorRect"
       @select="insertVariable"
-      @hover="(i) => (dropState.selectedIndex = i)"
+      @hover="(index) => (dropState.selectedIndex = index)"
     />
   </div>
 </template>
@@ -48,8 +42,6 @@ const props = defineProps<{
   modelValue: string;
   placeholder?: string;
   disabled?: boolean;
-  /** Optional override for the Jinja variable filter function (e.g. bulk-ticket context). */
-  customFilterVars?: (query: string) => JinjaVar[];
 }>();
 
 const emit = defineEmits<{
@@ -57,9 +49,7 @@ const emit = defineEmits<{
 }>();
 
 const inputRef = ref<HTMLInputElement | null>(null);
-const { filterVars: defaultFilterVars } = useJinjaVariables();
-const filterVars = (query: string) =>
-  props.customFilterVars ? props.customFilterVars(query) : defaultFilterVars(query);
+const { filterVars } = useJinjaVariables();
 
 const dropState = reactive({
   active: false,
@@ -69,15 +59,17 @@ const dropState = reactive({
 });
 
 function omitClass(attrs: Record<string, unknown>) {
-  return Object.fromEntries(Object.entries(attrs).filter(([k]) => k !== "class"));
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([key]) => key !== "class")
+  );
 }
 
 function refreshDropdown() {
   const input = inputRef.value;
   if (!input) return;
 
-  const pos = input.selectionStart ?? props.modelValue.length;
-  const textBefore = props.modelValue.slice(0, pos);
+  const cursor = input.selectionStart ?? props.modelValue.length;
+  const textBefore = props.modelValue.slice(0, cursor);
   const match = /\{\{([^}]*)$/.exec(textBefore);
 
   if (match) {
@@ -98,53 +90,60 @@ function refreshDropdown() {
   }
 }
 
-function onInput(e: Event) {
+function onInput(event: Event) {
   if (props.disabled) return;
-  emit("update:modelValue", (e.target as HTMLInputElement).value);
+  emit("update:modelValue", (event.target as HTMLInputElement).value);
   nextTick(refreshDropdown);
 }
 
-function onKeyDown(e: KeyboardEvent) {
+function onKeyDown(event: KeyboardEvent) {
   if (!dropState.active) return;
 
-  if (e.key === "ArrowDown") {
-    e.preventDefault();
-    dropState.selectedIndex = (dropState.selectedIndex + 1) % dropState.items.length;
-  } else if (e.key === "ArrowUp") {
-    e.preventDefault();
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
     dropState.selectedIndex =
-      (dropState.selectedIndex + dropState.items.length - 1) % dropState.items.length;
-  } else if (e.key === "Enter" || e.key === "Tab") {
+      (dropState.selectedIndex + 1) % dropState.items.length;
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    dropState.selectedIndex =
+      (dropState.selectedIndex + dropState.items.length - 1) %
+      dropState.items.length;
+  } else if (event.key === "Enter" || event.key === "Tab") {
     const item = dropState.items[dropState.selectedIndex];
     if (item) {
-      e.preventDefault();
+      event.preventDefault();
       insertVariable(item);
     }
-  } else if (e.key === "Escape") {
-    e.preventDefault();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
     dropState.active = false;
   }
 }
 
+// Delayed so a click on a suggestion lands before the dropdown closes.
 function onBlur() {
-  setTimeout(() => { dropState.active = false; }, 150);
+  setTimeout(() => {
+    dropState.active = false;
+  }, 150);
 }
 
 function insertVariable(item: JinjaVar) {
   const input = inputRef.value;
   if (!input) return;
 
-  const pos = input.selectionStart ?? props.modelValue.length;
-  const textBefore = props.modelValue.slice(0, pos);
+  const cursor = input.selectionStart ?? props.modelValue.length;
+  const textBefore = props.modelValue.slice(0, cursor);
   const match = /\{\{([^}]*)$/.exec(textBefore);
   if (!match) return;
 
-  const startPos = pos - match[0].length;
+  const startPos = cursor - match[0].length;
   const insertion = `{{ ${item.value} }}`;
-  const newVal =
-    props.modelValue.slice(0, startPos) + insertion + props.modelValue.slice(pos);
+  const newValue =
+    props.modelValue.slice(0, startPos) +
+    insertion +
+    props.modelValue.slice(cursor);
 
-  emit("update:modelValue", newVal);
+  emit("update:modelValue", newValue);
   dropState.active = false;
 
   nextTick(() => {

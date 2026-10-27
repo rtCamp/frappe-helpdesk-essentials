@@ -1,4 +1,5 @@
-"""The triage job: classify a ticket with the configured provider and write its HDX Ticket Triage row."""
+"""The triage job: classify a ticket with the configured provider, write the result to the ticket's `hdx_*`
+fields and log the run in HDX Triage Log."""
 
 import json
 from datetime import datetime
@@ -15,29 +16,27 @@ from frappe_helpdesk_extended.common import names, rules_bridge
 
 QUEUE = "long"
 REALTIME_EVENT = "hdx:triage_complete"
-# The model's answer for "no specific sub-reason"; it maps to no sub-intent
+# The model's answer for "no specific sub-reason"; it maps to an empty sub-intent.
 NO_SUB_INTENT = "(none)"
 logger = frappe.logger("hdx-ai-triage")
 
 
-# Catalogue --------------------------------------------------------------------
-#
-# Intents and sub-intents are named by title, or by an explicit key; the model always sees titles, and a
-# title it returns is mapped back to the record's name.
+# Intents and sub-intents are named by title or by an explicit key. The model always sees titles, and a title
+# it returns is mapped back to the record's name.
 
 
 @redis_cache()
 def get_active_intents() -> dict[str, str]:
     """{title: name} of enabled intents."""
     rows = frappe.get_all(names.TRIAGE_INTENT, {"enabled": 1}, ["name", "title"], order_by="title asc")
-    return {r.title or r.name: r.name for r in rows}
+    return {row.title or row.name: row.name for row in rows}
 
 
 @redis_cache()
 def get_active_sub_intents() -> dict[str, str]:
     """{title: name} of enabled sub-intents."""
     rows = frappe.get_all(names.TRIAGE_SUB_INTENT, {"enabled": 1}, ["name", "title"], order_by="title asc")
-    return {r.title or r.name: r.name for r in rows}
+    return {row.title or row.name: row.name for row in rows}
 
 
 @redis_cache()
@@ -46,13 +45,16 @@ def get_active_sentiments() -> list[str]:
 
 
 def clear_catalogue_cache() -> None:
-    for fn in (get_active_intents, get_active_sub_intents, get_active_sentiments):
-        fn.clear_cache()
+    for cached_function in (get_active_intents, get_active_sub_intents, get_active_sentiments):
+        cached_function.clear_cache()
 
 
 def build_triage_schema(intents: list[str], sub_intents: list[str], sentiments: list[str]) -> dict:
-    """The strict JSON schema the model answers in. Intent, sub-intent and sentiment are enums of the configured
-    records; sub_intent is left out when there are none, since strict mode rejects an empty enum."""
+    """The strict JSON schema the model answers in.
+
+    Intent, sub-intent and sentiment are enums of the configured records. sub_intent is left out when there are
+    no sub-intents, since strict mode rejects an empty enum.
+    """
     schema = {
         "type": "object",
         "properties": {
@@ -61,8 +63,8 @@ def build_triage_schema(intents: list[str], sub_intents: list[str], sentiments: 
                 "description": "The primary reason the customer is reaching out.",
                 "enum": intents,
             },
-            # A plain string enum with a "none" choice, not null: providers differ on null in an enum (Gemini
-            # documents string enums only), and a string enum works everywhere.
+            # A string enum with a "none" choice instead of null: providers differ on null in an enum, and
+            # Gemini documents string enums only.
             "sub_intent": {
                 "type": "string",
                 "description": (
@@ -121,15 +123,18 @@ def build_triage_schema(intents: list[str], sub_intents: list[str], sentiments: 
     return schema
 
 
-# Job --------------------------------------------------------------------------
+def triage_status(ticket_name: str | int) -> str | None:
+    """The ticket's triage status (Pending, Completed or Failed); None when it was never triaged."""
+    return frappe.db.get_value("HD Ticket", str(ticket_name), names.TRIAGE_STATUS) or None
 
 
-def triage_name_for(ticket_name: str | int) -> str | None:
-    return frappe.db.get_value(names.TICKET_TRIAGE, {"ticket": str(ticket_name)}, "name")
+def mark_pending(ticket_name: str | int) -> None:
+    """Set the ticket's triage status to Pending with a plain write: no save, no rules, no modified bump."""
+    frappe.db.set_value("HD Ticket", str(ticket_name), names.TRIAGE_STATUS, "Pending", update_modified=False)
 
 
 def enqueue_triage(ticket_name: str | int) -> None:
-    """One job per ticket on the `long` queue; a job already queued for the ticket is not duplicated."""
+    """Queue the triage job on the `long` queue, unless one is already queued for the ticket."""
     frappe.enqueue(
         "frappe_helpdesk_extended.ai_triage.triage.run_triage",
         queue=QUEUE,
@@ -147,8 +152,8 @@ def ticket_text(ticket: Document) -> str:
 def run_triage(ticket_name: str | int) -> None:
     """Background job: classify the ticket and record the outcome.
 
-    The held "created" trigger pass is released (`_settle`) once this attempt records Completed or Failed;
-    a disabled run writes nothing and leaves it owed.
+    `_settle` releases the held "created" trigger pass once this attempt records Completed or Failed. A run with
+    AI triage off writes nothing and leaves the pass owed.
     """
     ticket_name = str(ticket_name)
     try:
@@ -161,13 +166,16 @@ def run_triage(ticket_name: str | int) -> None:
         sub_intents = get_active_sub_intents()
         sentiments = get_active_sentiments()
         if not intents:
-            _update_triage_status(ticket_name, "Failed", error="No active intents configured")
+            _record_failure(ticket_name, "No active intents configured")
             return
         if not sentiments:
-            _update_triage_status(ticket_name, "Failed", error="No active sentiments configured")
+            _record_failure(ticket_name, "No active sentiments configured")
             return
 
         ticket = frappe.get_doc("HD Ticket", ticket_name)
+        if ticket.status == "Closed":
+            _record_failure(ticket_name, "Cannot triage a closed ticket. Reopen it first.")
+            return
         schema = build_triage_schema(list(intents), list(sub_intents), sentiments)
         result = get_provider(settings).classify(
             settings.prompt_template or DEFAULT_PROMPT, ticket_text(ticket), schema
@@ -176,54 +184,43 @@ def run_triage(ticket_name: str | int) -> None:
         confidence = classification.get("confidence") or {}
         sentiment = classification.get("sentiment")
 
-        triage_name = triage_name_for(ticket_name)
-        triage = (
-            frappe.get_doc(names.TICKET_TRIAGE, triage_name)
-            if triage_name
-            else frappe.new_doc(names.TICKET_TRIAGE, ticket=ticket_name)
-        )
-        triage.update(
-            {
-                "status": "Completed",
-                "intent": intents.get(classification.get("intent") or ""),
-                "sub_intent": sub_intents.get(classification.get("sub_intent") or ""),
-                "sentiment": sentiment if sentiment in sentiments else None,
-                "language": normalize_language(classification.get("language") or ""),
-                "priority": classification.get("priority") or "",
-                "summary": classification.get("summary") or "",
-                "confidence_intent": confidence.get("intent") or 0,
-                "confidence_sentiment": confidence.get("sentiment") or 0,
-                "confidence_language": confidence.get("language") or 0,
-                "raw_response": json.dumps(result.raw),
-                "model": result.model,
-                "tokens_in": result.tokens_in,
-                "tokens_out": result.tokens_out,
-                "triaged_at": now_datetime(),
-                "error": "",
-            }
-        )
-        # Runs in a background job as Administrator or the enqueuing user; the triage row is system-owned.
-        triage.flags.ignore_permissions = True
-        triage.save()
-        frappe.db.commit()  # nosemgrep
-        logger.info(f"Ticket {ticket_name} triaged: intent={triage.intent}")
+        result_values = {
+            "status": "Completed",
+            "intent": intents.get(classification.get("intent") or ""),
+            "sub_intent": sub_intents.get(classification.get("sub_intent") or ""),
+            "sentiment": sentiment if sentiment in sentiments else None,
+            "language": normalize_language(classification.get("language") or ""),
+            "priority": classification.get("priority") or "",
+            "summary": classification.get("summary") or "",
+            "confidence_intent": confidence.get("intent") or 0,
+            "confidence_sentiment": confidence.get("sentiment") or 0,
+            "confidence_language": confidence.get("language") or 0,
+        }
+        run = {
+            "raw_response": json.dumps(result.raw),
+            "model": result.model,
+            "tokens_in": result.tokens_in,
+            "tokens_out": result.tokens_out,
+        }
+        _record(ticket_name, result_values, run)
+        logger.info(f"Ticket {ticket_name} triaged: intent={result_values['intent']}")
     except Exception as e:
         frappe.db.rollback()
         logger.error(f"Triage of ticket {ticket_name} failed: {e}")
-        _update_triage_status(ticket_name, "Failed", error=str(e))
+        _record_failure(ticket_name, str(e))
+        # Background job: persist the failure after the rollback above.
         frappe.db.commit()  # nosemgrep
     finally:
         _settle(ticket_name)
 
 
 def _settle(ticket_name: str) -> None:
-    """Release the held "created" pass once triage has an outcome, and tell open ticket pages.
+    """Release the held "created" pass once triage has an outcome, and notify open ticket pages.
 
-    A pass released after the freeze timeout is claimed but not run: the ticket has been worked on since, so
-    its creation-time rules would act on a stale picture.
+    A pass released after the freeze timeout is claimed but not run: the ticket has been worked on since, so its
+    creation-time rules would act on stale data.
     """
-    status = frappe.db.get_value(names.TICKET_TRIAGE, {"ticket": ticket_name}, "status")
-    if status in ("Completed", "Failed"):
+    if triage_status(ticket_name) in ("Completed", "Failed"):
         try:
             rules_bridge.run_deferred_created_pass(ticket_name, fire=not has_lock_deadline_passed(ticket_name))
         except Exception:
@@ -237,24 +234,61 @@ def _settle(ticket_name: str) -> None:
         room=f"open_doc:HD Ticket/{ticket_name}",
         after_commit=True,
     )
+    # Background job: commit so the realtime event and released pass take effect.
     frappe.db.commit()  # nosemgrep
 
 
-def _update_triage_status(ticket_name: str, status: str, error: str = "") -> None:
-    """Record an outcome without the controller (no rules pass, no closed-ticket check)."""
+def _record(ticket_name: str, values: dict, run: dict) -> None:
+    """Write a completed triage: the result on the ticket, a log row, then the ticket's "updated" trigger pass.
+
+    The "updated" pass is skipped while the held "created" pass is owed; `_settle` releases that one.
+    """
+    before = frappe.get_doc("HD Ticket", ticket_name)
+    # Not a ticket save: no SLA, assignment or notification logic, and no "modified" conflict for an agent with
+    # the ticket open. The trigger pass below compares against the ticket as it was before.
+    frappe.db.set_value(
+        "HD Ticket",
+        ticket_name,
+        {names.TRIAGE_TICKET_FIELDS[key]: value for key, value in values.items()},
+        update_modified=False,
+    )
+    _log(ticket_name, {**values, **run, "error": ""})
+    if not rules_bridge.is_created_pass_pending(ticket_name):
+        rules_bridge.run_updated_pass(ticket_name, before_doc=before)
+    # Background job: persist the result before the trigger pass is released.
+    frappe.db.commit()  # nosemgrep
+
+
+def _record_failure(ticket_name: str, error: str) -> None:
+    """Write a failed triage: the ticket's status, a log row with the error and the "updated" trigger pass.
+
+    The trigger pass runs as in `_record`, so rules on `hdx_triage_status` see the failure. Earlier results stay
+    on the ticket.
+    """
     try:
-        triage_name = triage_name_for(ticket_name)
-        if triage_name:
-            frappe.db.set_value(
-                names.TICKET_TRIAGE,
-                triage_name,
-                {"status": status, "error": error, "triaged_at": now_datetime()},
-            )
+        if not frappe.db.exists("HD Ticket", ticket_name):
+            return
+        before = frappe.get_doc("HD Ticket", ticket_name)
+        frappe.db.set_value("HD Ticket", ticket_name, names.TRIAGE_STATUS, "Failed", update_modified=False)
+        _log(ticket_name, {"status": "Failed", "error": error})
     except Exception as e:
         logger.error(f"Could not record triage status for ticket {ticket_name}: {e}")
+        return
+    if not rules_bridge.is_created_pass_pending(ticket_name):
+        try:
+            rules_bridge.run_updated_pass(ticket_name, before_doc=before)
+        except Exception:
+            frappe.log_error(
+                title=f"AI triage: trigger pass after a failed triage of ticket {ticket_name} failed",
+                message=frappe.get_traceback(),
+            )
 
 
-# Freeze deadline --------------------------------------------------------------
+def _log(ticket_name: str, values: dict) -> None:
+    # Runs in a background job as Administrator or the enqueuing user; the log is system-owned.
+    frappe.get_doc({"doctype": names.TRIAGE_LOG, "ticket": ticket_name, "triaged_at": now_datetime(), **values}).insert(
+        ignore_permissions=True
+    )
 
 
 def get_lock_deadline(ticket_name: str | int) -> datetime | None:

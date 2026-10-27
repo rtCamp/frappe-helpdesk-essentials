@@ -1,9 +1,10 @@
-"""Language model providers. A provider sends the prompt, the ticket text and a strict JSON schema to a chat
-completions endpoint and returns the parsed classification.
+"""Language model providers.
 
-HDX Settings.provider picks one of PROVIDERS. Both speak the OpenAI chat-completions format; they differ only in
-the URL, the auth header and whether the model goes in the body. `extra_headers` adds headers (gateways, API
-Management), `request_timeout` bounds each attempt, and a timeout, lost connection, 429 or 5xx is tried once more.
+A provider sends the prompt, the ticket text and a strict JSON schema to a chat completions endpoint and returns
+the parsed classification. `HDX Settings.provider` picks one of PROVIDERS. Both use the OpenAI chat completions
+format and differ only in the URL, the auth header and whether the model goes in the body. `extra_headers` adds
+headers for gateways such as Azure API Management, `request_timeout` bounds each attempt, and a timeout, lost
+connection, 429 or 5xx is retried once.
 """
 
 import json
@@ -18,14 +19,17 @@ TIMEOUT_SECONDS = 45
 SCHEMA_NAME = "ticket_classification"
 API_KEY_PLACEHOLDER = "{api_key}"
 RETRY_STATUSES = {429, 500, 502, 503, 504}
-# Wait before the one retry: the provider's Retry-After when it sends one, within this cap
-RETRY_WAIT_SECONDS, MAX_RETRY_WAIT_SECONDS = 2, 10
+# Wait before the retry, unless the provider sends Retry-After; that is honored up to the cap.
+RETRY_WAIT_SECONDS = 2
+MAX_RETRY_WAIT_SECONDS = 10
 ERROR_TEXT_LIMIT = 500
 
 
 def parse_extra_headers(raw: str | None, api_key: str) -> dict[str, str]:
-    """`extra_headers`: one "Name: value" per line; blank lines and lines starting with # are skipped.
-    `{api_key}` in a value is replaced with the API Key."""
+    """Parse `extra_headers`, one "Name: value" per line.
+
+    Blank lines and lines starting with # are skipped, and `{api_key}` in a value is replaced with the API key.
+    """
     headers = {}
     for number, line in enumerate((raw or "").splitlines(), start=1):
         line = line.strip()
@@ -38,10 +42,6 @@ def parse_extra_headers(raw: str | None, api_key: str) -> dict[str, str]:
     return headers
 
 
-def uses_api_key(raw: str | None) -> bool:
-    return API_KEY_PLACEHOLDER in (raw or "")
-
-
 @dataclass
 class ProviderResult:
     classification: dict
@@ -52,7 +52,7 @@ class ProviderResult:
 
 
 class ChatCompletionsProvider:
-    """Base class: subclasses give the URL and headers, and may add to the body."""
+    """Base class: subclasses supply the URL and auth headers, and may add to the body."""
 
     def __init__(self, settings: HDXSettings) -> None:
         self.settings = settings
@@ -61,8 +61,8 @@ class ChatCompletionsProvider:
         self.model = settings.model or ""
         self.timeout = settings.request_timeout or TIMEOUT_SECONDS
         self.extra_headers = parse_extra_headers(settings.extra_headers, self.api_key)
-        # A custom header carries the key, so the default auth header stays out
-        self.custom_auth = uses_api_key(settings.extra_headers)
+        # When a custom header carries the key, the default auth header is left out.
+        self.custom_auth = API_KEY_PLACEHOLDER in (settings.extra_headers or "")
 
     def url(self) -> str:
         raise NotImplementedError
@@ -100,7 +100,7 @@ class ChatCompletionsProvider:
                 time.sleep(_retry_wait(response))
                 continue
             if not response.ok:
-                # The provider's own message says what it rejected (a schema feature, the model name, the key)
+                # The provider's message says what it rejected, such as a schema feature, the model or the key.
                 raise requests.HTTPError(
                     f"{response.status_code} from the AI provider: {response.text[:ERROR_TEXT_LIMIT]}",
                     response=response,
@@ -124,7 +124,7 @@ class ChatCompletionsProvider:
 
 
 class OpenAICompatible(ChatCompletionsProvider):
-    """Any server with an OpenAI-style /chat/completions endpoint (OpenAI, vLLM, Ollama, LiteLLM, …)."""
+    """Any server with an OpenAI-style /chat/completions endpoint, such as OpenAI, vLLM, Ollama or LiteLLM."""
 
     def url(self) -> str:
         return f"{self.endpoint}/chat/completions"
@@ -162,7 +162,7 @@ PROVIDERS = {
 
 
 def get_provider(settings: HDXSettings) -> ChatCompletionsProvider:
-    provider = PROVIDERS.get(settings.provider or "OpenAI-compatible")
-    if not provider:
+    provider_class = PROVIDERS.get(settings.provider or "OpenAI-compatible")
+    if not provider_class:
         raise ValueError(f"Unknown AI provider {settings.provider!r}.")
-    return provider(settings)
+    return provider_class(settings)

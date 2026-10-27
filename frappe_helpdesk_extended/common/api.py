@@ -18,7 +18,6 @@ UI_DOCTYPES = (
     names.AUTOMATION,
     names.MACRO,
     names.SETTINGS,
-    names.TICKET_TRIAGE,
     names.TRIAGE_INTENT,
     names.TRIAGE_SUB_INTENT,
     names.TRIAGE_SENTIMENT,
@@ -33,7 +32,13 @@ SETTINGS_FLAGS = ("automations_enabled", "ai_enabled", "block_macros_while_pendi
 @frappe.read_only()
 @agent_only
 def get_ui_context() -> dict:
-    """Doctype permissions, roles and feature switches the agent UI gates its pages and buttons on."""
+    """Permissions, roles and feature switches the agent UI gates its pages and buttons on.
+
+    Also lists the HD Ticket fields that macros and rule actions may not set, so the editors can hide them.
+    """
+    from frappe_helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro import SENSITIVE_MACRO_FIELDS
+    from frappe_helpdesk_extended.rules.engine import TICKET_MUTATION_DENYLIST
+
     perms = {ptype: [] for ptype in ("can_read", "can_write", "can_create", "can_delete")}
     for doctype in UI_DOCTYPES:
         for ptype in ("read", "write", "create", "delete"):
@@ -46,6 +51,10 @@ def get_ui_context() -> dict:
         "roles": frappe.get_roles(),
         "is_manager": is_manager(),
         **{flag: bool(settings.get(flag)) for flag in SETTINGS_FLAGS},
+        "protected_fields": {
+            "macro": sorted({*SENSITIVE_MACRO_FIELDS, "customer"}),
+            "rule": sorted(TICKET_MUTATION_DENYLIST),
+        },
     }
 
 
@@ -72,12 +81,12 @@ def get_agents(search: str = "", page_length: int = 100, page: int = 1) -> list[
 
     return [
         {
-            "name": a.name,
-            "email": a.name,
-            "full_name": a.agent_name or a.name,
-            "user_image": a.user_image,
+            "name": agent.name,
+            "email": agent.name,
+            "full_name": agent.agent_name or agent.name,
+            "user_image": agent.user_image,
         }
-        for a in agents
+        for agent in agents
     ]
 
 
@@ -88,7 +97,7 @@ def _special_field_labels() -> dict[str, str]:
 
 
 def _summarize_row(table_name: str, row_data: dict) -> str:
-    """Build a human-readable summary from a child table row's data."""
+    """A readable summary of an added or removed action row, or "" for other tables."""
     if table_name == "actions" and row_data:
         field = row_data.get("field") or row_data.get("category", "")
         value = row_data.get("value", "")
@@ -97,23 +106,48 @@ def _summarize_row(table_name: str, row_data: dict) -> str:
     return ""
 
 
+def _field_label(doctype: str, fieldname: str) -> str:
+    try:
+        field = frappe.get_meta(doctype).get_field(fieldname)
+    except Exception:
+        field = None
+    if field and field.label:
+        return field.label
+    return _special_field_labels().get(fieldname, fieldname)
+
+
+def _history_entry(
+    version: frappe._dict, user_fullname: str, field: str, old_value: Any, new_value: Any, content: str
+) -> dict:
+    return {
+        "name": version.name,
+        "user": user_fullname,
+        "field": field,
+        "old_value": old_value,
+        "new_value": new_value,
+        "creation": version.creation,
+        "content": content,
+        "relatedActivities": [],
+    }
+
+
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
 def get_doc_history(
     doctype: str, docname: str | int, start: int = 0, page_length: int = 20, order_by: str = "creation desc"
 ) -> list[dict] | dict:
-    """Return version history for a document.
+    """A document's version history as a list of change entries.
 
-    When called with only `doctype` and `docname` it returns a plain list. When pagination params
-    (`start`/`page_length`/`order_by`) are supplied in the request, it returns a dict with `data` and
-    `total` for paginated UI use.
+    When the request carries `start`, `page_length` or `order_by`, the result is paginated and returned as
+    `{"data": [...], "total": n}` instead.
     """
     docname = str(docname)
     frappe.has_permission(doctype, "read", docname, throw=True)
     if order_by not in ("creation desc", "creation asc"):
         order_by = "creation desc"
 
-    provided_pagination = any(k in (frappe.local.form_dict or {}) for k in ("start", "page_length", "order_by"))
+    form_dict = frappe.local.form_dict or {}
+    provided_pagination = any(key in form_dict for key in ("start", "page_length", "order_by"))
     filters = {"ref_doctype": doctype, "docname": docname}
 
     if provided_pagination:
@@ -141,52 +175,26 @@ def get_doc_history(
         limit=page_length,
     )
 
-    def _field_label(dt: str, fieldname: str) -> str:
-        try:
-            df = frappe.get_meta(dt).get_field(fieldname)
-        except Exception:
-            df = None
-        if df and df.label:
-            return df.label
-        return _special_field_labels().get(fieldname, fieldname)
-
     history = []
-    for v in versions:
-        data = json.loads(v.data) if v.data else {}
-        user_fullname = frappe.utils.get_fullname(v.owner)
+    for version in versions:
+        data = json.loads(version.data) if version.data else {}
+        user_fullname = frappe.utils.get_fullname(version.owner)
 
-        def entry(
-            field: str,
-            old_value: Any,
-            new_value: Any,
-            content: str,
-            v: frappe._dict = v,
-            user_fullname: str = user_fullname,
-        ) -> dict:
-            return {
-                "name": v.name,
-                "user": user_fullname,
-                "field": field,
-                "old_value": old_value,
-                "new_value": new_value,
-                "creation": v.creation,
-                "content": content,
-                "relatedActivities": [],
-            }
-
-        # Regular field changes
         for change in data.get("changed", []):
-            field_label = _field_label(doctype, change[0])
+            fieldname, old_value, new_value = change[0], change[1], change[2]
+            field_label = _field_label(doctype, fieldname)
             history.append(
-                entry(
+                _history_entry(
+                    version,
+                    user_fullname,
                     field_label,
-                    change[1],
-                    change[2],
-                    f" changed {field_label} from {change[1]} to {change[2]}",
+                    old_value,
+                    new_value,
+                    f" changed {field_label} from {old_value} to {new_value}",
                 )
             )
 
-        # Child table rows added / removed: [table_name, {row_data}]
+        # Added and removed child rows are stored as [table_name, row_data].
         for key, verb, preposition in (("added", "added", "to"), ("removed", "removed", "from")):
             for row in data.get(key, []):
                 table_name = row[0] if len(row) > 0 else "row"
@@ -196,24 +204,26 @@ def get_doc_history(
                 shown = detail or formatted_row
                 content = f" {verb} action: {detail}" if detail else f" {verb} a row {preposition} {table_name}"
                 old_value, new_value = ("", shown) if key == "added" else (shown, "")
-                history.append(entry(table_name, old_value, new_value, content))
+                history.append(_history_entry(version, user_fullname, table_name, old_value, new_value, content))
 
-        # Child table row field changes: [table_name, row_idx, row_name, {field: [old, new]}]
+        # Changed child rows are stored as [table_name, row_idx, row_name, {field: [old, new]}].
         for row_changed in data.get("row_changed", []):
             table_name = row_changed[0] if len(row_changed) > 0 else "row"
             field_changes = row_changed[3] if len(row_changed) > 3 else {}
             if not isinstance(field_changes, dict):
                 continue
             for field, values in field_changes.items():
-                old_val = values[0] if isinstance(values, list) and len(values) > 0 else ""
-                new_val = values[1] if isinstance(values, list) and len(values) > 1 else ""
+                old_value = values[0] if isinstance(values, list) and len(values) > 0 else ""
+                new_value = values[1] if isinstance(values, list) and len(values) > 1 else ""
                 field_label = _field_label(table_name, field)
                 history.append(
-                    entry(
+                    _history_entry(
+                        version,
+                        user_fullname,
                         f"{table_name}.{field_label}",
-                        old_val,
-                        new_val,
-                        f" changed {field_label} in {table_name} from {old_val} to {new_val}",
+                        old_value,
+                        new_value,
+                        f" changed {field_label} in {table_name} from {old_value} to {new_value}",
                     )
                 )
 
@@ -265,32 +275,33 @@ def _field_info(field: DocField, doc: Document) -> dict:
 def _child_table_info(field: DocField, rows: list[Document] | None) -> dict:
     child_meta = frappe.get_meta(field.options)
     child_fields, link_title_map = [], {}
-    for f in child_meta.fields:
+    for child_field in child_meta.fields:
+        is_link = child_field.fieldtype == "Link" and child_field.options
         entry = {
-            "label": f.label,
-            "fieldname": f.fieldname,
-            "fieldtype": f.fieldtype,
-            "depends_on": getattr(f, "depends_on", None),
-            "description": getattr(f, "description", ""),
-            "options": getattr(f, "options", None),
-            "reqd": getattr(f, "reqd", 0),
-            "default": getattr(f, "default", None),
-            "read_only": getattr(f, "read_only", 0),
-            "hidden": getattr(f, "hidden", 0),
-            "in_list_view": getattr(f, "in_list_view", None),
-            "link_filters": getattr(f, "link_filters", None),
-            "fetch_from": getattr(f, "fetch_from", None),
+            "label": child_field.label,
+            "fieldname": child_field.fieldname,
+            "fieldtype": child_field.fieldtype,
+            "depends_on": getattr(child_field, "depends_on", None),
+            "description": getattr(child_field, "description", ""),
+            "options": getattr(child_field, "options", None),
+            "reqd": getattr(child_field, "reqd", 0),
+            "default": getattr(child_field, "default", None),
+            "read_only": getattr(child_field, "read_only", 0),
+            "hidden": getattr(child_field, "hidden", 0),
+            "in_list_view": getattr(child_field, "in_list_view", None),
+            "link_filters": getattr(child_field, "link_filters", None),
+            "fetch_from": getattr(child_field, "fetch_from", None),
             "parentfield": field.fieldname,
-            "link": {"doctype": f.options} if f.fieldtype == "Link" and f.options else None,
+            "link": {"doctype": child_field.options} if is_link else None,
             "title_field": None,
         }
-        if f.fieldtype in ("Attach Image", "Attach"):
-            entry["make_attachment_public"] = getattr(f, "make_attachment_public", 0)
-        if f.fieldtype == "Link" and f.options:
-            linked_meta = frappe.get_meta(f.options)
+        if child_field.fieldtype in ("Attach Image", "Attach"):
+            entry["make_attachment_public"] = getattr(child_field, "make_attachment_public", 0)
+        if is_link:
+            linked_meta = frappe.get_meta(child_field.options)
             if linked_meta.title_field and linked_meta.show_title_field_in_link:
                 entry["title_field"] = linked_meta.title_field
-                link_title_map[f.fieldname] = (f.options, linked_meta.title_field)
+                link_title_map[child_field.fieldname] = (child_field.options, linked_meta.title_field)
         child_fields.append(entry)
 
     titles = {}
@@ -298,7 +309,7 @@ def _child_table_info(field: DocField, rows: list[Document] | None) -> dict:
         values = {row.get(fieldname) for row in rows or [] if row.get(fieldname)}
         if values:
             found = frappe.get_all(linked_doctype, {"name": ["in", list(values)]}, ["name", title_field])
-            titles[fieldname] = {t.name: t.get(title_field) for t in found}
+            titles[fieldname] = {linked.name: linked.get(title_field) for linked in found}
 
     return {
         "child_meta": child_fields,
@@ -310,9 +321,9 @@ def _child_table_info(field: DocField, rows: list[Document] | None) -> dict:
                 "parentfield": row.parentfield,
                 "idx": row.idx,
                 **{
-                    f"{fn}_title_value": titles.get(fn, {}).get(row.get(fn)) or ""
-                    for fn in link_title_map
-                    if row.get(fn)
+                    f"{fieldname}_title_value": titles.get(fieldname, {}).get(row.get(fieldname)) or ""
+                    for fieldname in link_title_map
+                    if row.get(fieldname)
                 },
             }
             for row in rows or []
@@ -323,8 +334,10 @@ def _child_table_info(field: DocField, rows: list[Document] | None) -> dict:
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
 def get_doc_with_meta(doctype: str, docname: str | int | None = None) -> dict[str, dict[str, list[dict]]]:
-    """A document's permitted fields with their values and field meta, grouped by tab (a new doc without
-    `docname`; the single for a single doctype)."""
+    """A document's permitted fields with their values and field meta, grouped by tab.
+
+    Without `docname` this describes a new document, or the single record of a single doctype.
+    """
     if docname:
         frappe.has_permission(doctype, "read", docname, throw=True)
         doc = frappe.get_doc(doctype, docname)
@@ -357,7 +370,7 @@ def get_link_titles(doctype: str, names: list[str] | str) -> dict[str, str]:
     """Map each name to its title, permission-checked; names without a readable title are left out."""
     if isinstance(names, str):
         names = frappe.parse_json(names)
-    names = [str(n) for n in names or [] if n]
+    names = [str(name) for name in names or [] if name]
     if not names:
         return {}
     title_field = frappe.get_meta(doctype).title_field

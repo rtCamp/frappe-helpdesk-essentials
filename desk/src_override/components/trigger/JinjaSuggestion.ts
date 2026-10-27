@@ -1,4 +1,5 @@
-// New file (no stock equivalent): {{ }} suggestions in rule message editors.
+// New file (no stock equivalent): TipTap extension that suggests Jinja
+// variables after {{ in rule and macro message editors.
 import { Extension, type Editor } from "@tiptap/core";
 import { reactive } from "vue";
 import type { JinjaVar } from "@/composables/useJinjaVariables";
@@ -13,7 +14,7 @@ export interface JinjaSuggestionState {
 const LOOK_BEHIND = 500;
 const OPEN_BRACE_RE = /\{\{([^}]*)$/;
 
-export function createJinjaSuggestion(filterFn: (q: string) => JinjaVar[]) {
+export function createJinjaSuggestion(filterFn: (query: string) => JinjaVar[]) {
   const state = reactive<JinjaSuggestionState>({
     active: false,
     items: [],
@@ -25,7 +26,11 @@ export function createJinjaSuggestion(filterFn: (q: string) => JinjaVar[]) {
 
   function doInsert(editor: Editor, item: JinjaVar) {
     const { from } = editor.state.selection;
-    const text = editor.state.doc.textBetween(Math.max(0, from - LOOK_BEHIND), from, "");
+    const text = editor.state.doc.textBetween(
+      Math.max(0, from - LOOK_BEHIND),
+      from,
+      ""
+    );
     const match = OPEN_BRACE_RE.exec(text);
     if (!match) return;
     editor
@@ -43,7 +48,11 @@ export function createJinjaSuggestion(filterFn: (q: string) => JinjaVar[]) {
 
   function syncState(editor: Editor) {
     const { from } = editor.state.selection;
-    const text = editor.state.doc.textBetween(Math.max(0, from - LOOK_BEHIND), from, "");
+    const text = editor.state.doc.textBetween(
+      Math.max(0, from - LOOK_BEHIND),
+      from,
+      ""
+    );
     const match = OPEN_BRACE_RE.exec(text);
     if (!match) {
       state.active = false;
@@ -54,7 +63,11 @@ export function createJinjaSuggestion(filterFn: (q: string) => JinjaVar[]) {
     if (state.selectedIndex >= items.length) state.selectedIndex = 0;
     try {
       const coords = editor.view.coordsAtPos(from);
-      state.cursorRect = { top: coords.top, left: coords.left, bottom: coords.bottom };
+      state.cursorRect = {
+        top: coords.top,
+        left: coords.left,
+        bottom: coords.bottom,
+      };
     } catch {
       state.cursorRect = null;
     }
@@ -64,9 +77,15 @@ export function createJinjaSuggestion(filterFn: (q: string) => JinjaVar[]) {
   const extension = Extension.create({
     name: "jinjaSuggestion",
 
-    onFocus() { activeEditor = (this as unknown as { editor: Editor }).editor; },
-    onUpdate() { syncState((this as unknown as { editor: Editor }).editor); },
-    onSelectionUpdate() { syncState((this as unknown as { editor: Editor }).editor); },
+    onFocus() {
+      activeEditor = (this as unknown as { editor: Editor }).editor;
+    },
+    onUpdate() {
+      syncState((this as unknown as { editor: Editor }).editor);
+    },
+    onSelectionUpdate() {
+      syncState((this as unknown as { editor: Editor }).editor);
+    },
 
     addKeyboardShortcuts() {
       return {
@@ -77,7 +96,8 @@ export function createJinjaSuggestion(filterFn: (q: string) => JinjaVar[]) {
         },
         ArrowUp: () => {
           if (!state.active || !state.items.length) return false;
-          state.selectedIndex = (state.selectedIndex + state.items.length - 1) % state.items.length;
+          state.selectedIndex =
+            (state.selectedIndex + state.items.length - 1) % state.items.length;
           return true;
         },
         Enter: () => {

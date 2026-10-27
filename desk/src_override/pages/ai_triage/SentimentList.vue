@@ -3,10 +3,20 @@
   <div>
     <LayoutHeader>
       <template #left-header>
-        <Breadcrumbs :items="[{ label: __('Sentiment'), route: { name: 'SentimentList' } }]" />
+        <Breadcrumbs
+          :items="[
+            { label: __('Sentiment'), route: { name: 'SentimentList' } },
+          ]"
+        />
       </template>
       <template #right-header>
-        <Button v-if="canCreate" :label="__('New Sentiment')" theme="gray" variant="solid" @click="openNewDialog">
+        <Button
+          v-if="canCreate"
+          :label="__('New Sentiment')"
+          theme="gray"
+          variant="solid"
+          @click="openNewDialog"
+        >
           <template #prefix>
             <LucidePlus class="h-4 w-4" />
           </template>
@@ -14,14 +24,29 @@
       </template>
     </LayoutHeader>
 
-    <ListViewBuilder ref="listViewRef" :options="options" @row-click="handleRowClick" @empty-state-action="canCreate && openNewDialog()" />
+    <ListViewBuilder
+      ref="listViewRef"
+      :options="options"
+      @row-click="handleRowClick"
+      @empty-state-action="canCreate && openNewDialog()"
+    />
 
     <Dialog v-model="showNewDialog" :options="{ title: __('New Sentiment') }">
       <template #body-content>
         <div class="flex flex-col gap-4">
-          <FormControl v-model="newName" :label="__('Name')" :required="true" type="text" :placeholder="__('Enter sentiment name')" />
+          <FormControl
+            v-model="newName"
+            :label="__('Name')"
+            :required="true"
+            type="text"
+            :placeholder="__('Enter sentiment name')"
+          />
 
-          <IconPicker v-slot="{ togglePopover }" v-model="newIcon" class="flex flex-col gap-1">
+          <IconPicker
+            v-slot="{ togglePopover }"
+            v-model="newIcon"
+            class="flex flex-col gap-1"
+          >
             <label class="block text-xs text-ink-gray-5">
               {{ __("Icon") }}
             </label>
@@ -35,7 +60,11 @@
         </div>
       </template>
       <template #actions>
-        <Button variant="solid" :label="__('Create')" @click="createNewSentiment" />
+        <Button
+          variant="solid"
+          :label="__('Create')"
+          @click="createNewSentiment"
+        />
       </template>
     </Dialog>
   </div>
@@ -47,7 +76,14 @@ import { useRouter } from "vue-router";
 import { LayoutHeader, ListViewBuilder } from "@/components";
 import { __ } from "@/translation";
 import IconPicker from "@/components/EmojiPicker.vue";
-import { Breadcrumbs, Button, call, Dialog, FormControl, toast } from "frappe-ui";
+import {
+  Breadcrumbs,
+  Button,
+  call,
+  Dialog,
+  FormControl,
+  toast,
+} from "frappe-ui";
 import { useAuthStore } from "@/stores/auth";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import LucidePlus from "~icons/lucide/plus";
@@ -63,7 +99,9 @@ const showNewDialog = ref(false);
 const newName = ref("");
 const newIcon = ref("");
 
-const canCreate = computed(() => perms.can_create?.includes(HDX_DOCTYPES.TRIAGE_SENTIMENT) ?? false);
+const canCreate = computed(
+  () => perms.can_create?.includes(HDX_DOCTYPES.TRIAGE_SENTIMENT) ?? false
+);
 
 const options = {
   doctype: HDX_DOCTYPES.TRIAGE_SENTIMENT,
@@ -83,7 +121,11 @@ function handleRowClick(row) {
 const removeNavGuard = router.beforeEach((to, from) => {
   if (to.name === "SentimentDetail" && from.name === "SentimentList") {
     const sentimentId = to.params.sentimentId as string;
-    setNavigationContext("HDX Triage Sentiment", listViewRef.value, sentimentId);
+    setNavigationContext(
+      "HDX Triage Sentiment",
+      listViewRef.value,
+      sentimentId
+    );
   }
 });
 onUnmounted(() => removeNavGuard());
@@ -111,8 +153,7 @@ async function createNewSentiment() {
     toast.success(__("Sentiment created"));
     listViewRef.value?.reload();
   } catch (err: unknown) {
-  toast.error(parseFrappeErrorMsg(err));
+    toast.error(parseFrappeErrorMsg(err));
+  }
 }
-}
-
 </script>

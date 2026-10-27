@@ -1,13 +1,6 @@
-// New file (no stock equivalent): types shared by the Helpdesk Extended macro screens.
-
-export interface MacroAction {
-  field: string;
-  value: string;
-}
-
-export interface MacroTeam {
-  team: string;
-}
+// New file (no stock equivalent): macro types and the AI triage injection keys.
+import type { ComputedRef, InjectionKey } from "vue";
+import type { TicketTriageData } from "@/composables/useTicketTriage";
 
 export interface MacroListItem {
   name: string;
@@ -18,7 +11,7 @@ export interface MacroListItem {
   owner: string;
 }
 
-export interface MacroFieldUpdate {
+interface MacroFieldUpdate {
   field: string;
   label: string;
   fieldtype: string;
@@ -34,14 +27,14 @@ export interface MacroPreviewResult {
   attachments?: { name: string; file_name: string; file_url: string }[];
 }
 
-// AI triage: the ticket page provides its triage row, and reload / re-triage actions, to the sidebar and header.
+// The ticket page provides its triage data and reload/re-triage actions to the
+// sidebar and header.
+export const HDXTicketTriageSymbol: InjectionKey<
+  ComputedRef<TicketTriageData | null>
+> = Symbol("HDXTicketTriage");
 
-import type { ComputedRef, InjectionKey } from "vue";
-import type { TicketTriageData } from "@/composables/useTicketTriage";
+export const HDXTriageReloadSymbol: InjectionKey<() => void> =
+  Symbol("HDXTriageReload");
 
-export const HDXTicketTriageSymbol: InjectionKey<ComputedRef<TicketTriageData | null>> =
-  Symbol("HDXTicketTriage");
-
-export const HDXTriageReloadSymbol: InjectionKey<() => void> = Symbol("HDXTriageReload");
-
-export const HDXTriageRetriageSymbol: InjectionKey<() => void> = Symbol("HDXTriageRetriage");
+export const HDXTriageRetriageSymbol: InjectionKey<() => void> =
+  Symbol("HDXTriageRetriage");

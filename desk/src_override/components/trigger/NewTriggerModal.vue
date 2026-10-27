@@ -1,4 +1,4 @@
-<!-- New file (no stock equivalent): new trigger dialog. -->
+<!-- New file (no stock equivalent): dialog that creates an HDX Trigger and opens it. -->
 <template>
   <Dialog v-model="show" :options="{ title: __('New Trigger'), size: '3xl' }">
     <template #body-content>
@@ -12,10 +12,17 @@
               {{ __("Trigger Name") }}
               <span class="text-ink-red-6">*</span>
             </label>
-            <FormControl v-model="form.trigger_name" type="text" :placeholder="__('Enter trigger name')" autofocus />
+            <FormControl
+              v-model="form.trigger_name"
+              type="text"
+              :placeholder="__('Enter trigger name')"
+              autofocus
+            />
           </div>
           <div class="flex flex-col gap-1">
-            <label class="text-sm font-medium text-ink-gray-7">{{ __("Description") }}</label>
+            <label class="text-sm font-medium text-ink-gray-7">{{
+              __("Description")
+            }}</label>
             <FormControl
               v-model="form.description"
               type="textarea"
@@ -36,10 +43,12 @@
             />
           </div>
 
-          <!-- Disable -->
           <div class="flex items-center gap-2">
             <FormControl v-model="form.disable" type="checkbox" />
-            <label class="text-sm font-medium text-ink-gray-7 cursor-pointer" @click="form.disable = !form.disable">
+            <label
+              class="text-sm font-medium text-ink-gray-7 cursor-pointer"
+              @click="form.disable = !form.disable"
+            >
               {{ __("Disable") }}
             </label>
           </div>
@@ -50,7 +59,11 @@
             {{ __("Conditions") }}
           </div>
           <div class="text-xs text-ink-gray-4">
-            {{ __("Define when this trigger fires. Conditions are evaluated against the HD Ticket doctype.") }}
+            {{
+              __(
+                "Define when this trigger fires. Conditions are evaluated against the HD Ticket doctype."
+              )
+            }}
           </div>
 
           <div class="flex flex-col gap-2">
@@ -80,7 +93,10 @@
           <div class="text-sm font-semibold text-ink-gray-8">
             {{ __("Actions") }}
           </div>
-          <TriggerActionsSection :actions="form.actions" @update:actions="form.actions = $event" />
+          <TriggerActionsSection
+            :actions="form.actions"
+            @update:actions="form.actions = $event"
+          />
         </div>
       </div>
     </template>
@@ -129,8 +145,8 @@ interface FrappeError {
 const router = useRouter();
 
 const show = defineModel<boolean>();
-watch(show, (v) => {
-  if (v) resetForm();
+watch(show, (isOpen) => {
+  if (isOpen) resetForm();
 });
 
 const createTrigger = createResource({ url: "frappe.client.insert" });
@@ -155,8 +171,6 @@ function resetForm() {
   form.actions = [];
 }
 
-// ---- Create ----
-
 const REQUIRES_MESSAGE = new Set(["_autoreply", "_add_comment"]);
 
 function validateActions(actions: ActionItem[]): string | null {
@@ -169,7 +183,11 @@ function validateActions(actions: ActionItem[]): string | null {
           : __("Comment body cannot be empty");
       }
     }
-    if (action.category === "Notify By" && action.sub_category && action.value) {
+    if (
+      action.category === "Notify By" &&
+      action.sub_category &&
+      action.value
+    ) {
       const stripped = (action.message || "").replace(/<[^>]*>/g, "").trim();
       if (!stripped) {
         return __("Notification message cannot be empty");
@@ -201,13 +219,13 @@ function handleCreate() {
         disabled: form.disable,
         meet_all: JSON.stringify(form.meet_all),
         meet_any: JSON.stringify(form.meet_any),
-        actions: form.actions.map((a) => ({
+        actions: form.actions.map((action) => ({
           doctype: "HDX Trigger Action",
-          category: a.category || "",
-          sub_category: a.sub_category || "",
-          value: a.value || "",
-          subject: a.subject || "",
-          message: a.message || "",
+          category: action.category || "",
+          sub_category: action.sub_category || "",
+          value: action.value || "",
+          subject: action.subject || "",
+          message: action.message || "",
         })),
       },
     },
@@ -218,7 +236,8 @@ function handleCreate() {
         router.push({ name: "Trigger", params: { triggerId: data.name } });
       },
       onError(err: FrappeError) {
-        const msg = err?.messages?.[0] || err?.message || __("Failed to create trigger");
+        const msg =
+          err?.messages?.[0] || err?.message || __("Failed to create trigger");
         toast.error(msg);
       },
     }

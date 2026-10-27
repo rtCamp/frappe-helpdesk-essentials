@@ -3,9 +3,9 @@
 
 """HDX Macro: validation of a macro's actions and response, and who may see and change it.
 
-A macro's scope is Global, Team (rows in `teams`) or Personal (its owner). Managers
-(common.permissions.is_manager) see and manage every macro. Other agents read Global macros and Team
-macros of a team they belong to, and create, edit and delete only their own Personal macros.
+A macro's scope is Global, Team (rows in `teams`) or Personal (its owner). Managers see and manage every macro.
+Other agents read Global macros and Team macros of a team they belong to, and create, edit and delete only their
+own Personal macros.
 """
 
 from typing import Any
@@ -21,13 +21,11 @@ from frappe_helpdesk_extended.common.permissions import is_agent, is_manager, us
 
 GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
 
-# Fields on HD Ticket that must never be settable by an agent action —
-# whether via a macro or a sidebar edit. These are system-managed (SLA engine,
-# merge flow, portal, feedback flow, rules) and direct writes corrupt invariants.
-# The frontend mirrors this in MacroView.vue's EXCLUDED_FIELDNAMES to keep the picker in sync.
+# HD Ticket fields an agent action, a macro or a sidebar edit, may never set. The SLA engine, merge flow, portal,
+# feedback flow and rules manage them, and direct writes break their invariants. The frontend mirrors this list
+# in MacroView.vue's EXCLUDED_FIELDNAMES.
 SENSITIVE_MACRO_FIELDS = {
-    # SLA configuration and timestamps — tampering masks SLA breaches
-    # and corrupts reporting.
+    # SLA configuration and timestamps: writing them hides SLA breaches and corrupts reporting.
     "sla",
     "service_level_agreement_creation",
     "agreement_status",
@@ -41,29 +39,27 @@ SENSITIVE_MACRO_FIELDS = {
     "opening_time",
     "on_hold_since",
     "raised_outside_working_hours",
-    # Computed SLA metrics — derived values; setting them directly
-    # corrupts dashboards and reports.
+    # Computed SLA metrics: setting them directly corrupts dashboards and reports.
     "total_hold_time",
     "first_response_time",
     "avg_response_time",
     "resolution_time",
     "user_resolution_time",
-    # Customer feedback — must come from the customer via the
-    # feedback flow, not from an agent action.
+    # Customer feedback must come from the customer through the feedback flow.
     "feedback_rating",
     "feedback",
     "feedback_extra",
     names.SATISFACTION_OFFERED,
-    # Rule bookkeeping — written by the status hook and the trigger engine.
+    # Rule bookkeeping, written by the status hook and the trigger engine.
     names.STATUS_CHANGED_ON,
     names.SOLVED_ON,
     names.DIRECT_CLOSED_ON,
     names.CREATED_PASS_PENDING,
+    # Written by the AI triage job only.
+    *names.TRIAGE_READ_ONLY_FIELDS,
     # Assignment goes through the `_assignee` action (Helpdesk's assign_to), never the raw JSON.
     "_assign",
-    # State-machine / system-managed — writing directly bypasses the
-    # flows that normally manage this state (merge UI, portal submission,
-    # split tracking, derived status category).
+    # Managed by the merge UI, portal submission, split tracking and the derived status category.
     "status_category",
     "is_merged",
     "merged_with",
@@ -73,8 +69,7 @@ SENSITIVE_MACRO_FIELDS = {
     "key",
 }
 
-# Field types that hold no runtime value and cannot be set on a ticket.
-# Mirrors the frontend EXCLUDED_FIELDTYPES in MacroView.vue / MacroFormContent.vue.
+# Field types that hold no value and cannot be set on a ticket. The frontend mirrors this as EXCLUDED_FIELDTYPES.
 EXCLUDED_FIELDTYPES = {
     "Section Break",
     "Column Break",
@@ -133,8 +128,8 @@ class HDXMacro(Document):
         """Only managers give a macro a shared scope (Global or Team) or change a shared macro's teams."""
         if is_manager() or self.available_for == PERSONAL:
             if not self.is_new() and self.available_for == PERSONAL and self.owner != frappe.session.user:
-                # Personal is single-owner: whoever makes a macro Personal owns it from now on, or it would
-                # be invisible to them. `owner` is set-only-once, so on_update writes it after the save.
+                # A Personal macro has one owner: whoever makes it Personal owns it from now on, or it would be
+                # invisible to them. `owner` is set only once, so on_update writes it after the save.
                 self.flags.hdx_new_macro_owner = frappe.session.user
             return
 
@@ -159,7 +154,7 @@ class HDXMacro(Document):
         if not self.has_response and not self.actions:
             frappe.throw(_("A macro must have at least one action or a response."))
 
-        from frappe_helpdesk_extended.rules.macros import SPECIAL_MACRO_FIELDS, _registered_field
+        from frappe_helpdesk_extended.rules.macros import SPECIAL_MACRO_FIELDS
 
         ticket_meta = frappe.get_meta("HD Ticket")
         seen_fields = set()
@@ -178,57 +173,52 @@ class HDXMacro(Document):
                 self._validate_special_action(action)
                 continue
 
-            entry, registered_field = _registered_field(action.field)
-            if entry:
-                if not registered_field or registered_field in (entry.get("read_only") or ()):
-                    frappe.throw(_("{0} cannot be modified via macros.").format(frappe.bold(action.field)))
-                if entry.get("validate"):
-                    frappe.get_attr(entry["validate"])(registered_field, action.value)
-                continue
-
             if action.field in SENSITIVE_MACRO_FIELDS:
                 frappe.throw(_("{0} cannot be modified via macros.").format(frappe.bold(action.field)))
 
-            # Macro-only rule: SENSITIVE_MACRO_FIELDS is shared with the sidebar
-            # validator, which must keep accepting the first customer write.
+            # Checked here, not in SENSITIVE_MACRO_FIELDS, because the sidebar validator shares that set and must
+            # keep accepting the first customer write.
             if action.field == "customer":
                 frappe.throw(_("The ticket customer cannot be set via macros."))
 
             if not ticket_meta.has_field(action.field):
                 frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(action.field)))
 
-            df = ticket_meta.get_field(action.field)
-            label = frappe.bold(df.label or action.field)
-            if df.fieldtype in EXCLUDED_FIELDTYPES:
-                frappe.throw(_("{0} ({1}) cannot be used in macros.").format(label, df.fieldtype))
-            if df.fieldtype == "Select" and df.options:
-                valid_options = [o for o in df.options.split("\n") if o]
+            ticket_field = ticket_meta.get_field(action.field)
+            label = frappe.bold(ticket_field.label or action.field)
+            fieldtype = ticket_field.fieldtype
+            if fieldtype in EXCLUDED_FIELDTYPES:
+                frappe.throw(_("{0} ({1}) cannot be used in macros.").format(label, fieldtype))
+            if fieldtype == "Select" and ticket_field.options:
+                valid_options = [option for option in ticket_field.options.split("\n") if option]
                 if action.value and action.value not in valid_options:
                     frappe.throw(
                         _("{0} is not a valid option for {1}. Valid options: {2}").format(
                             frappe.bold(action.value), label, ", ".join(valid_options)
                         )
                     )
-            elif df.fieldtype == "Check" and action.value not in (None, "", 0, 1, "0", "1"):
+            elif fieldtype == "Check" and action.value not in (None, "", 0, 1, "0", "1"):
                 frappe.throw(_("{0} only accepts Yes/No values.").format(label))
-            elif df.fieldtype == "Date" and action.value:
+            elif fieldtype == "Date" and action.value:
                 try:
                     getdate(action.value)
                 except Exception:
                     frappe.throw(_("{0} must be a valid date.").format(label))
-            elif df.fieldtype == "Datetime" and action.value:
+            elif fieldtype == "Datetime" and action.value:
                 try:
                     get_datetime(action.value)
                 except Exception:
                     frappe.throw(_("{0} must be a valid date and time.").format(label))
-            elif df.fieldtype in {"Int", "Float", "Currency", "Percent"} and action.value not in (None, ""):
+            elif fieldtype in {"Int", "Float", "Currency", "Percent"} and action.value not in (None, ""):
                 try:
                     float(str(action.value))
                 except TypeError, ValueError:
                     frappe.throw(_("{0} must be a valid number.").format(label))
-            elif df.fieldtype == "Link" and action.value:
-                if not frappe.db.exists(df.options, action.value):
-                    frappe.throw(_("{0} must reference an existing {1} record.").format(label, frappe.bold(df.options)))
+            elif fieldtype == "Link" and action.value:
+                if not frappe.db.exists(ticket_field.options, action.value):
+                    frappe.throw(
+                        _("{0} must reference an existing {1} record.").format(label, frappe.bold(ticket_field.options))
+                    )
 
     def _validate_special_action(self, action: Document) -> None:
         from frappe_helpdesk_extended.rules.macros import ME_SENTINEL, SPECIAL_FIELD_LABELS, split_user_values
@@ -258,7 +248,6 @@ class HDXMacro(Document):
 
     def _validate_response(self) -> None:
         if self.has_response:
-            # Strip HTML tags and whitespace to check if there's actual content
             if not strip_html_tags(self.response or "").strip():
                 frappe.throw(_("Response cannot be empty"))
             validate_template(self.response)
@@ -269,8 +258,11 @@ def doc_teams(doc: Document) -> set[str]:
 
 
 def _persisted_scope_and_teams(doc: Document) -> tuple[str, set[str], str]:
-    """Scope, teams and owner as stored: has_permission runs on the submitted doc, which for an update
-    already carries the edit, and a scope change is authorized by validate, not here."""
+    """The macro's scope, teams and owner as stored in the database.
+
+    has_permission runs on the submitted doc, which for an update already carries the edit. A scope change is
+    authorized by validate, not here.
+    """
     if doc.is_new():
         return doc.available_for, doc_teams(doc), doc.owner
     row = frappe.db.get_value(names.MACRO, doc.name, ["available_for", "owner"], as_dict=True)

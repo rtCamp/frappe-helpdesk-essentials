@@ -1,4 +1,4 @@
-// Overrides helpdesk desk/src/components/layouts/layoutSettings.ts: adds the Helpdesk Extended sidebar options (Automation and AI Triage sections).
+// Overrides helpdesk desk/src/components/layouts/layoutSettings.ts: adds the Automation and AI Triage sidebar sections.
 import { ref } from "vue";
 import LucideBookOpen from "~icons/lucide/book-open";
 import LucideUsers from "~icons/lucide/users";
@@ -73,7 +73,7 @@ export const customerPortalSidebarOptions = [
   },
 ];
 
-// Helpdesk Extended: the sidebar's Automation section. Each item shows only to users who may read its doctype.
+// Automation section. Each item shows only to users who can read its doctype.
 export const hdxSidebarOptions = [
   { label: __("Triggers"), icon: LucideRoute, to: "TriggerList", doctype: "HDX Trigger" },
   { label: __("Automations"), icon: LucideRotateCw, to: "Automations", doctype: "HDX Automation" },
@@ -81,7 +81,7 @@ export const hdxSidebarOptions = [
   { label: __("Extended Settings"), icon: LucideSettings, to: "HDXSettings", doctype: "HDX Settings" },
 ];
 
-// Helpdesk Extended: the sidebar's AI Triage section, shown while AI triage is on.
+// AI Triage section, shown only while AI triage is enabled.
 export const hdxTriageOptions = [
   { label: __("Intent"), icon: LucideBrain, to: "IntentList", doctype: "HDX Triage Intent" },
   { label: __("Sub Intent"), icon: LucideGitBranch, to: "SubIntentList", doctype: "HDX Triage Sub Intent" },

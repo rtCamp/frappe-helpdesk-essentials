@@ -1,8 +1,5 @@
-<!-- New file (no stock equivalent): option label for person pickers. -->
-<!--
-  Dropdown row for a linked record: title on top, the record name underneath
-  when it differs. Shared by every agent picker so they render the same.
--->
+<!-- New file (no stock equivalent): dropdown row for a linked record, with the
+     label on top and the description underneath when there is one. -->
 <template>
   <div v-if="description" class="flex min-w-0 flex-col gap-1">
     <div class="min-w-0 flex-1 truncate font-semibold text-ink-gray-7">

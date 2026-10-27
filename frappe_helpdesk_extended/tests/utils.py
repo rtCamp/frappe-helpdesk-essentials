@@ -1,6 +1,8 @@
-"""Shared test helpers: tickets, rules, users, and resetting the request-scoped rule state."""
+"""Shared test helpers: tickets, rules, macros, users, and resetting the request-scoped rule state."""
 
 import json
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -18,27 +20,24 @@ REQUEST_STATE = (
     "hdx_rules_processing",
     "hdx_inserted_tickets",
     "hdx_rule_communications",
-    "hdx_rule_registry",
     "hdx_trigger_batches",
 )
 
 
 def reset_rule_state() -> None:
-    """Forget what this "request" already ran, as a new request would."""
+    """Forget what the current request already ran, as a new request would."""
     for name in REQUEST_STATE:
         setattr(frappe.local, name, None)
     frappe.flags.hdx_in_rules = False
 
 
 class RulesTestCase(IntegrationTestCase):
-    """Each test runs as Administrator inside its own savepoint, with fresh rule state and only its own rules.
-
-    Rules already on the site (e.g. migrated ones) are switched off for the test and back on by the rollback.
-    """
+    """Runs each test as Administrator in its own savepoint, with fresh rule state and only its own rules."""
 
     def setUp(self):
         frappe.set_user("Administrator")
         frappe.db.savepoint("hdx_rules_test")
+        # Rules already on the site are disabled here and re-enabled by the rollback.
         for doctype in (names.TRIGGER, names.AUTOMATION):
             frappe.db.set_value(doctype, {"disabled": 0}, "disabled", 1, update_modified=False)
         reset_rule_state()
@@ -49,23 +48,40 @@ class RulesTestCase(IntegrationTestCase):
         reset_rule_state()
 
 
+@contextmanager
+def as_user(user):
+    frappe.set_user(user)
+    try:
+        yield
+    finally:
+        frappe.set_user("Administrator")
+
+
+def patch_hooks(**overrides):
+    """Patch frappe.get_hooks so the named hooks return the given values and all others stay real."""
+    real_get_hooks = frappe.get_hooks
+
+    def get_hooks(hook=None, *args, **kwargs):
+        if hook in overrides:
+            return overrides[hook]
+        return real_get_hooks(hook, *args, **kwargs)
+
+    return patch("frappe.get_hooks", side_effect=get_hooks)
+
+
 def make_ticket(subject="ticket", **fields):
-    doc = {
-        "doctype": "HD Ticket",
-        "subject": f"{PREFIX}{subject}",
-        "raised_by": REQUESTER,
-        "description": "test",
-    }
-    doc.update(fields)
-    ticket = frappe.get_doc(doc).insert(ignore_permissions=True)
-    reset_rule_state()  # the insert ran in this "request"; tests act as the next one
+    ticket = frappe.get_doc(
+        {
+            "doctype": "HD Ticket",
+            "subject": f"{PREFIX}{subject}",
+            "raised_by": REQUESTER,
+            "description": "test",
+            **fields,
+        }
+    ).insert(ignore_permissions=True)
+    # The insert ran its own rules; the test acts as the next request.
+    reset_rule_state()
     return ticket
-
-
-def make_category(label="category"):
-    return frappe.get_doc({"doctype": names.TRIGGER_CATEGORY, "category_name": f"{PREFIX}{label}"}).insert(
-        ignore_permissions=True
-    )
 
 
 def action(category, sub_category, value=None, subject=None, message=None):
@@ -78,8 +94,14 @@ def action(category, sub_category, value=None, subject=None, message=None):
     }
 
 
+def add_tag(tag):
+    return action("Ticket", "_add_tags", tag)
+
+
 def make_trigger(meet_all=None, meet_any=None, actions=(), category=None, label="trigger", **fields):
-    category = category or make_category(label)
+    category = category or frappe.get_doc(
+        {"doctype": names.TRIGGER_CATEGORY, "category_name": f"{PREFIX}{label}"}
+    ).insert(ignore_permissions=True)
     trigger = frappe.get_doc(
         {
             "doctype": names.TRIGGER,
@@ -107,12 +129,42 @@ def make_automation(meet_all=None, meet_any=None, actions=(), label="automation"
     ).insert(ignore_permissions=True)
 
 
-def make_agent(email, roles=("Agent",)):
+def macro_action(field, value):
+    return {"field": field, "value": value}
+
+
+def make_macro(actions=(), label="macro", scope="Global", teams=(), **fields):
+    return frappe.get_doc(
+        {
+            "doctype": names.MACRO,
+            "title": f"{PREFIX}{label}",
+            "available_for": scope,
+            "teams": [{"team": team} for team in teams],
+            "enabled": 1,
+            "actions": list(actions),
+            **fields,
+        }
+    ).insert()
+
+
+def make_user(email, roles, user_type="System User"):
     if not frappe.db.exists("User", email):
         frappe.get_doc(
-            {"doctype": "User", "email": email, "first_name": email.split("@")[0], "send_welcome_email": 0}
+            {
+                "doctype": "User",
+                "email": email,
+                "first_name": email.split("@")[0],
+                "send_welcome_email": 0,
+                "user_type": user_type,
+            }
         ).insert(ignore_permissions=True)
-    frappe.get_doc("User", email).add_roles(*roles)
+    user = frappe.get_doc("User", email)
+    user.add_roles(*[role for role in roles if role not in frappe.get_roles(email)])
+    return user
+
+
+def make_agent(email, roles=("Agent",)):
+    make_user(email, roles)
     if not frappe.db.exists("HD Agent", email):
         frappe.get_doc({"doctype": "HD Agent", "user": email, "agent_name": email, "is_active": 1}).insert(
             ignore_permissions=True
@@ -120,10 +172,18 @@ def make_agent(email, roles=("Agent",)):
     return email
 
 
+def make_team(team_name, members):
+    if frappe.db.exists("HD Team", team_name):
+        frappe.delete_doc("HD Team", team_name, force=True, ignore_permissions=True)
+    return frappe.get_doc(
+        {"doctype": "HD Team", "team_name": team_name, "users": [{"user": member} for member in members]}
+    ).insert(ignore_permissions=True)
+
+
 def receive_email(ticket, content="<p>reply</p>", sender=REQUESTER, sent_or_received="Received"):
     """Insert a Communication on the ticket the way inbound mail does."""
     reset_rule_state()
-    comm = frappe.get_doc(
+    communication = frappe.get_doc(
         {
             "doctype": "Communication",
             "communication_type": "Communication",
@@ -136,13 +196,13 @@ def receive_email(ticket, content="<p>reply</p>", sender=REQUESTER, sent_or_rece
             "reference_name": ticket.name,
         }
     )
-    comm.flags.in_receive = True
-    return comm.insert(ignore_permissions=True)
+    communication.flags.in_receive = True
+    return communication.insert(ignore_permissions=True)
 
 
 def tags(ticket_name) -> set[str]:
     raw = frappe.db.get_value("HD Ticket", ticket_name, "_user_tags") or ""
-    return {t for t in raw.split(",") if t}
+    return {tag for tag in raw.split(",") if tag}
 
 
 def assignees(ticket_name) -> list[str]:

@@ -1,4 +1,4 @@
-<!-- Stock: helpdesk/desk/src/components/EmailContent.vue. Only change: the built CSS is looked up under this app's assets path. -->
+<!-- Overrides helpdesk desk/src/components/EmailContent.vue: looks up the built CSS under this app's assets path. -->
 <template>
   <iframe
     ref="iframeRef"

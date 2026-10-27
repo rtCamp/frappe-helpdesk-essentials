@@ -1,7 +1,7 @@
-<!-- Overrides helpdesk desk/src/components/CommunicationArea.vue: adds Apply Macro (button and "/" outside editors).
-     A macro with a response puts it in the reply or comment editor and stages its field changes, which the
-     editor sends with the message in one request; "Apply now" applies them alone. A macro without a response
-     applies at once. -->
+<!-- Overrides helpdesk desk/src/components/CommunicationArea.vue: adds Apply Macro, opened by a button
+     or by "/" outside editors. A macro with a response fills the reply or comment editor and stages its
+     field changes, which the editor sends with the message. "Apply now" applies the staged changes alone.
+     A macro without a response applies at once. -->
 <template>
   <div class="comm-area">
     <div
@@ -223,7 +223,8 @@ const applyingNow = ref(false);
 
 function describeChanges(preview: MacroPreviewResult): string[] {
   return preview.field_updates.map(
-    (u) => `${u.label}: ${describeMacroValue(u.new_value, __("(clear)"))}`
+    (update) =>
+      `${update.label}: ${describeMacroValue(update.new_value, __("(clear)"))}`
   );
 }
 
@@ -237,7 +238,7 @@ async function applyMacroNow(macroName: string, title: string, changes: string[]
   emit("update");
 }
 
-/** "Apply now": the staged changes on their own; the message stays in the editor. */
+// Applies the staged changes on their own. The message stays in the editor.
 async function applyStagedNow() {
   if (!stagedMacro.value) return;
   applyingNow.value = true;
@@ -252,8 +253,8 @@ async function applyStagedNow() {
   }
 }
 
-// With a response, the macro's changes wait for the message: the editor sends both in one request. Without
-// one there is nothing to send them with, so they apply now.
+// With a response, the macro's changes are staged and the editor sends them with
+// the message in one request. Without a response they apply immediately.
 async function onMacroPreview(payload: { macro: MacroListItem; preview: MacroPreviewResult }) {
   showMacroSelectorModal.value = false;
   if (!props.ticketId) return;
@@ -281,14 +282,14 @@ async function onMacroPreview(payload: { macro: MacroListItem; preview: MacroPre
   }
 }
 
-// "/" opens the macro selector when no input or editor has focus (useShortcut ignores it there).
-function handleMacroShortcut(e: KeyboardEvent) {
+// "/" opens the macro selector when no input, editor or dialog has focus.
+function handleMacroShortcut(event: KeyboardEvent) {
   if (props.doctype !== "HD Ticket") return;
-  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
   const active = document.activeElement as HTMLElement | null;
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
   if (active?.isContentEditable || active?.closest('[role="dialog"]')) return;
-  e.preventDefault();
+  event.preventDefault();
   openMacroSelector();
 }
 onMounted(() => document.addEventListener("keydown", handleMacroShortcut));
@@ -335,7 +336,7 @@ const props = defineProps({
   },
 });
 
-// A picked macro's changes, waiting for the message (see onMacroPreview)
+// Field changes of a picked macro, sent with the next reply or comment.
 const stagedMacro = useStagedMacro(props.ticketId);
 
 watch(

@@ -14,8 +14,8 @@
           :rows="1"
           maxlength="50"
           autofocus
-          @input="(e: Event) => {
-            const target = e.target as HTMLTextAreaElement;
+          @input="(event: Event) => {
+            const target = event.target as HTMLTextAreaElement;
             target.style.height = `${target.scrollHeight}px`;
           }"
         />
@@ -55,9 +55,9 @@ const dialogTitle = computed(() =>
 const titleRef = ref(null);
 watch(
   () => titleRef.value,
-  (newVal) => {
-    if (!newVal) return;
-    titleRef.value.style.height = newVal.scrollHeight + "px";
+  (textarea) => {
+    if (!textarea) return;
+    titleRef.value.style.height = textarea.scrollHeight + "px";
   }
 );
 
@@ -68,7 +68,9 @@ const createCategory = createResource({
     emit("success");
   },
   onError(err: { messages?: string[]; message?: string }) {
-    toast.error(err?.messages?.[0] || err?.message || __("Failed to create category"));
+    toast.error(
+      err?.messages?.[0] || err?.message || __("Failed to create category")
+    );
   },
 });
 
@@ -79,7 +81,9 @@ const updateCategory = createResource({
     emit("success");
   },
   onError(err: { messages?: string[]; message?: string }) {
-    toast.error(err?.messages?.[0] || err?.message || __("Failed to update category"));
+    toast.error(
+      err?.messages?.[0] || err?.message || __("Failed to update category")
+    );
   },
 });
 
@@ -108,18 +112,22 @@ function handleUpdate() {
 
 const actionButton = computed(() => {
   if (props.edit) {
-    return [{
-      label: "Save",
-      variant: "solid",
-      loading: updateCategory.loading,
-      onClick: handleUpdate,
-    }];
+    return [
+      {
+        label: "Save",
+        variant: "solid",
+        loading: updateCategory.loading,
+        onClick: handleUpdate,
+      },
+    ];
   }
-  return [{
-    label: "Create",
-    variant: "solid",
-    loading: createCategory.loading,
-    onClick: handleCreate,
-  }];
+  return [
+    {
+      label: "Create",
+      variant: "solid",
+      loading: createCategory.loading,
+      onClick: handleCreate,
+    },
+  ];
 });
 </script>

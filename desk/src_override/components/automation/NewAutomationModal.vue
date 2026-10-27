@@ -1,6 +1,9 @@
-<!-- New file (no stock equivalent): new automation dialog. -->
+<!-- New file (no stock equivalent): dialog that creates an HDX Automation and opens it. -->
 <template>
-  <Dialog v-model="show" :options="{ title: __('New Automation'), size: '3xl' }">
+  <Dialog
+    v-model="show"
+    :options="{ title: __('New Automation'), size: '3xl' }"
+  >
     <template #body-content>
       <div class="flex flex-col gap-5 py-2">
         <div class="border rounded-lg p-4 flex flex-col gap-4">
@@ -12,13 +15,20 @@
               {{ __("Automation Name") }}
               <span class="text-ink-red-6">*</span>
             </label>
-            <FormControl v-model="form.automation_name" type="text" :placeholder="__('Enter automation name')" autofocus />
+            <FormControl
+              v-model="form.automation_name"
+              type="text"
+              :placeholder="__('Enter automation name')"
+              autofocus
+            />
           </div>
 
-          <!-- Disable -->
           <div class="flex items-center gap-2">
             <FormControl v-model="form.disable" type="checkbox" />
-            <label class="text-sm font-medium text-ink-gray-7 cursor-pointer" @click="form.disable = !form.disable">
+            <label
+              class="text-sm font-medium text-ink-gray-7 cursor-pointer"
+              @click="form.disable = !form.disable"
+            >
               {{ __("Disable") }}
             </label>
           </div>
@@ -29,7 +39,11 @@
             {{ __("Conditions") }}
           </div>
           <div class="text-xs text-ink-gray-4">
-            {{ __("Define when this automation fires. Conditions are evaluated against the HD Ticket doctype.") }}
+            {{
+              __(
+                "Define when this automation fires. Conditions are evaluated against the HD Ticket doctype."
+              )
+            }}
           </div>
 
           <div class="flex flex-col gap-2">
@@ -59,7 +73,10 @@
           <div class="text-sm font-semibold text-ink-gray-8">
             {{ __("Actions") }}
           </div>
-          <AutomationActionsSection :actions="form.actions" @update:actions="form.actions = $event" />
+          <AutomationActionsSection
+            :actions="form.actions"
+            @update:actions="form.actions = $event"
+          />
         </div>
       </div>
     </template>
@@ -107,8 +124,8 @@ interface FrappeError {
 const router = useRouter();
 
 const show = defineModel<boolean>();
-watch(show, (v) => {
-  if (v) resetForm();
+watch(show, (isOpen) => {
+  if (isOpen) resetForm();
 });
 
 const createAutomation = createResource({ url: "frappe.client.insert" });
@@ -129,8 +146,6 @@ function resetForm() {
   form.actions = [];
 }
 
-// ---- Create ----
-
 const REQUIRES_MESSAGE = new Set(["_autoreply", "_add_comment"]);
 
 function validateActions(actions: ActionItem[]): string | null {
@@ -143,7 +158,11 @@ function validateActions(actions: ActionItem[]): string | null {
           : __("Comment body cannot be empty");
       }
     }
-    if (action.category === "Notify By" && action.sub_category && action.value) {
+    if (
+      action.category === "Notify By" &&
+      action.sub_category &&
+      action.value
+    ) {
       const stripped = (action.message || "").replace(/<[^>]*>/g, "").trim();
       if (!stripped) {
         return __("Notification message cannot be empty");
@@ -173,13 +192,13 @@ function handleCreate() {
         disabled: form.disable,
         meet_all: JSON.stringify(form.meet_all),
         meet_any: JSON.stringify(form.meet_any),
-        actions: form.actions.map((a) => ({
+        actions: form.actions.map((action) => ({
           doctype: "HDX Automation Action",
-          category: a.category || "",
-          sub_category: a.sub_category || "",
-          value: a.value || "",
-          subject: a.subject || "",
-          message: a.message || "",
+          category: action.category || "",
+          sub_category: action.sub_category || "",
+          value: action.value || "",
+          subject: action.subject || "",
+          message: action.message || "",
         })),
       },
     },
@@ -187,10 +206,16 @@ function handleCreate() {
       onSuccess(data: AutomationResult) {
         show.value = false;
         toast.success(__("Automation created"));
-        router.push({ name: "Automation", params: { automationId: data.name } });
+        router.push({
+          name: "Automation",
+          params: { automationId: data.name },
+        });
       },
       onError(err: FrappeError) {
-        const msg = err?.messages?.[0] || err?.message || __("Failed to create automation");
+        const msg =
+          err?.messages?.[0] ||
+          err?.message ||
+          __("Failed to create automation");
         toast.error(msg);
       },
     }

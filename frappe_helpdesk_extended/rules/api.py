@@ -1,5 +1,7 @@
 """Endpoints for the trigger list: categories, moving and ordering triggers."""
 
+import json
+
 import frappe
 from frappe import _
 
@@ -63,35 +65,25 @@ def merge_category(source: str, target: str) -> None:
         fields=["name", "trigger_order"],
         order_by="trigger_order ASC",
     )
-    for i, t in enumerate(merged_triggers, start=1):
-        frappe.db.set_value(TRIGGER, t.name, "trigger_order", i, update_modified=False)
+    for position, trigger in enumerate(merged_triggers, start=1):
+        frappe.db.set_value(TRIGGER, trigger.name, "trigger_order", position, update_modified=False)
 
 
 @frappe.whitelist(methods=["POST"])
 def reorder_triggers(data: list[dict]) -> None:
-    """Bulk-update category_order on categories and trigger_order on triggers.
+    """Set category_order on categories and trigger_order (and optionally trigger_category) on triggers.
 
-    Expects a list of category objects:
-    [
-        {
-            "id": "<category_name>",
-            "order": 1,
-            "triggers": [{"name": "<trigger_name>", "order": 1}, ...]
-        },
-        ...
-    ]
+    ``data`` is a list of ``{"id", "order", "triggers": [{"name", "order", "category"?}]}`` objects.
     """
     frappe.has_permission(TRIGGER, "write", throw=True)
     frappe.has_permission(TRIGGER_CATEGORY, "write", throw=True)
 
     if isinstance(data, str):
-        import json
-
         data = json.loads(data)
 
-    for cat in data:
-        category_id = cat.get("id")
-        category_order = cat.get("order")
+    for category in data:
+        category_id = category.get("id")
+        category_order = category.get("order")
         if category_id and category_order is not None:
             frappe.db.set_value(
                 TRIGGER_CATEGORY,
@@ -100,7 +92,7 @@ def reorder_triggers(data: list[dict]) -> None:
                 int(category_order),
                 update_modified=False,
             )
-        for trigger in cat.get("triggers", []):
+        for trigger in category.get("triggers", []):
             trigger_name = trigger.get("name")
             trigger_order = trigger.get("order")
             trigger_category = trigger.get("category")
@@ -135,22 +127,19 @@ def get_triggers_ordered() -> list[dict]:
     )
 
     triggers_by_category: dict[str, list] = {}
-    for t in triggers:
-        key = t.trigger_category or ""
-        triggers_by_category.setdefault(key, []).append(t)
+    for trigger in triggers:
+        triggers_by_category.setdefault(trigger.trigger_category or "", []).append(trigger)
 
-    result = []
-    for cat in categories:
-        result.append(
-            {
-                "id": cat.name,
-                "label": cat.category_name,
-                "order": cat.category_order,
-                "triggers": triggers_by_category.get(cat.name, []),
-            }
-        )
+    result = [
+        {
+            "id": category.name,
+            "label": category.category_name,
+            "order": category.category_order,
+            "triggers": triggers_by_category.get(category.name, []),
+        }
+        for category in categories
+    ]
 
-    # Append uncategorised triggers at the end
     uncategorised = triggers_by_category.get("", [])
     if uncategorised:
         result.append(

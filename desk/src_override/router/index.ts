@@ -1,5 +1,5 @@
-// Overrides helpdesk desk/src/router/index.ts: adds the Helpdesk Extended routes (triggers, automations,
-// macros) and a guard that opens them only to users who may read their doctype.
+// Overrides helpdesk desk/src/router/index.ts: adds the Helpdesk Extended routes
+// and a guard that opens them only to users who can read their doctype.
 import { useScreenSize } from "@/composables/screen";
 import { canViewPersona, personaInterrupt } from "@/persona";
 import { useAuthStore } from "@/stores/auth";
@@ -20,9 +20,9 @@ declare module "vue-router" {
     public?: boolean;
     onSuccessRoute?: string;
     parent?: string;
-    /** Helpdesk Extended: the doctype the user must be able to read to open the page. */
+    /** Doctype the user must be able to read to open the page. */
     requiresDocPerm?: string;
-    /** Helpdesk Extended: open only while AI triage is on. */
+    /** Open only while AI triage is enabled. */
     requiresAI?: boolean;
   }
 }
@@ -136,7 +136,6 @@ const portalRoutes = [
     name: "Dashboard",
     component: () => import("@/pages/dashboard/Dashboard.vue"),
   },
-  // Helpdesk Extended
   {
     path: "/triggers",
     name: "TriggerList",

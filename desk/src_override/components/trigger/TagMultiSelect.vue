@@ -1,4 +1,4 @@
-<!-- New file (no stock equivalent): tag picker (frappe Tag). -->
+<!-- New file (no stock equivalent): picker for Frappe Tags stored as a comma-separated string; can create new tags. -->
 <template>
   <Popover
     v-model:show="showPopover"
@@ -7,12 +7,22 @@
   >
     <template #target>
       <div
-        class="flex h-7 items-center gap-1 rounded border  bg-surface-gray-2 px-2 py-1   w-full cursor-text overflow-hidden focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-outline-gray-3"
+        class="flex h-7 items-center gap-1 rounded border bg-surface-gray-2 px-2 py-1 w-full cursor-text overflow-hidden focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-outline-gray-3"
         @click="focusInput"
       >
-        <Badge v-for="tag in selectedTags" :key="tag" variant="outline" size="lg" class="flex items-center justify-center !bg-surface-base border">
+        <Badge
+          v-for="tag in selectedTags"
+          :key="tag"
+          variant="outline"
+          size="lg"
+          class="flex items-center justify-center !bg-surface-base border"
+        >
           {{ tag }}
-          <button type="button" class="ml-0.5" @mousedown.prevent="removeTag(tag)">
+          <button
+            type="button"
+            class="ml-0.5"
+            @mousedown.prevent="removeTag(tag)"
+          >
             <LucideX class="h-3 w-3" />
           </button>
         </Badge>
@@ -25,13 +35,15 @@
           @keydown.enter.prevent="onEnter"
           @keydown.backspace="onBackspace"
           @keydown.escape="isOpen = false"
-        >
+        />
       </div>
     </template>
     <template #body>
-      <!-- The legacy #body slot renders bare (popover-class is a no-op since
-           frappe-ui beta.24), so the dropdown paints its own panel shell. -->
-      <ul class="max-h-48 overflow-hidden overflow-y-auto rounded-lg bg-surface-elevation-2 py-1 shadow-2xl ring-1 ring-black ring-opacity-5">
+      <!-- The #body slot renders unstyled (popover-class has no effect since
+           frappe-ui beta.24), so the list draws its own panel. -->
+      <ul
+        class="max-h-48 overflow-hidden overflow-y-auto rounded-lg bg-surface-elevation-2 py-1 shadow-2xl ring-1 ring-black ring-opacity-5"
+      >
         <li
           v-for="option in dropdownOptions"
           :key="option.value"
@@ -52,7 +64,7 @@ import { computed, ref, watch } from "vue";
 import LucideX from "~icons/lucide/x";
 
 const props = defineProps<{
-  modelValue: string; // comma-separated tags
+  modelValue: string;
 }>();
 
 const emit = defineEmits<{
@@ -67,7 +79,9 @@ const suggestions = ref<string[]>([]);
 // Only show the Popover when there are options to display.
 const showPopover = computed({
   get: () => isOpen.value && dropdownOptions.value.length > 0,
-  set: (v: boolean) => { isOpen.value = v; },
+  set: (open: boolean) => {
+    isOpen.value = open;
+  },
 });
 
 function focusInput() {
@@ -78,7 +92,7 @@ const selectedTags = computed<string[]>(() => {
   return props.modelValue
     ? props.modelValue
         .split(",")
-        .map((t) => t.trim())
+        .map((tag) => tag.trim())
         .filter(Boolean)
     : [];
 });
@@ -91,10 +105,12 @@ async function selectTag(tag: string) {
   const isNew = !suggestions.value.includes(tag);
   if (isNew) {
     try {
-      await call("frappe.client.insert", { doc: { doctype: "Tag", name: tag } });
+      await call("frappe.client.insert", {
+        doc: { doctype: "Tag", name: tag },
+      });
       suggestions.value = [...suggestions.value, tag];
     } catch {
-      // Tag may already exist (race condition) — proceed anyway
+      // Another request may have created the tag already; select it anyway.
     }
   }
   if (!selectedTags.value.includes(tag)) {
@@ -105,14 +121,14 @@ async function selectTag(tag: string) {
 }
 
 function removeTag(tag: string) {
-  setTags(selectedTags.value.filter((t) => t !== tag));
+  setTags(selectedTags.value.filter((selected) => selected !== tag));
 }
 
 function onEnter() {
-  const q = query.value.trim();
-  if (!q) return;
-  const first = dropdownOptions.value[0];
-  selectTag(first ? first.value : q);
+  const typed = query.value.trim();
+  if (!typed) return;
+  const firstOption = dropdownOptions.value[0];
+  selectTag(firstOption ? firstOption.value : typed);
 }
 
 function onBackspace() {
@@ -128,7 +144,6 @@ function onFocus() {
   }
 }
 
-
 const suggestionsResource = createResource({
   url: "frappe.desk.doctype.tag.tag.get_tags",
   auto: false,
@@ -137,25 +152,25 @@ const suggestionsResource = createResource({
   },
 });
 
-watch(query, (q) => {
-  suggestionsResource.submit({ doctype: "HD Ticket", txt: q });
+watch(query, (text) => {
+  suggestionsResource.submit({ doctype: "HD Ticket", txt: text });
   isOpen.value = true;
 });
 
 const dropdownOptions = computed(() => {
-  const q = query.value.trim().toLowerCase();
+  const typed = query.value.trim();
+  const needle = typed.toLowerCase();
 
   const options = suggestions.value
-    .filter((t) => !selectedTags.value.includes(t))
-    .filter((t) => !q || t.toLowerCase().includes(q))
-    .map((t) => ({ label: t, value: t }));
+    .filter((tag) => !selectedTags.value.includes(tag))
+    .filter((tag) => !needle || tag.toLowerCase().includes(needle))
+    .map((tag) => ({ label: tag, value: tag }));
 
-  // Offer to create if the typed value has no exact suggestion match
-  const typed = query.value.trim();
+  // Offer to create the typed tag unless it already exists.
   if (
     typed &&
-    !suggestions.value.some((t) => t.toLowerCase() === q) &&
-    !selectedTags.value.some((t) => t.toLowerCase() === q)
+    !suggestions.value.some((tag) => tag.toLowerCase() === needle) &&
+    !selectedTags.value.some((tag) => tag.toLowerCase() === needle)
   ) {
     options.unshift({ label: `+ ${__("Create")} "${typed}"`, value: typed });
   }
@@ -163,6 +178,5 @@ const dropdownOptions = computed(() => {
   return options;
 });
 
-// Load available tags on mount.
 suggestionsResource.submit({ doctype: "HD Ticket", txt: "" });
 </script>

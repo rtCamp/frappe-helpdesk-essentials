@@ -1,14 +1,13 @@
-<!-- New file (no stock equivalent): meta-driven form: Table MultiSelect field. -->
+<!-- New file (no stock equivalent): FormView Table MultiSelect field shown as removable chips. -->
 <template>
   <div class="space-y-1.5">
-    <label v-if="field.label && showLabel" class="block text-xs font-medium text-ink-gray-5">
+    <label v-if="field.label" class="block text-xs font-medium text-ink-gray-5">
       {{ field.label }}
       <span v-if="field.reqd" class="text-ink-red-5 ml-0.5">*</span>
     </label>
 
-    <!-- Chips live inside the Autocomplete's target, matching the member picker
-         on the Teams and User Groups screens (see TeamList.vue) so every
-         multi-value control in the app reads the same. -->
+    <!-- Chips sit inside the Autocomplete target, like the member picker in
+         TeamList.vue. -->
     <Autocomplete
       v-if="!isReadOnly && linkDoctype"
       :key="autocompleteKey"
@@ -31,7 +30,11 @@
             @click.stop
           >
             <span>{{ getLabel(row) }}</span>
-            <Button variant="ghost" class="rounded-full !size-4 m-1" @click.stop="removeRow(row)">
+            <Button
+              variant="ghost"
+              class="rounded-full !size-4 m-1"
+              @click.stop="removeRow(row)"
+            >
               <template #icon>
                 <FeatherIcon name="x" class="h-3 w-3 text-ink-gray-6" />
               </template>
@@ -44,11 +47,14 @@
         </div>
       </template>
       <template #item-label="{ option }">
-        <LinkOptionLabel :label="option.label" :description="option.description" />
+        <LinkOptionLabel
+          :label="option.label"
+          :description="option.description"
+        />
       </template>
     </Autocomplete>
 
-    <!-- Read-only: chips with no picker and no remove affordance. -->
+    <!-- Read-only chips without picker or remove buttons. -->
     <div
       v-else
       class="w-full min-h-12 flex flex-wrap items-center gap-1.5 p-1.5 rounded-lg bg-surface-gray-1 cursor-not-allowed"
@@ -81,19 +87,15 @@ const props = withDefaults(
     field: Field;
     value: ChildRow[];
     isReadOnly?: boolean;
-    showLabel?: boolean;
     /**
-     * Endpoint to search for options, in place of frappe's search_link. It must
-     * answer in search_link's shape ({ value, label?, description? }) and take
-     * `txt` plus `limit`; the doctype and its link filters are the endpoint's
-     * own business, so neither is sent. Set per field through FormView's
-     * fieldConfig — see TeamDetail, whose members come from HD Agent.
+     * Method to search options with instead of Frappe's search_link. It gets
+     * only `txt` and `limit` and must return search_link's shape
+     * ({ value, label?, description? }). Set per field via fieldConfig.
      */
     searchUrl?: string;
   }>(),
   {
     isReadOnly: false,
-    showLabel: true,
     searchUrl: "",
   }
 );
@@ -103,34 +105,33 @@ const emit = defineEmits<{
 }>();
 
 const rows = ref<ChildRow[]>([...(props.value || [])]);
-// Key to reset autocomplete after selection
+// Bumped after each selection to remount and clear the Autocomplete.
 const autocompleteKey = ref(0);
 
 watch(
   () => props.value,
-  (val) => {
-    rows.value = [...(val || [])];
+  (value) => {
+    rows.value = [...(value || [])];
   }
 );
 
-/** The Link field inside child_meta — its options is the target doctype. */
-const linkField = computed(() => (props.field.child_meta || []).find((m) => m.fieldtype === "Link"));
+// The child doctype's Link field; its options is the doctype to search.
+const linkField = computed(() =>
+  (props.field.child_meta || []).find((meta) => meta.fieldtype === "Link")
+);
 
-/** The doctype to search when adding new values. */
 const linkDoctype = computed(() => linkField.value?.options || "");
 
-/** Optional custom query method name passed to `search_link` as query. */
 const customQuery = computed(() => linkField.value?.query || "");
 
-/** The fieldname in each child row that holds the linked value. */
 const valueFieldname = computed(() => linkField.value?.fieldname || "value");
 
 function getValue(row: ChildRow): string {
   return String(row[valueFieldname.value] ?? "");
 }
 
-// Chips store only the linked name, so look its title up: first from the
-// options already fetched, then from the server for rows loaded with the doc.
+// Rows store only the linked name. Titles come from fetched options, and from
+// the server for rows loaded with the doc.
 const titles = ref<Record<string, string>>({});
 
 function getLabel(row: ChildRow): string {
@@ -147,30 +148,33 @@ watch(
   [rows, linkDoctype],
   ([current, doctype]) => {
     if (!doctype) return;
-    const missing = current.map(getValue).filter((v) => v && !(v in titles.value));
+    const missing = current
+      .map(getValue)
+      .filter((name) => name && !(name in titles.value));
     if (!missing.length) return;
-    titleLookup.submit({ doctype, names: JSON.stringify(missing) }).then((found: Record<string, string>) => {
-      titles.value = { ...titles.value, ...(found || {}) };
-    });
+    titleLookup
+      .submit({ doctype, names: JSON.stringify(missing) })
+      .then((found: Record<string, string>) => {
+        titles.value = { ...titles.value, ...(found || {}) };
+      });
   },
   { immediate: true }
 );
 
-/** Filters from the Link field's link_filters meta, serialised for search_link. */
+// The Link field's link_filters as a search_link filters dict.
 const linkFilters = computed(() => {
   const raw = linkField.value?.link_filters;
   if (!raw) return undefined;
-  const parsed: [string, string, unknown][] = typeof raw === "string" ? JSON.parse(raw) : raw;
+  const parsed: [string, string, unknown][] =
+    typeof raw === "string" ? JSON.parse(raw) : raw;
   if (!parsed?.length) return undefined;
-  const dict = parse_filters(parsed);
-  return dict;
+  return toFiltersDict(parsed);
 });
 
-// ── Search ────────────────────────────────────────────────────────────────────
-
-function parse_filters(link_filters: [string, string, unknown][]) {
+// link_filters rows are [doctype, fieldname, operator, value].
+function toFiltersDict(linkFilterRows: [string, string, unknown][]) {
   const filters: Record<string, [string, unknown]> = {};
-  link_filters.forEach(([, fieldname, operator, value]) => {
+  linkFilterRows.forEach(([, fieldname, operator, value]) => {
     filters[fieldname] = [operator, value];
   });
   return filters;
@@ -182,30 +186,44 @@ const isFetching = ref(false);
 const options = createResource({
   url: props.searchUrl || "frappe.desk.search.search_link",
   method: props.searchUrl ? "GET" : "POST",
-  params: { txt: "", doctype: linkDoctype.value, query: customQuery.value, page_length: 10 },
-  // A doctype with show_title_field_in_link labels each row with its title
-  // and moves the name into description; otherwise label is just the name
-  // and description carries the search fields, so fall through in that order.
-  transform: (data: Array<{ value: string; label?: string; description?: string }>) =>
-    data.map((d) => {
-      const label = (d.label && d.label !== d.value ? d.label : d.description) || d.value;
-      if (label !== d.value) titles.value = { ...titles.value, [d.value]: label };
-      return { value: d.value, label, description: label !== d.value ? d.value : "" };
+  params: {
+    txt: "",
+    doctype: linkDoctype.value,
+    query: customQuery.value,
+    page_length: 10,
+  },
+  // With show_title_field_in_link, label is the title. Otherwise label is the
+  // name and description holds the search fields, so prefer them in that order.
+  transform: (
+    data: Array<{ value: string; label?: string; description?: string }>
+  ) =>
+    data.map((result) => {
+      const label =
+        (result.label && result.label !== result.value
+          ? result.label
+          : result.description) || result.value;
+      if (label !== result.value)
+        titles.value = { ...titles.value, [result.value]: label };
+      return {
+        value: result.value,
+        label,
+        description: label !== result.value ? result.value : "",
+      };
     }),
 });
 
 watch(
   linkDoctype,
-  (dt) => {
-    if (dt) reload("");
+  (doctype) => {
+    if (doctype) reload("");
   },
   { immediate: true }
 );
 
-watchDebounced(searchText, (val) => reload(val), { debounce: 300 });
+watchDebounced(searchText, (text) => reload(text), { debounce: 300 });
 
-function onSearch(val: string) {
-  searchText.value = val ?? "";
+function onSearch(text: string) {
+  searchText.value = text ?? "";
 }
 
 function reload(txt: string) {
@@ -214,7 +232,12 @@ function reload(txt: string) {
   isFetching.value = true;
   const params: Record<string, unknown> = props.searchUrl
     ? { txt, limit: 10 }
-    : { txt, doctype: linkDoctype.value, query: customQuery.value, page_length: 10 };
+    : {
+        txt,
+        doctype: linkDoctype.value,
+        query: customQuery.value,
+        page_length: 10,
+      };
   if (!props.searchUrl && linkFilters.value) params.filters = linkFilters.value;
   options.update({ params });
   options.reload().finally(() => {
@@ -222,23 +245,27 @@ function reload(txt: string) {
   });
 }
 
-// ── Select / Remove ───────────────────────────────────────────────────────────
-
-function onSelect(option: { value: string; label: string; description?: string } | null) {
+function onSelect(
+  option: { value: string; label: string; description?: string } | null
+) {
   if (!option?.value) return;
-  const already = rows.value.some((r) => getValue(r) === option.value);
-  if (already) return;
+  if (rows.value.some((row) => getValue(row) === option.value)) return;
 
-  const newIdx = rows.value.length > 0 ? (rows.value[rows.value.length - 1].idx as number) + 1 : 1;
+  const newIdx =
+    rows.value.length > 0
+      ? (rows.value[rows.value.length - 1].idx as number) + 1
+      : 1;
 
-  rows.value = [...rows.value, { idx: newIdx, [valueFieldname.value]: option.value } as ChildRow];
+  rows.value = [
+    ...rows.value,
+    { idx: newIdx, [valueFieldname.value]: option.value } as ChildRow,
+  ];
   emit("update:modelValue", rows.value);
-  // Reset autocomplete
   autocompleteKey.value++;
 }
 
 function removeRow(row: ChildRow) {
-  rows.value = rows.value.filter((r) => r.idx !== row.idx);
+  rows.value = rows.value.filter((existing) => existing.idx !== row.idx);
   emit("update:modelValue", rows.value);
 }
 </script>

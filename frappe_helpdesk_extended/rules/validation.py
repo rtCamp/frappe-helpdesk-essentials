@@ -5,8 +5,6 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import strip_html_tags
 
-from frappe_helpdesk_extended.common import registry
-
 
 def validate_actions(doc: Document) -> None:
     """Each action row has what its category needs to run."""
@@ -19,6 +17,3 @@ def validate_actions(doc: Document) -> None:
                 frappe.throw(_("Message is required for Notify By action"))
             if not (action.subject or "").strip():
                 frappe.throw(_("Subject is required for Notify By action"))
-        entry = registry.rule_action(action.category) if action.category else None
-        if entry and entry.get("validate"):
-            frappe.get_attr(entry["validate"])(action)

@@ -1,4 +1,4 @@
-"""The default classification prompt and language name normalisation."""
+"""The default classification prompt and language name normalization."""
 
 DEFAULT_PROMPT = """You are a support ticket triage system. Analyze the customer support ticket and classify it.
 
@@ -13,7 +13,7 @@ inherently negative.
 6. summary: One concise line for agent quick-scan.
 7. confidence: Per-field scores from 0.0 to 1.0."""
 
-# Maps ISO 639-1 codes to full language names (used as fallback if the model returns codes)
+# ISO 639-1 codes to full names, for when the model returns a code instead of a name.
 LANGUAGE_NAMES = {
     "en": "English",
     "es": "Spanish",
@@ -49,7 +49,7 @@ LANGUAGE_NAMES = {
 
 
 def normalize_language(language_value: str) -> str:
-    """Normalize a language value to its full name; an ISO code is converted, a full name is kept."""
+    """The full language name: an ISO code is converted, anything else is kept."""
     if not language_value:
         return "Unknown"
     if len(language_value) <= 3 and language_value.lower() in LANGUAGE_NAMES:

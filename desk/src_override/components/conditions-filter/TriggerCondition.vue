@@ -1,4 +1,4 @@
-<!-- New file (no stock equivalent): one trigger condition row. -->
+<!-- New file (no stock equivalent): one trigger condition row (category, field, operator, value) or a nested group. -->
 <!-- eslint-disable vue/no-mutating-props -->
 <template>
   <div
@@ -14,8 +14,10 @@
       class="flex gap-2 flex-1"
       :class="[
         {
-          'items-start justify-between': !props.isGroup && props.condition[1] === '_tags',
-          'items-center justify-between': !props.isGroup && props.condition[1] !== '_tags',
+          'items-start justify-between':
+            !props.isGroup && props.condition[1] === '_tags',
+          'items-center justify-between':
+            !props.isGroup && props.condition[1] !== '_tags',
         },
       ]"
     >
@@ -24,14 +26,12 @@
           Where
         </div>
         <div v-else class="min-w-[66px] flex items-start">
-          <!-- Fixed conjunction -->
           <span
             v-if="props.fixedConjunction"
             class="inline-flex items-center px-2 py-1 rounded text-xs font-semibold uppercase tracking-wide bg-surface-gray-2 text-ink-gray-5 select-none min-w-[66px] justify-center"
           >
             {{ props.fixedConjunction }}
           </span>
-          <!-- Conjunction toggle -->
           <span
             v-else-if="props.readOnly"
             class="inline-flex items-center px-2 py-1 rounded text-xs font-semibold uppercase tracking-wide bg-surface-gray-2 text-ink-gray-5 select-none min-w-[66px] justify-center"
@@ -49,8 +49,12 @@
           />
         </div>
       </div>
-      <div v-if="!props.isGroup" class="flex gap-2 flex-1" :class="props.condition[1] === '_tags' ? 'items-start' : 'items-center'">
-        <!-- No category chosen yet: full-width category selector + disabled placeholders -->
+      <div
+        v-if="!props.isGroup"
+        class="flex gap-2 flex-1"
+        :class="props.condition[1] === '_tags' ? 'items-start' : 'items-center'"
+      >
+        <!-- Operator and value stay disabled until a category is picked. -->
         <template v-if="!props.condition[0]">
           <div class="flex-1 min-w-[150px]">
             <FormControl
@@ -61,16 +65,28 @@
               @change="onCategoryChange"
             />
           </div>
-          <div><FormControl disabled type="text" placeholder="operator" class="w-[100px]" /></div>
+          <div>
+            <FormControl
+              disabled
+              type="text"
+              placeholder="operator"
+              class="w-[100px]"
+            />
+          </div>
           <div class="flex-1 min-w-[180px]">
-            <FormControl disabled type="text" placeholder="condition" class="w-full" />
+            <FormControl
+              disabled
+              type="text"
+              placeholder="condition"
+              class="w-full"
+            />
           </div>
         </template>
 
-        <!-- Category is chosen -->
         <template v-else>
-          <!-- Field selector / Current User label with back-arrow -->
-          <div class="flex items-center gap-1 flex-1 min-w-[150px] overflow-hidden">
+          <div
+            class="flex items-center gap-1 flex-1 min-w-[150px] overflow-hidden"
+          >
             <button
               v-if="!props.readOnly"
               type="button"
@@ -87,9 +103,27 @@
               value="Current User"
               class="flex-1"
             />
-            <div v-else :class="props.readOnly ? 'pointer-events-none opacity-60 select-none flex-1 overflow-hidden' : 'flex-1 overflow-hidden'">
+            <div
+              v-else
+              :class="
+                props.readOnly
+                  ? 'pointer-events-none opacity-60 select-none flex-1 overflow-hidden'
+                  : 'flex-1 overflow-hidden'
+              "
+            >
               <Autocomplete
-                :model-value="activeFieldOptions.find((o) => o.fieldname === props.condition[1]) ?? (props.condition[1] ? { label: String(props.condition[1]), value: String(props.condition[1]), fieldname: String(props.condition[1]) } : undefined)"
+                :model-value="
+                  activeFieldOptions.find(
+                    (option) => option.fieldname === props.condition[1]
+                  ) ??
+                  (props.condition[1]
+                    ? {
+                        label: String(props.condition[1]),
+                        value: String(props.condition[1]),
+                        fieldname: String(props.condition[1]),
+                      }
+                    : undefined)
+                "
                 :options="activeFieldOptions"
                 :placeholder="'Field'"
                 @update:model-value="updateField"
@@ -97,10 +131,11 @@
             </div>
           </div>
 
-          <!-- Operator -->
           <div id="operator">
             <FormControl
-              v-if="props.condition[0] !== 'Current User' && !props.condition[1]"
+              v-if="
+                props.condition[0] !== 'Current User' && !props.condition[1]
+              "
               disabled
               type="text"
               placeholder="operator"
@@ -117,32 +152,50 @@
             />
           </div>
 
-          <!-- Value -->
-          <div id="value" class="flex-1 min-w-[180px] max-w-[500px] overflow-hidden" :title="String(props.condition[3] ?? '')">
+          <div
+            id="value"
+            class="flex-1 min-w-[180px] max-w-[500px] overflow-hidden"
+            :title="String(props.condition[3] ?? '')"
+          >
             <FormControl
-              v-if="props.condition[0] !== 'Current User' && !props.condition[1]"
+              v-if="
+                props.condition[0] !== 'Current User' && !props.condition[1]
+              "
               disabled
               type="text"
               placeholder="condition"
               class="w-full"
             />
-            <!-- Current User: sentinels + agents autocomplete -->
             <div
               v-else-if="props.condition[0] === 'Current User'"
-              :class="props.readOnly ? 'pointer-events-none opacity-60 select-none w-full' : 'w-full'"
+              :class="
+                props.readOnly
+                  ? 'pointer-events-none opacity-60 select-none w-full'
+                  : 'w-full'
+              "
             >
               <PersonAutocomplete
-                :model-value="currentUserOptions.find((o) => o.value === props.condition[3]) ?? (props.condition[3] ? personOption(userStore.getUser(String(props.condition[3])).full_name, String(props.condition[3])) : undefined)"
+                :model-value="
+                  currentUserOptions.find(
+                    (option) => option.value === props.condition[3]
+                  ) ??
+                  (props.condition[3]
+                    ? personOption(
+                        userStore.getUser(String(props.condition[3])).full_name,
+                        String(props.condition[3])
+                      )
+                    : undefined)
+                "
                 :options="currentUserOptions"
                 :placeholder="'Select user'"
                 :loading="userSearchLoading"
-                @update:model-value="(v) => (props.condition[3] = v?.value ?? '')"
+                @update:model-value="
+                  (selected) => (props.condition[3] = selected?.value ?? '')
+                "
                 @update:query="onUserSearch"
               />
             </div>
-            <!-- _assignee -->
             <template v-else-if="props.condition[1] === '_assignee'">
-              <!-- "is" operator: Set / Not Set -->
               <FormControl
                 v-if="props.condition[2] === 'is'"
                 v-model="props.condition[3]"
@@ -153,37 +206,76 @@
                   { label: 'Not Set', value: 'not set' },
                 ]"
               />
-              <!-- agent autocomplete for other operators (excluding no-value operators) -->
               <div
-                v-else-if="!noValueOperators.includes(String(props.condition[2]))"
-                :class="props.readOnly ? 'pointer-events-none opacity-60 select-none' : ''"
+                v-else-if="
+                  !noValueOperators.includes(String(props.condition[2]))
+                "
+                :class="
+                  props.readOnly
+                    ? 'pointer-events-none opacity-60 select-none'
+                    : ''
+                "
               >
                 <PersonAutocomplete
-                  :model-value="assigneeOptions.find((o) => o.value === String(props.condition[3]))"
+                  :model-value="
+                    assigneeOptions.find(
+                      (option) => option.value === String(props.condition[3])
+                    )
+                  "
                   :options="assigneeOptions"
                   :placeholder="'Select user'"
                   :loading="agentSearchLoading"
-                  @update:model-value="(v) => (props.condition[3] = v?.value ?? '')"
+                  @update:model-value="
+                    (selected) => (props.condition[3] = selected?.value ?? '')
+                  "
                   @update:query="onAgentSearch"
                 />
               </div>
             </template>
-            <!-- Requester: Link to User fields -> sentinels + users autocomplete -->
-            <template v-else-if="isRequesterUserField && ['==','!='].includes(String(props.condition[2]))">
-              <div :class="props.readOnly ? 'pointer-events-none opacity-60 select-none' : ''">
+            <!-- Requester fields that link to User get the user picker. -->
+            <template
+              v-else-if="
+                isRequesterUserField &&
+                ['==', '!='].includes(String(props.condition[2]))
+              "
+            >
+              <div
+                :class="
+                  props.readOnly
+                    ? 'pointer-events-none opacity-60 select-none'
+                    : ''
+                "
+              >
                 <PersonAutocomplete
-                  :model-value="requesterUserOptions.find((o) => o.value === String(props.condition[3])) ?? (props.condition[3] ? personOption(userStore.getUser(String(props.condition[3])).full_name, String(props.condition[3])) : undefined)"
+                  :model-value="
+                    requesterUserOptions.find(
+                      (option) => option.value === String(props.condition[3])
+                    ) ??
+                    (props.condition[3]
+                      ? personOption(
+                          userStore.getUser(String(props.condition[3]))
+                            .full_name,
+                          String(props.condition[3])
+                        )
+                      : undefined)
+                  "
                   :options="requesterUserOptions"
                   :placeholder="'Select user'"
                   :loading="userSearchLoading"
-                  @update:model-value="(v) => (props.condition[3] = v?.value ?? '')"
+                  @update:model-value="
+                    (selected) => (props.condition[3] = selected?.value ?? '')
+                  "
                   @update:query="onUserSearch"
                 />
               </div>
             </template>
             <div
               v-else
-              :class="props.readOnly ? 'pointer-events-none opacity-60 select-none w-full' : 'w-full'"
+              :class="
+                props.readOnly
+                  ? 'pointer-events-none opacity-60 select-none w-full'
+                  : 'w-full'
+              "
             >
               <component
                 :is="getValueControl()"
@@ -195,7 +287,10 @@
           </div>
         </template>
       </div>
-      <div v-else class="flex items-center gap-1 flex-1 min-w-3 h-5 overflow-hidden">
+      <div
+        v-else
+        class="flex items-center gap-1 flex-1 min-w-3 h-5 overflow-hidden"
+      >
         <span class="shrink-0 text-ink-gray-4" aria-hidden="true">
           <FeatherIcon name="arrow-left" class="h-3.5 w-3.5" />
         </span>
@@ -253,11 +348,13 @@ import {
 } from "frappe-ui";
 import TagMultiSelect from "../trigger/TagMultiSelect.vue";
 import { computed, h, onMounted, PropType, ref } from "vue";
-import { useHdxPermissions } from "@/stores/hdxPermissions";
 import GroupIcon from "~icons/lucide/group";
 import UnGroupIcon from "~icons/lucide/ungroup";
 import TriggerConditions from "./TriggerConditions.vue";
-import { triggerFilterableFields, customerFilterableFields, aiTriageFilterableFields } from "./triggerFilterableFields";
+import {
+  triggerFilterableFields,
+  customerFilterableFields,
+} from "./triggerFilterableFields";
 import { useAgentSearch, ensureAgent } from "@/composables/useAgentList";
 import { useUserSearch } from "@/composables/useUserList";
 import { useUserStore } from "@/stores/user";
@@ -266,10 +363,6 @@ const props = defineProps({
   condition: {
     type: Array as PropType<unknown[]>,
     required: true,
-  },
-  isChild: {
-    type: Boolean,
-    default: false,
   },
   itemIndex: {
     type: Number,
@@ -299,37 +392,39 @@ const props = defineProps({
 });
 
 const show = ref(false);
-const emit = defineEmits(["remove", "unGroupConditions", "toggleConjunction", "turnIntoGroup", "update:condition"]);
+const emit = defineEmits([
+  "remove",
+  "unGroupConditions",
+  "toggleConjunction",
+  "turnIntoGroup",
+  "update:condition",
+]);
 
 const { agentData, onAgentSearch, agentSearchLoading } = useAgentSearch();
-const { searchResults: userSearchResults, onUserSearch, userSearchLoading } = useUserSearch();
+const {
+  searchResults: userSearchResults,
+  onUserSearch,
+  userSearchLoading,
+} = useUserSearch();
 const userStore = useUserStore();
 
 onMounted(() => {
-  if (props.condition[1] === '_assignee') {
+  if (props.condition[1] === "_assignee") {
     ensureAgent(props.condition[3] as string);
   }
 });
 
-// ---------------------------------------------------------------------------
-// Category helpers
-// ---------------------------------------------------------------------------
-const { perms: hdxPerms } = useHdxPermissions();
-// AI Triage is offered only while AI triage is switched on in HDX Settings.
-const categoryOptions = computed(() =>
-  [
+const categoryOptions = [
   { label: "— Select category —", value: "" },
   { label: "Ticket", value: "Ticket" },
   { label: "Requester", value: "Requester" },
   { label: "Current User", value: "Current User" },
-  { label: "AI Triage", value: "AI Triage" },
-].filter((o) => o.value !== "AI Triage" || hdxPerms.ai_enabled)
-);
+];
 
 function onCategoryChange() {
   const cat = props.condition[0] as string;
   if (cat === "Current User") {
-    // Auto-wire the virtual field and seed a default operator.
+    // Current User always targets the _current_user virtual field.
     props.condition[1] = "_current_user";
     props.condition[2] = "==";
     props.condition[3] = "";
@@ -347,12 +442,10 @@ function resetToCategory() {
   props.condition[3] = "";
 }
 
-/** Field list for the currently-selected category. */
 const activeFieldOptions = computed(() => {
-  const cat = props.condition[0] as string;
-  if (cat === "Ticket") return triggerFilterableFields.data ?? [];
-  if (cat === "Requester") return customerFilterableFields.data ?? [];
-  if (cat === "AI Triage") return aiTriageFilterableFields.data ?? [];
+  const category = props.condition[0] as string;
+  if (category === "Ticket") return triggerFilterableFields.data ?? [];
+  if (category === "Requester") return customerFilterableFields.data ?? [];
   return [];
 });
 
@@ -361,7 +454,6 @@ const CURRENT_USER_SENTINELS = [
   { label: "(End User)", value: "(end-user)" },
 ];
 
-/** Sentinels shown in the Assignee field picker (superset of current-user sentinels). */
 const ASSIGNEE_SENTINELS = [
   { label: "(Requester)", value: "(requester)" },
   { label: "(Current User)", value: "(current-user)" },
@@ -372,30 +464,38 @@ const REQUESTER_USER_SENTINELS = [
   { label: "(Current User)", value: "(current-user)" },
 ];
 
-// Sentinels + all system users for the _current_user picker
 const currentUserOptions = computed(() => [
   ...CURRENT_USER_SENTINELS,
-  ...(userSearchResults.value ?? userStore.users.data ?? []).map((u) => personOption(u.full_name, u.name)),
+  ...(userSearchResults.value ?? userStore.users.data ?? []).map((user) =>
+    personOption(user.full_name, user.name)
+  ),
 ]);
 
-/** Options for the Assignee field: role sentinels + assignee sentinels + agents. */
 const assigneeOptions = computed(() => [
   ...ASSIGNEE_SENTINELS,
   ...CURRENT_USER_SENTINELS,
-  ...(agentData.value || []).map((u) => personOption(u.full_name, u.name)),
+  ...(agentData.value || []).map((agent) =>
+    personOption(agent.full_name, agent.name)
+  ),
 ]);
 
 const requesterUserOptions = computed(() => [
   ...REQUESTER_USER_SENTINELS,
-  ...(userSearchResults.value ?? userStore.users.data ?? []).map((u) => personOption(u.full_name, u.name)),
+  ...(userSearchResults.value ?? userStore.users.data ?? []).map((user) =>
+    personOption(user.full_name, user.name)
+  ),
 ]);
 
 const isRequesterUserField = computed(() => {
   if (props.condition[0] !== "Requester") return false;
   const field = props.condition[1] as string;
   if (!field) return false;
-  const fd = customerFilterableFields.data?.find((f) => f.fieldname === field);
-  return Boolean(fd && fd.fieldtype === "Link" && fd.options === "User");
+  const fieldMeta = customerFilterableFields.data?.find(
+    (f) => f.fieldname === field
+  );
+  return Boolean(
+    fieldMeta && fieldMeta.fieldtype === "Link" && fieldMeta.options === "User"
+  );
 });
 
 const dropdownOptions = computed(() => {
@@ -423,11 +523,11 @@ const dropdownOptions = computed(() => {
 
   options.push({
     label: "Remove",
-    component: (opt: { active: boolean }) =>
+    component: ({ active }: { active: boolean }) =>
       TemplateOption({
         option: "Remove",
         icon: "trash-2",
-        active: opt.active,
+        active,
         variant: "danger",
         onClick: () => {
           emit("remove");
@@ -468,7 +568,7 @@ function toggleConjunction() {
 
 const updateField = (field) => {
   props.condition[1] = field?.fieldname;
-  props.condition[2] = ""; // reset operator when field changes
+  props.condition[2] = "";
   resetConditionValue();
 };
 
@@ -476,7 +576,6 @@ const resetConditionValue = () => {
   props.condition[3] = "";
 };
 
-// Operators with no value input
 const noValueOperators = ["changed", "not_changed"];
 
 function getValueControl() {
@@ -485,7 +584,6 @@ function getValueControl() {
   const operator = props.condition[2] as string;
   if (!field) return null;
 
-  // Special virtual field: ticket lifecycle event
   if (field === "_ticket_event") {
     if (operator === "is") {
       return h(FormControl, {
@@ -499,17 +597,16 @@ function getValueControl() {
     return null;
   }
 
-  // _current_user is handled via the 'Current User' category in the template
+  // The Current User category renders its own picker in the template.
   if (field === "_current_user") {
     return null;
   }
 
-  // Tags virtual field — render the TagMultiSelect picker
   if (field === "_tags") {
     return h(TagMultiSelect, {
       modelValue: (props.condition[3] as string) || "",
-      "onUpdate:modelValue": (v: string) => {
-        props.condition[3] = v;
+      "onUpdate:modelValue": (tags: string) => {
+        props.condition[3] = tags;
       },
     });
   }
@@ -538,18 +635,20 @@ function getValueControl() {
     });
   }
 
-  // Use like/not like with a text input
-  if (field === "_comment_text" || field === "_communication_text" || field === "_ticket_received_on" || field === "_communication_received_on") {
+  if (
+    field === "_comment_text" ||
+    field === "_communication_text" ||
+    field === "_ticket_received_on" ||
+    field === "_communication_received_on"
+  ) {
     return h(FormControl, { type: "text" });
   }
 
-  // No value needed for pure-change operators
   if (noValueOperators.includes(operator as string)) return null;
 
-  const fieldSource = category === "Requester"
-    ? customerFilterableFields.data
-    : category === "AI Triage"
-      ? aiTriageFilterableFields.data
+  const fieldSource =
+    category === "Requester"
+      ? customerFilterableFields.data
       : triggerFilterableFields.data;
   const fieldData = fieldSource?.find((f) => f.fieldname == field);
   if (!fieldData) return null;
@@ -565,10 +664,14 @@ function getValueControl() {
   } else if (["like", "not like", "in", "not in"].includes(operator)) {
     return h(FormControl, { type: "text" });
   } else if (typeSelect.includes(fieldtype) || typeCheck.includes(fieldtype)) {
-    const _options = fieldtype == "Check" ? ["Yes", "No"] : getSelectOptions(options);
+    const selectOptions =
+      fieldtype == "Check" ? ["Yes", "No"] : getSelectOptions(options);
     return h(FormControl, {
       type: "select",
-      options: _options.map((o) => ({ label: o, value: o })),
+      options: selectOptions.map((option) => ({
+        label: option,
+        value: option,
+      })),
     });
   } else if (typeLink.includes(fieldtype)) {
     if (fieldtype == "Dynamic Link") {
@@ -593,7 +696,7 @@ function getValueControl() {
       rating: props.condition[3] || 0,
       static: false,
       class: "truncate",
-      "onUpdate:modelValue": (v) => updateValue(v),
+      "onUpdate:modelValue": (rating) => updateValue(rating),
     });
   } else {
     return h(FormControl, { type: "text" });
@@ -618,7 +721,6 @@ function updateOperator(event) {
   resetConditionValue();
 }
 
-// Operators that require a changed-to/from value
 const triggerValueOperators = [
   { label: "Changed from", value: "changed_from" },
   { label: "Changed to", value: "changed_to" },
@@ -626,7 +728,6 @@ const triggerValueOperators = [
   { label: "Not Changed to", value: "not_changed_to" },
 ];
 
-// Operators that need no value
 const triggerNoValueOperators = [
   { label: "Changed", value: "changed" },
   { label: "Not Changed", value: "not_changed" },
@@ -638,14 +739,11 @@ function getOperators() {
   const field = props.condition[1] as string;
   if (!field && category !== "Current User") return options;
 
-  // "Current User" category maps directly to _current_user virtual field
   const effectiveField = category === "Current User" ? "_current_user" : field;
 
   if (effectiveField === "_ticket_event") {
     options = [{ label: "Is", value: "is" }];
-    const op = options.find((o) => o.value == props.condition[2]);
-    props.condition[2] = op?.value || options[0]?.value;
-    return options;
+    return withSelectedOperator(options);
   }
 
   if (effectiveField === "_current_user") {
@@ -653,9 +751,7 @@ function getOperators() {
       { label: "Equals", value: "==" },
       { label: "Not Equals", value: "!=" },
     ];
-    const op = options.find((o) => o.value == props.condition[2]);
-    props.condition[2] = op?.value || options[0]?.value;
-    return options;
+    return withSelectedOperator(options);
   }
 
   if (effectiveField === "_assignee") {
@@ -670,9 +766,7 @@ function getOperators() {
       { label: "Not Changed from", value: "not_changed_from" },
       { label: "Not Changed to", value: "not_changed_to" },
     ];
-    const op = options.find((o) => o.value == props.condition[2]);
-    props.condition[2] = op?.value || options[0]?.value;
-    return options;
+    return withSelectedOperator(options);
   }
 
   if (effectiveField === "_tags") {
@@ -680,32 +774,30 @@ function getOperators() {
       { label: "In", value: "in" },
       { label: "Not In", value: "not in" },
     ];
-    const op = options.find((o) => o.value == props.condition[2]);
-    props.condition[2] = op?.value || options[0]?.value;
-    return options;
+    return withSelectedOperator(options);
   }
 
   if (effectiveField === "_comment" || effectiveField === "_communication") {
     options = [{ label: "Is", value: "is" }];
-    const op = options.find((o) => o.value == props.condition[2]);
-    props.condition[2] = op?.value || options[0]?.value;
-    return options;
+    return withSelectedOperator(options);
   }
 
-  if (effectiveField === "_comment_text" || effectiveField === "_communication_text" || effectiveField === "_ticket_received_on" || effectiveField === "_communication_received_on") {
+  if (
+    effectiveField === "_comment_text" ||
+    effectiveField === "_communication_text" ||
+    effectiveField === "_ticket_received_on" ||
+    effectiveField === "_communication_received_on"
+  ) {
     options = [
       { label: "Like", value: "like" },
       { label: "Not Like", value: "not like" },
     ];
-    const op = options.find((o) => o.value == props.condition[2]);
-    props.condition[2] = op?.value || options[0]?.value;
-    return options;
+    return withSelectedOperator(options);
   }
 
-  const fieldSource = category === "Requester"
-    ? customerFilterableFields.data
-    : category === "AI Triage"
-      ? aiTriageFilterableFields.data
+  const fieldSource =
+    category === "Requester"
+      ? customerFilterableFields.data
       : triggerFilterableFields.data;
   const fieldData = fieldSource?.find((f) => f.fieldname == effectiveField);
   if (!fieldData) return options;
@@ -771,13 +863,13 @@ function getOperators() {
       ]
     );
   }
-  // Status field supports ordering via HD Ticket Status order field
+  // Status compares by the HD Ticket Status order field.
   if (fieldname === "status") {
     options.push(
       { label: "<", value: "<" },
       { label: ">", value: ">" },
       { label: "<=", value: "<=" },
-      { label: ">=", value: ">=" },
+      { label: ">=", value: ">=" }
     );
   }
   if (typeCheck.includes(fieldtype)) {
@@ -822,17 +914,21 @@ function getOperators() {
     );
   }
 
-  // Changed/Not Changed apply to Ticket fields only (Requester and AI Triage have no before_doc)
+  // Change operators need the previous doc, which only Ticket fields have.
   if (category === "Ticket") {
     options.push(...triggerNoValueOperators);
-    // Changed from/to excluded for Check fields
     if (!typeCheck.includes(fieldtype)) {
       options.push(...triggerValueOperators);
     }
   }
 
-  const op = options.find((o) => o.value == props.condition[2]);
-  props.condition[2] = op?.value || options[0]?.value;
+  return withSelectedOperator(options);
+}
+
+// Keeps the stored operator if the field offers it, else picks the first one.
+function withSelectedOperator(options: { label: string; value: string }[]) {
+  const selected = options.find((option) => option.value == props.condition[2]);
+  props.condition[2] = selected?.value || options[0]?.value;
   return options;
 }
 </script>

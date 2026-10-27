@@ -4,8 +4,7 @@ import frappe
 
 from frappe_helpdesk_extended.common import api, names
 
-from .test_views import make_user
-from .utils import PREFIX, RulesTestCase, make_agent
+from .utils import PREFIX, RulesTestCase, as_user, macro_action, make_agent, make_macro
 
 AGENT = f"{PREFIX}api.agent@example.com"
 MANAGER = f"{PREFIX}api.manager@example.com"
@@ -14,17 +13,12 @@ MANAGER = f"{PREFIX}api.manager@example.com"
 class TestUIContext(RulesTestCase):
     def setUp(self):
         super().setUp()
-        make_user(AGENT, ["Agent"])
-        make_user(MANAGER, ["Agent", "Agent Manager"])
-        make_agent(AGENT, roles=())
-        make_agent(MANAGER, roles=())
+        make_agent(AGENT)
+        make_agent(MANAGER, roles=("Agent", "Agent Manager"))
 
     def context(self, user):
-        frappe.set_user(user)
-        try:
+        with as_user(user):
             return api.get_ui_context()
-        finally:
-            frappe.set_user("Administrator")
 
     def test_agents_read_rules_and_managers_write_them(self):
         agent, manager = self.context(AGENT), self.context(MANAGER)
@@ -45,24 +39,21 @@ class TestUIContext(RulesTestCase):
 class TestAgentsAndHistory(RulesTestCase):
     def test_get_agents_searches_active_agents(self):
         make_agent(AGENT)
-        emails = [a["email"] for a in api.get_agents(search="api.agent")]
-        self.assertIn(AGENT, emails)
+        found = [agent["email"] for agent in api.get_agents(search="api.agent")]
+        self.assertIn(AGENT, found)
+
         frappe.db.set_value("HD Agent", AGENT, "is_active", 0)
-        self.assertNotIn(AGENT, [a["email"] for a in api.get_agents(search="api.agent")])
+        found = [agent["email"] for agent in api.get_agents(search="api.agent")]
+        self.assertNotIn(AGENT, found)
 
     def test_doc_history_lists_field_and_action_changes(self):
-        macro = frappe.get_doc(
-            {
-                "doctype": names.MACRO,
-                "title": f"{PREFIX}history",
-                "available_for": "Global",
-                "actions": [{"field": "priority", "value": "High"}],
-            }
-        ).insert()
+        macro = make_macro([macro_action("priority", "High")], label="history")
         macro.description = "changed"
-        macro.append("actions", {"field": "_add_tags", "value": "x"})
-        macro.save(ignore_version=False)  # frappe skips Version records in tests by default
+        macro.append("actions", macro_action("_add_tags", "x"))
+        # Frappe skips Version records in tests unless asked.
+        macro.save(ignore_version=False)
+
         history = api.get_doc_history(names.MACRO, macro.name)
-        contents = " ".join(h["content"] for h in history)
+        contents = " ".join(entry["content"] for entry in history)
         self.assertIn("changed Description", contents)
         self.assertIn("added action: Add Tags = x", contents)

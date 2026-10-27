@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/components/ListRows.vue: a group's row count names its rows by the list's rowLabel (stock always says "Article"). -->
+<!-- Overrides helpdesk desk/src/components/ListRows.vue: group row counts use the injected rowLabel instead of a fixed "Article". -->
 <template>
   <div class="mx-3 h-full overflow-y-auto sm:mx-5" v-if="showGroupedRows">
     <div v-for="group in groupedRows" :key="group.group">

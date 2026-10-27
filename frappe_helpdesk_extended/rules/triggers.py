@@ -82,13 +82,15 @@ def single_trigger_run(ticket_name: str | int) -> Iterator[None]:
 
 
 def note_ticket_update(ticket_name: str | int) -> None:
-    """Inside single_trigger_run: make sure the closing run happens, for writes that start no pass of their own
-    (e.g. a tag removed with frappe.db.delete)."""
+    """Inside single_trigger_run, make sure the closing run happens.
+
+    For writes that start no pass of their own, such as a tag removed with frappe.db.delete.
+    """
     _note_batched_pass(ticket_name, None, None)
 
 
 def _note_batched_pass(ticket_name: str | int, communication: Document | None, comment: Document | None) -> bool:
-    """Inside single_trigger_run: note the pass (and its reply or comment) for the closing run instead."""
+    """Inside single_trigger_run, note the pass and its reply or comment for the closing run instead."""
     batch = local("hdx_trigger_batches", dict).get(str(ticket_name))
     if batch is None:
         return False
@@ -207,7 +209,7 @@ def process_triggers(
         fired: list[str] = []
         pending: dict = {}
 
-        for _pass in range(MAX_PASSES):
+        for _ in range(MAX_PASSES):
             fired_this_pass = False
             for trigger in triggers:
                 if trigger.name in fired:
@@ -230,7 +232,7 @@ def process_triggers(
 
         trigger_logger.info("Ticket %s | event=%s | done — %d trigger(s) fired", doc.name, event, len(fired))
 
-        flush_pending(doc, pending, source="trigger", event=event, fired=fired)
+        flush_pending(doc, pending)
 
         if fired:
             frappe.publish_realtime(
@@ -315,14 +317,12 @@ def _eval_leaf(
     if (not field or not operator) and category != "Current User":
         return False
 
-    # Route by category
     if category == "Requester":
         return eval_requester_leaf(ticket, field, operator, expected)
 
     if category not in ("Ticket", "Current User"):
-        return eval_registered_leaf(ticket, category, field, operator, expected, event=event, before_doc=before_doc)
+        return False
 
-    # "Ticket" category (or "Current User" which also runs against session context)
     if field == "_ticket_event":
         return operator == "is" and str(expected).lower() == event.lower()
 
@@ -343,10 +343,8 @@ def _eval_leaf(
                 return user_matches_sentinel
             if operator == "!=":
                 return not user_matches_sentinel
-            # Any other operator against a role sentinel is not meaningful.
             return False
 
-        # Plain email / non-sentinel value — fall through to normal comparison.
         return compare(actual, operator, expected)
 
     if field == "_assignee":
@@ -359,13 +357,13 @@ def _eval_leaf(
         return eval_comment_condition(ticket, expected, comment=comment)
 
     if field == "_comment_text":
-        return _eval_comment_text_condition(ticket, operator, expected, comment)
+        return _eval_comment_text_condition(operator, expected, comment)
 
     if field == "_communication":
         return eval_communication_condition(ticket, expected, communication=communication)
 
     if field == "_communication_text":
-        return _eval_communication_text_condition(ticket, operator, expected, communication)
+        return _eval_communication_text_condition(operator, expected, communication)
 
     if field == "status" and operator in ("<", ">", "<=", ">="):
         return eval_status_order_condition(ticket, operator, expected)
@@ -394,26 +392,6 @@ def _eval_leaf(
     )
 
 
-def eval_registered_leaf(
-    ticket: Document,
-    category: str,
-    field: str,
-    operator: str,
-    expected: Any,
-    event: str | None = None,
-    before_doc: Document | frappe._dict | None = None,
-) -> bool:
-    """A condition in a category another app registered (`hdx_rule_conditions`); unknown ones are False."""
-    entry = registry.rule_condition(category)
-    if not entry:
-        return False
-    return bool(
-        frappe.get_attr(entry["evaluate"])(
-            ticket, field, operator, expected, frappe._dict(event=event, before_doc=before_doc)
-        )
-    )
-
-
 def _eval_received_on_condition(
     ticket: Document,
     operator: str,
@@ -427,7 +405,8 @@ def _eval_received_on_condition(
         return False
 
     if not latest_comm:
-        communication = frappe.get_all(
+        # The ticket's first received Communication.
+        first_received = frappe.get_all(
             "Communication",
             filters={
                 "reference_doctype": "HD Ticket",
@@ -438,17 +417,13 @@ def _eval_received_on_condition(
             order_by="creation asc",
             limit=1,
         )
-        if communication:
-            communication = communication[0]
+        communication = first_received[0] if first_received else None
 
-    if not communication:
-        return False
-    if communication.sent_or_received != "Received":
+    if not communication or communication.sent_or_received != "Received":
         return False
 
-    recipients = communication.get("recipients", None)
-
-    if not recipients or recipients == "":
+    recipients = communication.get("recipients")
+    if not recipients:
         return False
 
     return compare(
@@ -463,8 +438,8 @@ def _eval_received_on_condition(
 def eval_requester_leaf(ticket: Document, field: str, operator: str, expected: Any) -> bool:
     """Evaluate a condition against the ticket's HD Customer, or with a ``contact.`` prefix its Contact.
 
-    False when the ticket has no such record. Only simple comparison operators are supported (no
-    changed/not_changed variants: requester records have no before_doc context).
+    False when the ticket has no such record. The changed / not_changed operators never match, as there is no
+    earlier state of these records to compare with.
     """
     from frappe_helpdesk_extended.rules.engine import CONTACT_PREFIX
 
@@ -481,10 +456,7 @@ def eval_requester_leaf(ticket: Document, field: str, operator: str, expected: A
 
 
 def eval_status_order_condition(ticket: Document, operator: str, expected: str) -> bool:
-    """Compare ticket status ordering using the order field from HD Ticket Status.
-
-    Supports <, <=, >, >= by looking up the ordinal position of each status.
-    """
+    """Compare the ticket's status with ``expected`` by their HD Ticket Status ``order``."""
 
     def get_order(status_name: str) -> int:
         if not status_name:
@@ -509,41 +481,26 @@ def eval_status_order_condition(ticket: Document, operator: str, expected: str) 
     return False
 
 
-def _eval_comment_text_condition(ticket: Document, operator: str, expected: Any, comment: Document | None) -> bool:
-    """Evaluate a condition against the comment that triggered the event."""
-    if not comment:
+def _eval_comment_text_condition(operator: str, expected: Any, comment: Document | None) -> bool:
+    """Match the text of the comment that started this run; only like / not like are supported."""
+    if not comment or operator not in ("like", "not like"):
         return False
-
-    actual = comment.content or ""
-    if operator in ("like", "not like"):
-        return compare(actual, operator, expected, doctype="HD Ticket Comment", fieldname="content")
-
-    return False
+    return compare(comment.content or "", operator, expected, doctype="HD Ticket Comment", fieldname="content")
 
 
-def _eval_communication_text_condition(
-    ticket: Document, operator: str, expected: Any, communication: Document | None
-) -> bool:
-    """Evaluate a condition against the public communication that triggered the event."""
-    if not communication:
+def _eval_communication_text_condition(operator: str, expected: Any, communication: Document | None) -> bool:
+    """Match the text of the Communication that started this run; only like / not like are supported."""
+    if not communication or operator not in ("like", "not like"):
         return False
-
-    actual = communication.content or ""
-    if operator in ("like", "not like"):
-        return compare(actual, operator, expected, doctype="Communication", fieldname="content")
-
-    return False
+    return compare(communication.content or "", operator, expected, doctype="Communication", fieldname="content")
 
 
 def _resolve_user_sentinel_with_ticket(ticket: Document, expected: str) -> str | None:
-    """Resolve all assignee condition sentinels to a concrete email address.
+    """Resolve an assignee condition value to an email address.
 
-    - ``(requester)``    : the ticket's ``raised_by`` email
-    - ``(current-user)`` : the current session user (any role)
-    - ``(agent)``        : the session user, only if they are an active agent
-    - ``(end-user)``     : the session user, only if they are NOT an active agent
-
-    Returns None when the sentinel cannot be resolved (causes the condition to evaluate to False).
+    ``(requester)`` is the ticket's ``raised_by``; ``(current-user)`` is the session user; ``(agent)`` and
+    ``(end-user)`` are the session user only when they are, or are not, an active agent. Other values are
+    returned as they are. None when a sentinel does not resolve.
     """
     token = str(expected).strip().lower()
 
@@ -554,25 +511,25 @@ def _resolve_user_sentinel_with_ticket(ticket: Document, expected: str) -> str |
         user = frappe.session.user
         return user_email(user) if user and user != "Guest" else None
 
-    return resolve_user_sentinel(expected, return_email=True)
+    return resolve_user_sentinel(expected)
 
 
 def _eval_assignee_condition(
     ticket: Document, operator: str, expected: Any, before_doc: Document | frappe._dict | None = None
 ) -> bool:
-    """Evaluate an assignee condition against a ticket's assignees (`_assign`).
+    """Evaluate an assignee condition against the ticket's assignees (`_assign`).
 
-    Supports == / != (is user assigned?) and all changed/not_changed variants
-    (was a specific user added or removed from the assignment list?).
+    ``==`` / ``!=`` test whether a user is assigned; the changed variants test whether one was added or
+    removed, against ``before_doc``.
     """
     current = parse_assignees(ticket)
 
     if operator == "is":
-        val = str(expected).strip().lower()
-        if val == "set":
+        token = str(expected).strip().lower()
+        if token == "set":
             return bool(current)
-        if val == "not set":
-            return not bool(current)
+        if token == "not set":
+            return not current
         return False
 
     if operator == "changed":
@@ -633,12 +590,9 @@ def run_deferred_created_pass(ticket_name: str | int, *, fire: bool = True) -> b
     if not fire:
         trigger_logger.info("Ticket %s | event=created | claimed but not run", ticket_name)
         return True
-    # Fresh, not cached: must see the state the held-back pass was waiting for.
+    # Not the cached doc: the pass must see the state it was held back for.
     process_triggers(frappe.get_doc("HD Ticket", str(ticket_name)), event="created")
     return True
-
-
-# Document events --------------------------------------------------------------
 
 
 def ticket_after_insert(doc: Document, method: str | None = None) -> None:
@@ -670,7 +624,7 @@ def communication_after_insert(doc: Document, method: str | None = None) -> None
     if doc.reference_doctype != "HD Ticket" or not doc.reference_name:
         return
 
-    # Bounded exists check: 0 / 1 / ≥ 2 Communications is all we need.
+    # Only whether there are one or more than one Communications matters, so stop at two rows.
     Communication = frappe.qb.DocType("Communication")
     rows = (
         frappe.qb.from_(Communication)
@@ -719,7 +673,7 @@ def tag_link_changed(doc: Document, method: str | None = None) -> None:
 def todo_on_update(doc: Document, method: str | None = None) -> None:
     """ToDo on_update: an "updated" pass when someone is assigned to or unassigned from a ticket.
 
-    Rule runs assign through the same ToDos; those changes are already part of the run, so skipped.
+    Assignments made by a rule run go through the same ToDos and are already part of that run, so skipped.
     """
     if doc.reference_type != "HD Ticket" or not doc.reference_name or not doc.allocated_to:
         return

@@ -2,25 +2,25 @@
 import { ref, type Ref } from "vue";
 import { useRouter } from "vue-router";
 
-// Module-level state – shared across all component instances per doctype.
 interface NavState {
   ids: Ref<string[]>;
   currentIndex: Ref<number>;
 }
 
-const stateMap = new Map<string, NavState>();
+// Module-level, so the list page and the detail page share it per doctype.
+const stateByDoctype = new Map<string, NavState>();
 
 const getState = (doctype: string): NavState => {
-  if (!stateMap.has(doctype)) {
-    stateMap.set(doctype, {
+  if (!stateByDoctype.has(doctype)) {
+    stateByDoctype.set(doctype, {
       ids: ref<string[]>([]),
       currentIndex: ref(0),
     });
   }
-  return stateMap.get(doctype)!;
+  return stateByDoctype.get(doctype)!;
 };
 
-const SESSION_KEY = (doctype: string) => `navCtx::${doctype}`;
+const sessionKey = (doctype: string) => `navCtx::${doctype}`;
 
 interface ListResource {
   data?: {
@@ -32,18 +32,15 @@ interface ListViewBuilderRef {
   list?: ListResource;
 }
 
-// Call this from the LIST PAGE before navigating to a detail record.
-// Reads the currently rendered rows from a ListViewBuilder ref – filters,
-// quick-filters and sorting are already applied, zero API calls needed.
+// Called by a list page before opening a record. Uses the rows the
+// ListViewBuilder already rendered, so filters and sorting are applied.
 export const setNavigationContext = (
   doctype: string,
   listRef: ListViewBuilderRef | null | undefined,
-  currentId: string,
+  currentId: string
 ) => {
-  const rawRows = listRef?.list?.data?.data;
-
-  const rows: Array<{ name: string }> = rawRows || [];
-  const ids = rows.map((r) => String(r.name));
+  const rows = listRef?.list?.data?.data || [];
+  const ids = rows.map((row) => String(row.name));
 
   if (!ids.includes(currentId)) ids.unshift(currentId);
   const idx = ids.indexOf(currentId);
@@ -52,26 +49,25 @@ export const setNavigationContext = (
   state.ids.value = ids;
   state.currentIndex.value = idx;
   try {
-    const payload = JSON.stringify({ ids, idx });
-    sessionStorage.setItem(SESSION_KEY(doctype), payload);
+    sessionStorage.setItem(sessionKey(doctype), JSON.stringify({ ids, idx }));
   } catch {
-    // Ignore silently.
+    // sessionStorage unavailable: navigation still works from memory.
   }
 };
 
-// useRecordNavigation
-// Used internally by GenericNavigation.vue only.
 export const useRecordNavigation = (
   doctype: string,
   routeName: string,
-  idParam: string,
-  encodeId: (id: string) => string = encodeURIComponent,
+  idParam: string
 ) => {
   const { ids, currentIndex } = getState(doctype);
   const router = useRouter();
 
   const navigateTo = (id: string) =>
-    router.push({ name: routeName, params: { [idParam]: encodeId(id) } });
+    router.push({
+      name: routeName,
+      params: { [idParam]: encodeURIComponent(id) },
+    });
 
   const goToNext = () => {
     if (!ids.value.length || currentIndex.value >= ids.value.length - 1)
@@ -98,15 +94,9 @@ export const useRecordNavigation = (
   const getPrevious = (): string | null =>
     currentIndex.value > 0 ? ids.value[currentIndex.value - 1] : null;
 
-  /**
-   * Resolves nav context for a given record ID. Fully synchronous, no API.
-   *
-   * Priority:
-   *  1. In-memory state  – user came from the list or pressed prev/next.
-   *  2. sessionStorage   – same list after a detail-page refresh.
-   *  3. No context       – direct URL / bookmark: ids = [currentId] so
-   *                        prev/next buttons are naturally disabled.
-   */
+  // Context comes from memory (opened from the list or via prev/next), then
+  // sessionStorage (detail page refreshed). Opened directly, the list is just
+  // this record, so both arrows are disabled.
   const initNavigation = (currentId: string) => {
     if (ids.value.length) {
       const idx = ids.value.indexOf(currentId);
@@ -117,8 +107,7 @@ export const useRecordNavigation = (
     }
 
     try {
-      const key = SESSION_KEY(doctype);
-      const raw = sessionStorage.getItem(key);
+      const raw = sessionStorage.getItem(sessionKey(doctype));
       if (raw) {
         const saved = JSON.parse(raw) as { ids: string[]; idx: number };
         const idx = saved.ids.indexOf(currentId);
@@ -129,7 +118,7 @@ export const useRecordNavigation = (
         }
       }
     } catch {
-      // Ignore silently.
+      // Missing or unreadable saved context: fall through.
     }
 
     ids.value = [currentId];

@@ -1,9 +1,9 @@
 """HD View permissions: who sees and who manages a view.
 
-A view's scope is Global (`public`), Team (`hdx_team_restricted` with rows in `hdx_teams`) or Personal
-(owned through `user`). Managers (common.permissions.is_manager) see and manage every view. Other agents
-read Global views, Team views of a team they belong to and their own Personal views, and may create, edit
-and delete only their own Personal views. Customers and customer-portal views keep stock Helpdesk's rules.
+A view's scope is Global (`public`), Team (`hdx_team_restricted` with rows in `hdx_teams`) or Personal (owned
+through `user`). Managers see and manage every view. Other agents read Global views, Team views of a team they
+belong to and their own Personal views, and may create, edit and delete only their own Personal views. Customers
+and customer-portal views keep stock Helpdesk's rules.
 """
 
 from typing import Any
@@ -72,7 +72,7 @@ def permission_query(user: str | None = None, doctype: str | None = None) -> str
 
 
 def validate(doc: Document, method: str | None = None) -> None:
-    """HD View validate: a team view names its teams, and only managers give a view a shared scope."""
+    """A team view must name its teams, and only managers may give a view a shared scope."""
     if doc.get(names.VIEW_TEAM_RESTRICTED):
         if doc.get("public"):
             frappe.throw(_("A view is either public or restricted to teams, not both."))

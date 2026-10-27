@@ -3,6 +3,7 @@
 
 import frappe
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from frappe_helpdesk_extended.common.names import TRIGGER
 from frappe_helpdesk_extended.rules.validation import validate_actions
@@ -21,11 +22,10 @@ class HDXTrigger(Document):
                 order_by="trigger_order DESC",
                 limit=1,
             )
-            max_order = last_in_category[0].trigger_order if last_in_category else 0
-            self.trigger_order = int(max_order or 0) + 1
+            self.trigger_order = cint(last_in_category[0].trigger_order if last_in_category else 0) + 1
 
     def on_change(self) -> None:
-        # Triggers are cached per request (rules.triggers._load_enabled_triggers).
+        # Clear the per-request trigger cache (rules.triggers._load_enabled_triggers).
         frappe.local.hdx_trigger_list = None
 
     def on_trash(self) -> None:

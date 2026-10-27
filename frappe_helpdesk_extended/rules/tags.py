@@ -1,4 +1,4 @@
-"""Utility functions for managing HD Ticket tags.
+"""Tag helpers for HD Tickets.
 
 A ticket's tags live in its ``_user_tags`` CSV field, which rules read, and in ``Tag Link`` rows, which stock
 Helpdesk and Frappe use to list and count documents by tag. Every write here keeps both in step
@@ -14,39 +14,27 @@ from frappe.model.document import Document
 
 
 def tags_csv(tags: Iterable[str]) -> str:
-    """Return a stable, deduplicated, sorted comma-separated tag string."""
-    seen: set[str] = set()
-    clean: list[str] = []
-    for t in tags:
-        t = t.strip()
-        if t and t not in seen:
-            seen.add(t)
-            clean.append(t)
-    return ",".join(sorted(clean))
+    """Deduplicated, sorted, comma-separated tag string."""
+    return ",".join(sorted({tag.strip() for tag in tags if tag.strip()}))
 
 
 def parse_doc_name(doc: Document | str | int) -> str | int:
-    """Accept either a doc or a name string and return the name."""
-    return doc if (isinstance(doc, str) or isinstance(doc, int)) else doc.name
+    """The name of a doc, or the name itself."""
+    return doc if isinstance(doc, str | int) else doc.name
 
 
 def get_doctype_tags(doctype: str, docname: Document | str | int) -> set[str]:
-    """Return the current tags for a doc as a set of strings.
-
-    Reads ``_user_tags`` from the database to always reflect committed state.
-    Accepts a doc (anything with a ``.name`` attribute) or a bare name string.
-    """
+    """The doc's tags, read from ``_user_tags`` in the database rather than the in-memory doc."""
     name = parse_doc_name(docname)
     raw = frappe.db.get_value(doctype, name, "_user_tags") or ""
-    return {t.strip() for t in raw.split(",") if t.strip()}
+    return {tag.strip() for tag in raw.split(",") if tag.strip()}
 
 
 def ensure_tag_master(tag: str, color: str | None = None) -> None:
-    """Create the Tag master record if absent, safe for concurrent callers.
+    """Create the Tag master if absent, safe for concurrent callers.
 
-    ``color`` is applied on creation only, matching upstream's update_tags: an
-    existing Tag keeps whatever colour it already has, so re-adding a tag never
-    silently repaints it for every other ticket carrying it.
+    ``color`` applies on creation only, as in frappe's update_tags, so re-adding a tag never repaints it for
+    every other ticket carrying it.
     """
     doc = {"doctype": "Tag", "name": tag}
     if color:
@@ -63,7 +51,7 @@ def sync_tag_links(doctype: str, docname: Document | str | int, tags: Iterable[s
     ``_user_tags`` write is the change rules react to.
     """
     name = parse_doc_name(docname)
-    wanted = {t.strip() for t in tags if t and t.strip()}
+    wanted = {tag.strip() for tag in tags if tag and tag.strip()}
     existing = set(frappe.get_all("Tag Link", filters={"document_type": doctype, "document_name": name}, pluck="tag"))
     added, removed = wanted - existing, existing - wanted
     if not (added or removed):
@@ -104,18 +92,15 @@ def add_tags(
     _skip_triggers: bool = False,
     color: str | None = None,
 ) -> None:
-    """Add tags to a doc without duplicating existing ones.
+    """Add tags to a doc, keeping the existing ones.
 
-    Writes ``_user_tags`` and the matching ``Tag Link`` rows.
-    Creates ``Tag`` master records as needed, applying ``color`` to any that
-    have to be created.
-    Fires ``process_triggers`` unless already inside an active trigger cycle
-    or ``_skip_triggers`` is explicitly set to True.
+    ``color`` applies to Tag masters created here. Starts a trigger run on HD Tickets unless one is already
+    running or ``_skip_triggers`` is set.
     """
     if not tags_value:
         return
 
-    tag_list = [t.strip() for t in tags_value.split(",") if t.strip()]
+    tag_list = [tag.strip() for tag in tags_value.split(",") if tag.strip()]
     if not tag_list:
         return
 
@@ -137,21 +122,19 @@ def add_tags(
 
 
 def remove_tags(doctype: str, docname: Document | str | int, tags_value: str, _skip_triggers: bool = False) -> None:
-    """Remove tags from a doc.
+    """Remove tags from a doc, matching case-insensitively.
 
-    Writes ``_user_tags`` and deletes the matching ``Tag Link`` rows.
-    Fires ``process_triggers`` unless already inside an active trigger cycle
-    or ``_skip_triggers`` is explicitly set to True.
+    Starts a trigger run on HD Tickets unless one is already running or ``_skip_triggers`` is set.
     """
     if not tags_value:
         return
 
-    removal = {t.strip().lower() for t in tags_value.split(",") if t.strip()}
+    removal = {tag.strip().lower() for tag in tags_value.split(",") if tag.strip()}
     if not removal:
         return
 
     current = get_doctype_tags(doctype, docname)
-    remaining = {t for t in current if t.lower() not in removal}
+    remaining = {tag for tag in current if tag.lower() not in removal}
     if remaining == current:
         return
 
@@ -164,15 +147,12 @@ def remove_tags(doctype: str, docname: Document | str | int, tags_value: str, _s
 
 
 def set_tags(doctype: str, docname: Document | str | int, tags_value: str, _skip_triggers: bool = False) -> None:
-    """Replace all existing tags on the doc with the given set.
+    """Replace the doc's tags with the given set.
 
-    Writes ``_user_tags`` and the matching ``Tag Link`` rows.
-    Creates ``Tag`` master records as needed.
-    Fires ``process_triggers`` unless already inside an active trigger cycle
-    or ``_skip_triggers`` is explicitly set to True.
-    No-ops (including trigger suppression) when the new set equals the current one.
+    Does nothing, and starts no trigger run, when the set is unchanged. Otherwise starts a trigger run on HD
+    Tickets unless one is already running or ``_skip_triggers`` is set.
     """
-    new_tags = {t.strip() for t in (tags_value or "").split(",") if t.strip()}
+    new_tags = {tag.strip() for tag in (tags_value or "").split(",") if tag.strip()}
 
     if new_tags == get_doctype_tags(doctype, docname):
         return
@@ -189,20 +169,16 @@ def set_tags(doctype: str, docname: Document | str | int, tags_value: str, _skip
 
 
 def _fire_triggers_if_safe(ticket: Document | str | int) -> None:
-    """Call process_triggers on the ticket unless already inside a trigger cycle.
+    """Run the "updated" pass on the ticket unless a trigger run is already in progress.
 
-    Uses the same re-entrancy guards as the Tag Link doc event handlers so that
-    trigger actions that add/remove tags do not cause infinite loops.
-    process_triggers itself also deduplicates (ticket, event) pairs per request,
-    so repeated calls within the same HTTP request are harmless no-ops.
+    The guard stops trigger actions that change tags from looping; process_triggers also runs each (ticket,
+    event) pair once per request.
     """
-    ticket_name = parse_doc_name(ticket)
-
     from frappe_helpdesk_extended.rules.triggers import is_processing, process_triggers
 
-    # Skip if already processing triggers for this ticket, or inside any trigger cycle
+    ticket_name = parse_doc_name(ticket)
     if is_processing(ticket_name) or frappe.flags.get("hdx_in_rules"):
         return
 
-    # Reload to get fresh committed state before evaluating trigger conditions
+    # Reloaded so the conditions see the tag write just made.
     process_triggers(frappe.get_doc("HD Ticket", ticket_name), event="updated")

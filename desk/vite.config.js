@@ -8,15 +8,15 @@ import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { getLocalFrappeUIDevConfig, importFrappeUIPlugin } from "./vite-helpers";
 
-// An override in desk/src_override replaces the stock file at the same path under desk/src.
-// custom-build.js already copies the overrides into desk/src, so a build only needs this for files
-// it reads before that copy; the dev server needs it to pick up edits without re-running the copy.
-// Stock's "@" alias stays: dynamic imports such as `@/pages/ticket/${name}.vue` are expanded
-// through it, and a resolver cannot stand in for that. This plugin therefore only swaps an
-// already resolved path under desk/src for its override, and otherwise leaves resolution to Vite.
+// Resolves an import of a desk/src file to its desk/src_override counterpart
+// when one exists. custom-build.js already copies the overrides into desk/src;
+// this lets the dev server pick up override edits without re-running it.
+// Stock's "@" alias stays because Vite expands dynamic imports such as
+// `@/pages/ticket/${name}.vue` through it, so the plugin only swaps paths that
+// were already resolved under desk/src.
 
-// Case-sensitive existence check: on a case-insensitive file system (macOS) "filter.vue" would
-// otherwise match "Filter.vue".
+// Case-sensitive existence check: on macOS "filter.vue" would otherwise match
+// "Filter.vue".
 function fileExistsExact(filePath) {
 	if (!fs.existsSync(filePath)) return false;
 	try {
@@ -26,8 +26,8 @@ function fileExistsExact(filePath) {
 	}
 }
 
-// Vite's own order (resolve.extensions default). No implicit ".vue": "view-controls/filter" must
-// resolve to the filter/ directory's index.ts, not to the filter.vue file next to it.
+// Vite's default resolve.extensions order. ".vue" is left out so that
+// "view-controls/filter" resolves to filter/index.ts, not the filter.vue beside it.
 const EXTENSIONS = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
 
 function resolveWithExtensions(filePath) {
@@ -68,7 +68,7 @@ function srcOverridePlugin() {
 				path.join(overrideDir, path.relative(srcDir, target))
 			);
 			if (override) return override;
-			// An override importing a stock sibling: point it back at desk/src.
+			// An override importing a stock sibling resolves to the desk/src copy.
 			if (importer && inside(overrideDir, importer))
 				return resolveWithExtensions(target) || undefined;
 		},

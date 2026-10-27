@@ -68,7 +68,7 @@
       </div>
     </template>
   </LayoutHeader>
-  <!-- Helpdesk Extended: held until the first triage's deferred "created" triggers have run. -->
+  <!-- Shown until the first triage's deferred "created" triggers have run. -->
   <div
     v-if="isTicketAwaitingTriage"
     class="flex items-center gap-2 border-b border-violet-200 bg-violet-50 px-5 py-2 text-sm text-violet-800 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-400"
@@ -277,8 +277,8 @@ const defaultActions = computed(() => {
     });
   }
 
-  // Helpdesk Extended: Re Triage. Hidden while the first triage is still running —
-  // re-triaging mid-flight would reset the record another worker is about to write.
+  // Hidden while the first triage runs: re-triaging then would reset the
+  // record another worker is about to write.
   if (
     hdxPerms.ai_enabled &&
     retriage &&

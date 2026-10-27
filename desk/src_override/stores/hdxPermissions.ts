@@ -1,9 +1,9 @@
-// New file (no stock equivalent): what the user may do in Helpdesk Extended, from
-// frappe_helpdesk_extended.common.api.get_ui_context, loaded once per session.
+// New file (no stock equivalent): the user's Helpdesk Extended permissions from
+// common.api.get_ui_context, loaded once per session.
 import { createResource } from "frappe-ui";
 import { reactive } from "vue";
 
-export interface HdxPerms {
+interface HdxPerms {
   can_read: string[];
   can_write: string[];
   can_create: string[];
@@ -13,6 +13,8 @@ export interface HdxPerms {
   automations_enabled: boolean;
   ai_enabled: boolean;
   block_macros_while_pending: boolean;
+  /** HD Ticket fields that macros and rule actions may not set */
+  protected_fields: { macro: string[]; rule: string[] };
 }
 
 const perms = reactive<HdxPerms>({
@@ -25,6 +27,7 @@ const perms = reactive<HdxPerms>({
   automations_enabled: false,
   ai_enabled: false,
   block_macros_while_pending: false,
+  protected_fields: { macro: [], rule: [] },
 });
 
 const context = createResource({
@@ -38,7 +41,7 @@ async function init() {
   try {
     await context.fetch();
   } catch {
-    // Not an agent (or not logged in): every HDX page and button stays hidden.
+    // Not an agent or not logged in: perms stay empty, so HDX pages stay hidden.
   }
 }
 

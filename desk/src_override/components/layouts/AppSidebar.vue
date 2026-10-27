@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/components/layouts/AppSidebar.vue: adds the Helpdesk Extended "Automation" (Triggers, Automations, Macros, Extended Settings) and "AI Triage" sections. -->
+<!-- Overrides helpdesk desk/src/components/layouts/AppSidebar.vue: adds the Automation and AI Triage sections. -->
 <template>
   <Sidebar
     v-model:collapsed="collapsed"
@@ -258,7 +258,7 @@ const mainItems = computed(() => {
   return [...top, ...navItems.value];
 });
 
-const hdxSidebarItems = (options: typeof hdxSidebarOptions) =>
+const toSidebarItems = (options: typeof hdxSidebarOptions) =>
   options
     .filter((option) => hdx.canRead(option.doctype))
     .map((option) => ({
@@ -268,9 +268,9 @@ const hdxSidebarItems = (options: typeof hdxSidebarOptions) =>
       onClick: () => selectItem(option.to, { name: option.to }),
       key: option.to,
     }));
-const hdxItems = computed(() => hdxSidebarItems(hdxSidebarOptions));
+const automationItems = computed(() => toSidebarItems(hdxSidebarOptions));
 const hdxTriageItems = computed(() =>
-  hdx.perms.ai_enabled ? hdxSidebarItems(hdxTriageOptions) : []
+  hdx.perms.ai_enabled ? toSidebarItems(hdxTriageOptions) : []
 );
 
 const sections = computed(() => {
@@ -289,10 +289,10 @@ const sections = computed(() => {
       collapsible: true,
     });
   }
-  if (hdxItems.value.length && !isCustomerPortal.value) {
+  if (automationItems.value.length && !isCustomerPortal.value) {
     result.push({
       label: __("Automation"),
-      items: hdxItems.value,
+      items: automationItems.value,
       collapsible: true,
     });
   }

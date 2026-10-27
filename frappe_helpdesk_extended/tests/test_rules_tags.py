@@ -4,11 +4,10 @@ from unittest.mock import patch
 
 import frappe
 
-from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.rules import macros, tags
 from frappe_helpdesk_extended.rules.triggers import process_triggers
 
-from .utils import PREFIX, RulesTestCase, action, make_ticket, make_trigger
+from .utils import RulesTestCase, action, macro_action, make_macro, make_ticket, make_trigger
 from .utils import tags as user_tags
 
 
@@ -19,8 +18,8 @@ def tag_links(ticket_name) -> set[str]:
 
 
 class TestTagLinks(RulesTestCase):
-    # Helpdesk tags a requester's first ticket ("First Ticket") through both columns itself, so the
-    # checks compare the two sets rather than assume a ticket starts untagged.
+    # Helpdesk tags a requester's first ticket "First Ticket" in both places itself,
+    # so these checks compare the two sets instead of assuming a ticket starts untagged.
     def assertInStep(self, ticket_name):
         self.assertEqual(tag_links(ticket_name), user_tags(ticket_name))
 
@@ -60,24 +59,16 @@ class TestTagLinks(RulesTestCase):
 
     def test_macro_tag_actions_sync_tag_links(self):
         ticket = make_ticket()
-        macro = frappe.get_doc(
-            {
-                "doctype": names.MACRO,
-                "title": f"{PREFIX}tagger",
-                "available_for": "Global",
-                "enabled": 1,
-                "actions": [{"field": "_add_tags", "value": "from-macro"}],
-            }
-        ).insert()
+        macro = make_macro([macro_action("_add_tags", "from-macro")], label="tagger")
         macros.apply_macro(macro.name, ticket.name)
         self.assertIn("from-macro", tag_links(ticket.name))
         self.assertInStep(ticket.name)
 
     def test_synced_rows_start_no_trigger_run_of_their_own(self):
         ticket = make_ticket()
-        with patch("frappe_helpdesk_extended.rules.triggers.process_triggers") as run:
+        with patch("frappe_helpdesk_extended.rules.triggers.process_triggers") as process_triggers_mock:
             tags.add_tags("HD Ticket", ticket.name, "quiet", _skip_triggers=True)
-        run.assert_not_called()
+        process_triggers_mock.assert_not_called()
         self.assertIn("quiet", tag_links(ticket.name))
 
     def test_unchanged_tags_write_nothing(self):

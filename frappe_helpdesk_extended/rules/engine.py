@@ -13,8 +13,8 @@ from typing import Any
 import frappe
 from frappe import _
 
-# frappe v16 split the public ``add`` (permission-checked) from ``_add(args, *, ignore_permissions)``;
-# rules assign on behalf of the system, so they need the bypass.
+# The public ``add`` always checks permissions; ``_add`` takes ``ignore_permissions``, which rules need as
+# they assign on behalf of the system.
 from frappe.desk.form.assign_to import _add as assign_add
 from frappe.desk.form.assign_to import clear as assign_clear
 from frappe.email.email_body import get_message_id
@@ -22,7 +22,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, get_string_between, now_datetime, split_emails, strip_html_tags
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_default_email_content
 
-from frappe_helpdesk_extended.common import names, registry
+from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.rules.jinja import (
     restricted_render_template,
     safe_fields,
@@ -46,6 +46,8 @@ TICKET_MUTATION_DENYLIST = {
     "_assign",
     # Locked once set; rule writes bypass document hooks, so deny here.
     "customer",
+    # Written only by the AI triage job; the other AI fields (intent, sentiment) stay settable.
+    *names.TRIAGE_READ_ONLY_FIELDS,
 }
 
 CONTACT_PREFIX = "contact."
@@ -54,12 +56,8 @@ _logger = frappe.logger("hdx-rules", max_size=5_000_000)
 
 
 def is_leaf(item: Any) -> bool:
-    """Check if an item is a leaf condition: [category, field, operator, value]."""
-    if not isinstance(item, list):
-        return False
-    if len(item) == 4:
-        return isinstance(item[0], str) and isinstance(item[1], str) and not isinstance(item[0], list)
-    return False
+    """Whether an item is a leaf condition, ``[category, field, operator, value]``."""
+    return isinstance(item, list) and len(item) == 4 and isinstance(item[0], str) and isinstance(item[1], str)
 
 
 def evaluate_conditions(
@@ -70,12 +68,13 @@ def evaluate_conditions(
     default_conjunction: str = "and",
     comment: Document | None = None,
     communication: Document | None = None,
-    leaf_evaluator: Callable[..., bool] | None = None,
+    *,
+    leaf_evaluator: Callable[..., bool],
 ) -> bool:
-    """
-    Evaluate a condition tree against a ticket using a provided `leaf_evaluator`.
+    """Evaluate a condition tree against a ticket.
 
-    `leaf_evaluator(ticket, condition, **kwargs) -> bool` is called for leaf nodes.
+    Nested lists are groups, strings set the conjunction for the rest of their group, and leaves go to
+    ``leaf_evaluator(ticket, condition, **context)``. The tree is walked iteratively, deepest groups first.
     """
     if not tree:
         return True
@@ -85,38 +84,33 @@ def evaluate_conditions(
     while stack:
         node = stack.pop()
         post_order.append(node)
-        for el in node:
-            if isinstance(el, list) and not is_leaf(el):
-                stack.append(el)
+        for element in node:
+            if isinstance(element, list) and not is_leaf(element):
+                stack.append(element)
 
-    cache: dict[int, bool] = {}
+    group_results: dict[int, bool] = {}
     for node in reversed(post_order):
         conjunction = default_conjunction
         results = []
-        for el in node:
-            if isinstance(el, str):
-                conjunction = el
-            elif isinstance(el, list):
-                if is_leaf(el):
-                    if leaf_evaluator is None:
-                        # No evaluator provided; treat leaf as True
-                        results.append(True)
-                    else:
-                        results.append(
-                            leaf_evaluator(
-                                ticket,
-                                el,
-                                event=event,
-                                before_doc=before_doc,
-                                comment=comment,
-                                communication=communication,
-                            )
-                        )
-                else:
-                    results.append(cache.get(id(el), True))
-        cache[id(node)] = (any(results) if conjunction == "or" else all(results)) if results else True
+        for element in node:
+            if isinstance(element, str):
+                conjunction = element
+            elif is_leaf(element):
+                results.append(
+                    leaf_evaluator(
+                        ticket,
+                        element,
+                        event=event,
+                        before_doc=before_doc,
+                        comment=comment,
+                        communication=communication,
+                    )
+                )
+            elif isinstance(element, list):
+                results.append(group_results.get(id(element), True))
+        group_results[id(node)] = (any(results) if conjunction == "or" else all(results)) if results else True
 
-    return cache.get(id(tree), True)
+    return group_results.get(id(tree), True)
 
 
 def compare(
@@ -197,18 +191,18 @@ def compare(
         return actual.lower() != str(expected).lower()
     elif operator in ("<", ">", "<=", ">="):
         try:
-            a = flt(actual)
-            e = flt(expected)
+            actual_value = flt(actual)
+            expected_value = flt(expected)
         except ValueError, TypeError:
-            a, e = actual, str(expected)
+            actual_value, expected_value = actual, str(expected)
         if operator == "<":
-            return a < e
+            return actual_value < expected_value
         elif operator == ">":
-            return a > e
+            return actual_value > expected_value
         elif operator == "<=":
-            return a <= e
+            return actual_value <= expected_value
         elif operator == ">=":
-            return a >= e
+            return actual_value >= expected_value
 
     return False
 
@@ -220,16 +214,17 @@ def get_base_context() -> dict[str, dict[str, str]]:
         user_fields = safe_fields("User")
         customer_fields = [f.fieldname for f in frappe.get_meta("HD Customer").fields if f.fieldname]
         base = frappe.local.hdx_rules_base_ctx = {
-            "empty_user": {user_field: "" for user_field in user_fields},
-            "empty_customer": {k: "" for k in customer_fields},
+            "empty_user": {fieldname: "" for fieldname in user_fields},
+            "empty_customer": {fieldname: "" for fieldname in customer_fields},
         }
     return base
 
 
 def apply_ctx(raw: str, ticket: Document | dict, is_automation: bool = False) -> str:
-    """Render a Jinja template against a ticket using Frappe's renderer.
+    """Render a rule's template against the ticket in the restricted Jinja environment.
 
-    Falls back to returning the raw string on failure.
+    Automations run without a session user, so their context has no ``current_user``. Returns ``raw`` when
+    rendering fails.
     """
     if not raw or ("{" not in raw and "%" not in raw):
         return raw
@@ -262,19 +257,17 @@ def apply_ctx(raw: str, ticket: Document | dict, is_automation: bool = False) ->
 
 
 def eval_tags_condition(ticket: Document, operator: str, expected: str | list[str]) -> bool:
-    """Evaluate a tags condition against a ticket.
+    """Whether the ticket has any (``in``) or none (``not in``) of the expected tags.
 
-    ``expected`` is a comma-separated string of tag names.
-    - ``in``     : ticket has at least one of the specified tags
-    - ``not in`` : ticket has none of the specified tags
+    ``expected`` is a list or a comma-separated string; an empty one always matches.
     """
     raw = ticket.get("_user_tags") or ""
-    ticket_tags = {t.strip() for t in raw.split(",") if t.strip()}
+    ticket_tags = {tag.strip() for tag in raw.split(",") if tag.strip()}
 
     if isinstance(expected, list):
-        expected_tags = {t.strip() for t in expected if str(t).strip()}
+        expected_tags = {tag.strip() for tag in expected if str(tag).strip()}
     else:
-        expected_tags = {t.strip() for t in str(expected).split(",") if t.strip()}
+        expected_tags = {tag.strip() for tag in str(expected).split(",") if tag.strip()}
 
     if not expected_tags:
         return True
@@ -287,7 +280,7 @@ def eval_tags_condition(ticket: Document, operator: str, expected: str | list[st
 
 
 def resolve_assignee_sentinel(ticket: Document, value: str) -> str | None:
-    """Resolve assignee sentinel tokens to a concrete user email."""
+    """Resolve the ``(current_user)`` and ``(requester)`` sentinels of an assignee action to an email."""
     token = value.strip().lower()
 
     if token == "(current_user)":
@@ -330,21 +323,19 @@ def apply_assignee(ticket: Document, value: str | None) -> None:
 
 def apply_actions(
     ticket: Document,
-    doc: Document | frappe._dict,
+    rule: Document | frappe._dict,
     ordered_actions: Iterable[Document | frappe._dict],
     is_automation: bool = False,
-    pending: dict | None = None,
+    *,
+    pending: dict,
 ) -> None:
-    """Apply all action rows from the rule to the ticket.
+    """Apply the rule's action rows to the ticket.
 
-    Updates the in-memory ticket immediately so subsequent triggers in the same
-    cycle see each change. Ticket field writes are accumulated in ``pending``
-    (keyed by ``(doctype, record_name)``) and flushed by the caller in one batch.
+    The in-memory ticket is updated at once so later triggers in the same run see each change. Field writes
+    collect in ``pending``, keyed by ``(doctype, name)``, for the caller to flush.
     """
     from frappe_helpdesk_extended.rules.tags import ensure_tag_master, tags_csv
 
-    if pending is None:
-        pending = {}
     ticket_key = ("HD Ticket", ticket.name)
 
     for action in ordered_actions:
@@ -353,20 +344,20 @@ def apply_actions(
         value = action.value
 
         if category == "Ticket" and sub_category == "_add_tags":
-            tag_list = [t.strip() for t in (value or "").split(",") if t.strip()]
+            tag_list = [tag.strip() for tag in (value or "").split(",") if tag.strip()]
             for tag in tag_list:
                 ensure_tag_master(tag)
-            current = {t.strip() for t in (ticket.get("_user_tags") or "").split(",") if t.strip()}
-            new_val = tags_csv(current | set(tag_list))
-            ticket.set("_user_tags", new_val)
-            pending.setdefault(ticket_key, {})["_user_tags"] = new_val
+            current = {tag.strip() for tag in (ticket.get("_user_tags") or "").split(",") if tag.strip()}
+            new_tags = tags_csv(current | set(tag_list))
+            ticket.set("_user_tags", new_tags)
+            pending.setdefault(ticket_key, {})["_user_tags"] = new_tags
 
         elif category == "Ticket" and sub_category == "_remove_tags":
-            removal = {t.strip().lower() for t in (value or "").split(",") if t.strip()}
-            current = {t.strip() for t in (ticket.get("_user_tags") or "").split(",") if t.strip()}
-            new_val = tags_csv(t for t in current if t.lower() not in removal)
-            ticket.set("_user_tags", new_val)
-            pending.setdefault(ticket_key, {})["_user_tags"] = new_val
+            removal = {tag.strip().lower() for tag in (value or "").split(",") if tag.strip()}
+            current = {tag.strip() for tag in (ticket.get("_user_tags") or "").split(",") if tag.strip()}
+            new_tags = tags_csv(tag for tag in current if tag.lower() not in removal)
+            ticket.set("_user_tags", new_tags)
+            pending.setdefault(ticket_key, {})["_user_tags"] = new_tags
 
         elif category == "Ticket" and sub_category == "_assignee":
             pending.setdefault(ticket_key, {})[ASSIGNEE_KEY] = compute_assignee(ticket, value)
@@ -375,14 +366,12 @@ def apply_actions(
             _apply_add_comment(ticket, action)
 
         elif category == "Ticket" and sub_category == "_autoreply":
-            # Autoreply: send email to requester using system sender and default subject
+            # Sent to the requester from the system sender.
             raw = action.message or ""
-
             if not raw:
                 continue
 
             content = apply_ctx(raw, ticket, is_automation=is_automation)  # nosemgrep
-
             if not strip_html_tags(content).strip():
                 continue
 
@@ -408,7 +397,7 @@ def apply_actions(
                 frappe.log_error(
                     title=f"Rules: skipped invalid field '{sub_category}' on ticket {ticket.name}",
                     message=(
-                        f"Rule '{doc.name}' action tried to set field '{sub_category}' "
+                        f"Rule '{rule.name}' action tried to set field '{sub_category}' "
                         f"which does not exist on HD Ticket. "
                         f"Remove this action or choose a valid field."
                     ),
@@ -418,7 +407,7 @@ def apply_actions(
                 frappe.log_error(
                     title=f"Rules: blocked write to protected field '{sub_category}' on ticket {ticket.name}",
                     message=(
-                        f"Rule '{doc.name}' action tried to set protected field '{sub_category}' "
+                        f"Rule '{rule.name}' action tried to set protected field '{sub_category}' "
                         f"which is managed automatically. Remove this action."
                     ),
                 )
@@ -439,7 +428,7 @@ def apply_actions(
             if sub_category:
                 _apply_requester_field(ticket, sub_category, value)
             else:
-                # Legacy behaviour: set the requester email on the ticket
+                # Without a field, the value is the ticket's requester email.
                 pending.setdefault(ticket_key, {})["raised_by"] = value
                 ticket.raised_by = value
 
@@ -447,31 +436,17 @@ def apply_actions(
             _send_notification(ticket, action)
 
         elif category and sub_category:
-            handler = registry.rule_action(category)
-            if handler:
-                frappe.get_attr(handler["apply"])(
-                    ticket, action, frappe._dict(rule=doc, is_automation=is_automation, pending=pending)
-                )
-            else:
-                _logger.warning(f"Rule {doc.name}: no handler for action category {category!r}; skipped")
+            _logger.warning(f"Rule {rule.name}: unknown action category {category!r}; skipped")
 
 
-def flush_pending(
-    ticket: Document, pending: dict, source: str, event: str | None = None, fired: Iterable[str] = ()
-) -> None:
-    """Write a run's accumulated changes, then tell `hdx_on_rules_applied` handlers what changed.
+def flush_pending(ticket: Document, pending: dict) -> None:
+    """Write a run's collected changes.
 
-    Writes go through ``frappe.db.set_value`` (no document hooks, as in a rule run nothing should re-enter
-    the ticket's save path); the assignee goes through assign_to so ToDo and `_assign` stay consistent.
+    Fields are written with ``frappe.db.set_value`` so no document hook re-enters the ticket's save path
+    during a rule run. The assignee goes through assign_to so ToDo and `_assign` stay consistent.
     """
     if not pending:
         return
-    ticket_fields = pending.get(("HD Ticket", ticket.name), {})
-    previous = {}
-    plain_fields = [f for f in ticket_fields if f != ASSIGNEE_KEY]
-    if plain_fields:
-        previous = frappe.db.get_value("HD Ticket", ticket.name, plain_fields, as_dict=True) or {}
-
     from frappe_helpdesk_extended.rules.tags import sync_tag_links
 
     previous_flag = frappe.flags.get("hdx_rules_flushing")
@@ -488,12 +463,6 @@ def flush_pending(
     finally:
         frappe.flags.hdx_rules_flushing = previous_flag
 
-    changes = {key: dict(fields) for key, fields in pending.items()}
-    if ASSIGNEE_KEY in changes.get(("HD Ticket", ticket.name), {}):
-        value = changes[("HD Ticket", ticket.name)].pop(ASSIGNEE_KEY)
-        changes[("HD Ticket", ticket.name)]["_assignee"] = [value] if value else []
-    registry.on_rules_applied(ticket, source=source, event=event, fired=list(fired), changes=changes, previous=previous)
-
 
 def create_communication(
     subject: str,
@@ -506,14 +475,16 @@ def create_communication(
     deferred: bool = True,
     error_string: str | None = None,
 ) -> None:
+    """Record the email as a Communication on the ticket and queue it, threaded onto the conversation.
+
+    ``error_string`` names the source in error log titles. A deferred Communication is inserted after the
+    request, which is why it carries its Message-Id from the start.
+    """
     if not strip_html_tags(message or "").strip():
         return
 
-    conditional_error_string = "Trigger"
-    if error_string:
-        conditional_error_string = error_string
-
-    ccs = [] if ccs is None else ccs
+    error_source = error_string or "Trigger"
+    ccs = ccs or []
     comm = frappe.new_doc("Communication")
     comm.communication_type = "Communication"
     comm.communication_medium = "Email"
@@ -530,7 +501,7 @@ def create_communication(
         comm.sender = sender_email
     if email_account:
         comm.email_account = email_account
-    # As Helpdesk's reply_via_agent: thread onto the newest communication that carries a Message-Id (a portal
+    # As Helpdesk's reply_via_agent does: thread onto the newest communication with a Message-Id (a portal
     # reply has none), and give this email its own id so the customer's reply threads onto it.
     comm.in_reply_to = _last_threadable_communication(ticket.name)
     message_id = get_string_between("<", get_message_id(), ">")
@@ -544,7 +515,7 @@ def create_communication(
             comm.insert(ignore_permissions=True)
     except Exception:
         frappe.log_error(
-            title=_("{0}: failed to send notification for ticket {1}").format(conditional_error_string, ticket.name),
+            title=_("{0}: failed to send notification for ticket {1}").format(error_source, ticket.name),
             message=frappe.get_traceback(),
         )
         return
@@ -579,9 +550,7 @@ def create_communication(
         )
     except Exception:
         frappe.log_error(
-            title=_("{0}: failed to send email notification for ticket {1}").format(
-                conditional_error_string, ticket.name
-            ),
+            title=_("{0}: failed to send email notification for ticket {1}").format(error_source, ticket.name),
             message=frappe.get_traceback(),
         )
         return
@@ -601,10 +570,10 @@ def _last_threadable_communication(ticket_name: str | int) -> str | None:
 
 
 def get_notification_sender(return_system_default: bool = False) -> tuple[str | None, str | None]:
-    """Return (sender_email, email_account_name) for notification emails.
+    """``(sender_email, email_account)`` for rule emails.
 
-    If the current user is an active agent their email is used as the sender.
-    Otherwise falls back to the default outgoing email account.
+    An active agent sends as themselves unless ``return_system_default`` is set; otherwise the default
+    outgoing Email Account is used.
     """
     user = frappe.session.user
     is_agent = frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
@@ -628,8 +597,7 @@ def get_notification_sender(return_system_default: bool = False) -> tuple[str | 
 
 
 def _send_notification(ticket: Document, action: Document | frappe._dict) -> None:
-    """Send an email notification for a Notify By action."""
-
+    """Send the email of a Notify By action."""
     raw_subject = action.subject or f"Update on Ticket {ticket.name}"
     raw_message = action.message or ""
 
@@ -649,16 +617,12 @@ def _send_notification(ticket: Document, action: Document | frappe._dict) -> Non
     )
 
 
-def _resolve_recipients(
-    ticket: Document, recipient_type: str, sub_category: str = "user_email"
-) -> tuple[list[str], list[str]]:
-    """Return a list of email addresses for the given recipient type and sub_category.
+def _resolve_recipients(ticket: Document, recipient_type: str, sub_category: str) -> tuple[list[str], list[str]]:
+    """``(recipients, ccs)`` for a Notify By action.
 
-    sub_category can be:
-    - ``"user_email"`` (default): resolves sentinels like Requester, Assigned Agent, etc.,
-      or falls back to treating recipient_type as a raw email address.
-    - ``"team_email"``: resolves ``_assigned_team`` to the ticket's current team, or
-      treats recipient_type as a named HD Team and emails all its members.
+    With ``team_email``, ``recipient_type`` is an HD Team, or ``_assigned_team`` for the ticket's team, and
+    every member is emailed. With ``user_email``, it is a recipient such as Requester or Assigned Agent, or
+    otherwise an email address.
     """
     recipients = []
     ccs = []
@@ -667,18 +631,17 @@ def _resolve_recipients(
         if not team_name:
             return recipients, ccs
         members = frappe.get_all("HD Team Member", filters={"parent": team_name}, pluck="user")
-        return [e for u in members if u and (e := user_email(u))], ccs
+        return [email for member in members if member and (email := user_email(member))], ccs
 
-    # --- user_email (default) ---
     if recipient_type == "Requester":
         recipients = [ticket.raised_by] if ticket.raised_by else []
         return recipients, ccs
 
-    if recipient_type == "Requester CC" or recipient_type == "Requester CCs":
+    if recipient_type in ("Requester CC", "Requester CCs"):
         if ticket.raised_by:
             recipients.append(ticket.raised_by)
 
-        # Find the earliest communication for the ticket and include its CCs
+        # The CCs of the ticket's first communication.
         communications = frappe.get_all(
             "Communication",
             filters={"reference_doctype": "HD Ticket", "reference_name": str(ticket.name)},
@@ -703,7 +666,7 @@ def _resolve_recipients(
 
     if recipient_type == "All Agents":
         agents = frappe.get_all("HD Agent", fields=["user"], filters={"is_active": 1})
-        return [e for a in agents if a.user and (e := user_email(a.user))], ccs
+        return [email for agent in agents if agent.user and (email := user_email(agent.user))], ccs
 
     if recipient_type:
         return [recipient_type], ccs
@@ -749,40 +712,29 @@ def _apply_requester_field(ticket: Document, sub_category: str, value: str) -> N
     frappe.db.set_value(doctype, record, fieldname, value, update_modified=True)
 
 
-def resolve_user_sentinel(expected: str, return_email: bool = True) -> str | None:
-    """Resolve (agent) / (end-user) sentinels to either an email or a User ID.
+def resolve_user_sentinel(expected: str) -> str | None:
+    """Resolve ``(agent)`` / ``(end-user)`` to the session user's email when they are, or are not, an agent.
 
-    By default this returns an email address. If `return_email` is False it
-    returns the raw User doctype name.
+    None when the session user does not fit; any other value is returned as it is.
     """
     token = str(expected).strip().lower()
+    if token not in ("(agent)", "(end-user)"):
+        return expected
+
     user = frappe.session.user
-
-    if token == "(agent)":
-        is_agent = frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
-        if not is_agent:
-            return None
-        return user_email(user) if return_email else user
-
-    if token == "(end-user)":
-        is_agent = frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
-        if is_agent:
-            return None
-        return user_email(user) if return_email else user
-
-    return expected
+    is_agent = bool(frappe.db.exists("HD Agent", {"user": user, "is_active": 1}))
+    if is_agent != (token == "(agent)"):
+        return None
+    return user_email(user)
 
 
-def _apply_add_comment(ticket: Document, action: Document | frappe._dict, is_automation: bool = False) -> None:
-    """Create an HD Ticket Comment from a rule action.
-
-    ``action.message`` is a Jinja template rendered against the ticket.
-    """
+def _apply_add_comment(ticket: Document, action: Document | frappe._dict) -> None:
+    """Add an HD Ticket Comment with the action's message rendered against the ticket."""
     raw = action.message or ""
     if not raw:
         return
 
-    content = apply_ctx(raw, ticket, is_automation=is_automation)
+    content = apply_ctx(raw, ticket)
 
     if not strip_html_tags(content).strip():
         return
@@ -797,21 +749,18 @@ def _apply_add_comment(ticket: Document, action: Document | frappe._dict, is_aut
 
 
 def user_email(user: str) -> str:
-    """Return the email address for a given user ID."""
+    """The user's email address, falling back to the user ID; empty for Guest."""
     if not user or user == "Guest":
         return ""
     return frappe.db.get_value("User", user, "email", cache=True) or user
 
 
-def get_user(email: str) -> str | None:
-    user = frappe.db.get_value("User", {"email": email}, "name", cache=True)
-    if user:
-        return user
-
-    return None
-
-
 def eval_communication_condition(ticket: Document, expected: str, communication: Document | None = None) -> bool:
+    """Evaluate a ``_communication`` condition.
+
+    ``added``, ``received`` and ``sent`` match the Communication that started this run; ``set`` and ``not set``
+    test whether the ticket has a reply.
+    """
     if expected in ["added", "received", "sent"]:
         # Compare as strings: link validation may have rewritten ``reference_name`` with another type.
         if (
@@ -827,10 +776,8 @@ def eval_communication_condition(ticket: Document, expected: str, communication:
             return communication.sent_or_received == "Received"
         if expected == "sent":
             return communication.sent_or_received == "Sent"
-    # Bounded exists check: we only need to know whether ≥ 2 Communications
-    # exist (the first is the system-created original, so ≥ 2 means a reply
-    # has landed). LIMIT 2 lets MySQL stop after the second row instead of
-    # full-counting the table.
+    # The first Communication is the ticket's original message, so a second one means a reply has landed.
+    # LIMIT 2 lets the database stop at the second row instead of counting them all.
     Communication = frappe.qb.DocType("Communication")
     rows = (
         frappe.qb.from_(Communication)
@@ -849,7 +796,7 @@ def eval_communication_condition(ticket: Document, expected: str, communication:
 
 
 def eval_comment_condition(ticket: Document, expected: str, comment: Document | None = None) -> bool:
-    """Check if a ticket has any internal notes (HD Ticket Comment) via "is set" / "is not set"."""
+    """``added`` matches the comment that started this run; ``set`` / ``not set`` test for any comment."""
     if expected == "added":
         return bool(comment and comment.reference_ticket) and str(comment.reference_ticket) == str(ticket.name)
     has_comments = frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}) > 0

@@ -1,9 +1,6 @@
 <!-- New file (no stock equivalent): the macro create/edit page. -->
 <template>
-  <div
-    v-if="isLoading"
-    class="flex h-full w-full items-center justify-center"
-  >
+  <div v-if="isLoading" class="flex h-full w-full items-center justify-center">
     <LoadingIndicator class="w-4" />
   </div>
   <div v-else class="flex flex-col h-full overflow-hidden">
@@ -34,7 +31,6 @@
       </template>
     </LayoutHeader>
 
-    <!-- Edit/View mode: sidebar + tabs -->
     <div v-if="props.macroId" class="flex flex-1 overflow-hidden">
       <div class="flex-1 overflow-hidden">
         <Tabs
@@ -45,17 +41,37 @@
           <template #tab-panel="{ tab }: { tab: any }">
             <div
               class="flex-1 min-h-0 flex flex-col"
-              :class="tab.name === 'details' ? 'overflow-hidden pb-4' : 'overflow-y-auto pb-8'"
+              :class="
+                tab.name === 'details'
+                  ? 'overflow-hidden pb-4'
+                  : 'overflow-y-auto pb-8'
+              "
             >
-              <!-- Details Tab -->
-              <div v-if="tab.name === 'details'" class="flex flex-col flex-1 min-h-0">
-                <div class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4">
-                  <div class="flex h-8 items-center text-lg font-semibold text-ink-gray-8">
+              <div
+                v-if="tab.name === 'details'"
+                class="flex flex-col flex-1 min-h-0"
+              >
+                <div
+                  class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4"
+                >
+                  <div
+                    class="flex h-8 items-center text-lg font-semibold text-ink-gray-8"
+                  >
                     {{ __("Details") }}
                   </div>
                   <div v-if="canEdit" class="flex items-center gap-2">
-                    <Button v-if="isDirty" :label="__('Discard')" @click="discardChanges" />
-                    <Button :label="__('Save')" variant="solid" :loading="saving" :disabled="!isDirty" @click="onSave" />
+                    <Button
+                      v-if="isDirty"
+                      :label="__('Discard')"
+                      @click="discardChanges"
+                    />
+                    <Button
+                      :label="__('Save')"
+                      variant="solid"
+                      :loading="saving"
+                      :disabled="!isDirty"
+                      @click="onSave"
+                    />
                   </div>
                 </div>
                 <div class="flex flex-col md:mx-5 mx-6 gap-6 flex-1 min-h-0">
@@ -64,12 +80,10 @@
                     :macro-data="macroData"
                     :errors="errors"
                     :agent-options="agentOptions"
-                    :invalid-assignees="invalidAssignees"
                     :ticket-field-options="ticketFieldOptions"
                     :ticket-field-meta="ticketFieldMeta"
                     :text-editor-menu-buttons="textEditorMenuButtons"
                     :readonly="!canEdit"
-                    :is-owner="isOwner"
                     :attachments="attachments"
                     @validate="validateData"
                     @add-action="addAction"
@@ -82,10 +96,13 @@
                 </div>
               </div>
 
-              <!-- Activity Tab -->
               <div v-else-if="tab.name === 'activity'" class="flex flex-col">
-                <div class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4">
-                  <div class="flex h-8 items-center text-lg font-semibold text-ink-gray-8">
+                <div
+                  class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4"
+                >
+                  <div
+                    class="flex h-8 items-center text-lg font-semibold text-ink-gray-8"
+                  >
                     {{ __("Activity") }}
                   </div>
                 </div>
@@ -106,10 +123,18 @@
                   >
                     <div
                       class="relative flex justify-center after:absolute after:left-[50%] after:top-2 after:-z-10 after:border-l after:border-outline-gray-1"
-                      :class="[i !== history.data.length - 1 ? 'after:h-full' : 'after:h-4']"
+                      :class="[
+                        i !== history.data.length - 1
+                          ? 'after:h-full'
+                          : 'after:h-4',
+                      ]"
                     >
-                      <div class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base">
-                        <DotIcon class="text-ink-gray-5 absolute left-[7.5px]" />
+                      <div
+                        class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base"
+                      >
+                        <DotIcon
+                          class="text-ink-gray-5 absolute left-[7.5px]"
+                        />
                       </div>
                     </div>
                     <div class="mb-4">
@@ -149,12 +174,7 @@ import {
   Tabs,
   toast,
 } from "frappe-ui";
-import {
-  computed,
-  nextTick,
-  ref,
-  watch,
-} from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { __ } from "@/translation";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import MacroFormContent from "./MacroFormContent.vue";
@@ -164,8 +184,8 @@ import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { ActivityIcon, DetailsIcon, DotIcon } from "@/components/icons";
 import { removeAttachmentFromServer, textEditorMenuButtons } from "@/utils";
 import { parseFrappeErrorMsg } from "@/utils/frappeError";
-import { EXCLUDED_FIELDNAMES, EXCLUDED_FIELDTYPES } from "./macroConstants";
-import { hasMacroScopePermission, isMacroAdmin } from "./macroPermissions";
+import { EXCLUDED_FIELDTYPES } from "./macroConstants";
+import { isMacroAdmin } from "./macroPermissions";
 import { getMeta } from "@/stores/meta";
 import { agentList, type AgentOption } from "@/composables/useAgentList";
 import { personOption } from "@/utils/personOption";
@@ -174,11 +194,15 @@ const props = defineProps<{
   macroId?: string | null;
 }>();
 
-const { userId, userTeams } = useAuthStore();
+const { userId } = useAuthStore();
 const { perms } = useHdxPermissions();
-const currentMacroId = ref(props.macroId ? decodeURIComponent(props.macroId) : "");
+const currentMacroId = ref(
+  props.macroId ? decodeURIComponent(props.macroId) : ""
+);
 const formContentRef = ref();
-const attachments = ref<{ name: string; file_name: string; file_url: string }[]>([]);
+const attachments = ref<
+  { name: string; file_name: string; file_url: string }[]
+>([]);
 
 interface MacroDocRow {
   team?: string;
@@ -200,7 +224,6 @@ interface MacroDocData {
   owner?: string;
   creation?: string;
   modified?: string;
-  _user_tags?: string;
 }
 
 interface TicketDocField {
@@ -217,24 +240,31 @@ const isLoading = computed(() => {
   return !!props.macroId && getMacroData.loading;
 });
 
-const isOwner = computed(() => {
-  const data = getMacroData.data as MacroDocData | undefined;
-  return !!data && data.owner === userId;
-});
-
+// Only the owner or a manager may edit a macro.
 const canEdit = computed(() => {
   const data = getMacroData.data as MacroDocData | undefined;
   if (!data) return false;
-  const roles = perms.roles || [];
-  // Owner bypass mirrors the backend: covers keeping/editing a document as-is,
-  // Personal scope is always owner-only. Global/Team need the write capability
-  // for the macro's current scope (see hdx_macro.py's has_permission).
-  if (data.owner === userId) return true;
-  if (isMacroAdmin(roles)) return true;
-  if (data.available_for === "Personal") return false;
-  const teams = data.teams?.map((t: MacroDocRow) => t.team || "").filter(Boolean) || [];
-  return hasMacroScopePermission("write", data.available_for, teams, userTeams || [], roles);
+  return data.owner === userId || isMacroAdmin(perms.roles || []);
 });
+
+function toMacroForm(data: MacroDocData) {
+  return {
+    name: data.name,
+    title: data.title,
+    description: data.description || "",
+    available_for: data.available_for,
+    enabled: Boolean(data.enabled ?? 1),
+    teams: data.teams?.map((row) => row.team || "").filter(Boolean) || [],
+    actions:
+      data.actions?.map((row) => ({
+        field: row.field || "",
+        value: row.value || "",
+      })) || [],
+    has_response: Boolean(data.has_response),
+    response_type: data.response_type || "Communication",
+    response: data.response || "",
+  };
+}
 
 const macroData = ref({
   name: "",
@@ -257,11 +287,10 @@ const errors = ref({
 });
 
 const tabs = computed(() => [
-  { label: __('Details'), name: 'details', icon: DetailsIcon },
+  { label: __("Details"), name: "details", icon: DetailsIcon },
   { label: __("Activity"), name: "activity", icon: ActivityIcon },
 ]);
 
-// Fetch macro data if editing
 const getMacroData = createResource({
   url: "frappe.client.get",
   params: {
@@ -270,31 +299,20 @@ const getMacroData = createResource({
   },
   auto: false,
   onSuccess: (data: MacroDocData) => {
-    macroData.value = {
-      name: data.name,
-      title: data.title,
-      description: data.description || "",
-      available_for: data.available_for,
-      enabled: Boolean(data.enabled ?? 1),
-      teams: data.teams?.map((t: MacroDocRow) => t.team || "").filter(Boolean) || [],
-      actions:
-        data.actions?.map((a: MacroDocRow) => ({
-          field: a.field || "",
-          value: a.value || "",
-        })) || [],
-      has_response: Boolean(data.has_response),
-      response_type: data.response_type || "Communication",
-      response: data.response || "",
-    };
+    macroData.value = toMacroForm(data);
     initialData.value = JSON.stringify(macroData.value);
-    // Load attachments
     call("frappe.client.get_list", {
       doctype: "File",
-      filters: { attached_to_doctype: "HDX Macro", attached_to_name: data.name },
+      filters: {
+        attached_to_doctype: "HDX Macro",
+        attached_to_name: data.name,
+      },
       fields: ["name", "file_name", "file_url"],
-    }).then((files: { name: string; file_name: string; file_url: string }[]) => {
-      attachments.value = files || [];
-    });
+    }).then(
+      (files: { name: string; file_name: string; file_url: string }[]) => {
+        attachments.value = files || [];
+      }
+    );
   },
 });
 
@@ -302,19 +320,23 @@ if (props.macroId) {
   getMacroData.submit();
 }
 
-watch(() => props.macroId, (newId) => {
-  if (!newId) return;
-  currentMacroId.value = decodeURIComponent(newId);
-  attachments.value = [];
-  errors.value = { title: "", teams: "", response: "", actions: "" };
-  isDirty.value = false;
-  tabIndex.value = 0;
-  getMacroData.submit({ doctype: "HDX Macro", name: currentMacroId.value });
-  history.update({ params: { doctype: "HDX Macro", docname: currentMacroId.value } });
-  history.reload();
-});
+watch(
+  () => props.macroId,
+  (newId) => {
+    if (!newId) return;
+    currentMacroId.value = decodeURIComponent(newId);
+    attachments.value = [];
+    errors.value = { title: "", teams: "", response: "", actions: "" };
+    isDirty.value = false;
+    tabIndex.value = 0;
+    getMacroData.submit({ doctype: "HDX Macro", name: currentMacroId.value });
+    history.update({
+      params: { doctype: "HDX Macro", docname: currentMacroId.value },
+    });
+    history.reload();
+  }
+);
 
-// History for activity tab
 const history = createResource({
   url: "frappe_helpdesk_extended.common.api.get_doc_history",
   method: "GET",
@@ -322,14 +344,13 @@ const history = createResource({
   auto: !!props.macroId,
 });
 
-// Assignee options: every active agent. Assignment goes through Helpdesk's assign_to, so the
-// macro does not restrict who may be assigned.
+// Any active agent may be assigned; Helpdesk's assign_to does the assignment.
 const agentOptions = computed(() =>
-  ((agentList.data || []) as AgentOption[]).map((agent) => personOption(agent.full_name, agent.email))
+  ((agentList.data || []) as AgentOption[]).map((agent) =>
+    personOption(agent.full_name, agent.email)
+  )
 );
-const invalidAssignees: string[] = [];
 
-// Ticket fields via getMeta store (uses frappe.desk.form.load.getdoctype)
 const { getFields: getTicketFields } = getMeta("HD Ticket");
 
 const SPECIAL_MACRO_ACTION_OPTIONS = [
@@ -342,7 +363,9 @@ const SPECIAL_MACRO_ACTION_OPTIONS = [
 
 const ticketFields = computed(() => {
   return (getTicketFields() as TicketDocField[]).filter(
-    (f) => !EXCLUDED_FIELDTYPES.has(f.fieldtype || "") && !EXCLUDED_FIELDNAMES.has(f.fieldname || "")
+    (f) =>
+      !EXCLUDED_FIELDTYPES.has(f.fieldtype || "") &&
+      !perms.protected_fields.macro.includes(f.fieldname || "")
   );
 });
 
@@ -362,12 +385,10 @@ const ticketFieldMeta = computed(() => {
   return map;
 });
 
-/**
- * Strip <a> tags that TipTap autolink inserts inside Jinja {{ }} blocks.
- * e.g. {{ <a href="http://ticket.contact">ticket.contact</a> }} → {{ ticket.contact }}
- */
+// TipTap's autolink wraps text like ticket.contact inside {{ }} in an <a> tag;
+// strip those so the Jinja expression stays valid.
 const sanitizeJinjaLinks = (html: string): string => {
-  return html.replace(/\{\{(.*?)\}\}/gs, (match, inner) => {
+  return html.replace(/\{\{(.*?)\}\}/gs, (_match, inner) => {
     const cleaned = inner.replace(/<a[^>]*>(.*?)<\/a>/gi, "$1");
     return `{{${cleaned}}}`;
   });
@@ -378,7 +399,11 @@ const onResponseChange = (val: string) => {
   validateData("response");
 };
 
-const addAttachment = (file: { name: string; file_name: string; file_url: string }) => {
+const addAttachment = (file: {
+  name: string;
+  file_name: string;
+  file_url: string;
+}) => {
   attachments.value.push({
     name: file.name,
     file_name: file.file_name,
@@ -387,7 +412,11 @@ const addAttachment = (file: { name: string; file_name: string; file_url: string
   toast.success(__("File attached"));
 };
 
-const removeAttachment = async (file: { name: string; file_name: string; file_url: string }) => {
+const removeAttachment = async (file: {
+  name: string;
+  file_name: string;
+  file_url: string;
+}) => {
   attachments.value = attachments.value.filter((a) => a.name !== file.name);
   await removeAttachmentFromServer(file.name);
   toast.success(__("File removed"));
@@ -408,8 +437,6 @@ const onActionFieldChange = (
 const addAction = async () => {
   macroData.value.actions.push({ field: "", value: "" });
   await nextTick();
-  // The card is its own scroll container now, so scrolling the new row into view
-  // inside it is all that's needed.
   formContentRef.value?.scrollToLastAction?.();
   validateData("actions");
 };
@@ -426,10 +453,12 @@ const getDuplicateActionField = () => {
 };
 
 const getActionFieldLabel = (fieldname: string) => {
-  return ticketFieldOptions.value.find((option) => option.value === fieldname)?.label || fieldname;
+  return (
+    ticketFieldOptions.value.find((option) => option.value === fieldname)
+      ?.label || fieldname
+  );
 };
 
-// Dirty tracking
 const isDirty = ref(false);
 
 watch(
@@ -446,13 +475,12 @@ watch(
   () => {
     if (errors.value.actions) validateData("actions");
     if (errors.value.response) validateData("response");
-  },
+  }
 );
 
-// Validation
 const validateData = (key?: string) => {
-  const validateField = (key: string) => {
-    switch (key) {
+  const validateField = (fieldKey: string) => {
+    switch (fieldKey) {
       case "title":
         errors.value.title = !macroData.value.title
           ? __("Title is required")
@@ -466,9 +494,8 @@ const validateData = (key?: string) => {
             : "";
         break;
       case "response": {
-        const stripped = macroData.value.response
-          ?.replace(/<[^>]*>/g, "")
-          .trim() ?? "";
+        const stripped =
+          macroData.value.response?.replace(/<[^>]*>/g, "").trim() ?? "";
         errors.value.response =
           macroData.value.has_response && !stripped
             ? __("Response cannot be empty")
@@ -477,13 +504,16 @@ const validateData = (key?: string) => {
       }
       case "actions":
         if (!macroData.value.actions.length && !macroData.value.has_response) {
-          errors.value.actions = __("A macro must have at least one action or a response");
+          errors.value.actions = __(
+            "A macro must have at least one action or a response"
+          );
         } else if (macroData.value.actions.some((a) => !a.field)) {
           errors.value.actions = __("Please select a field for each action");
         } else if (getDuplicateActionField()) {
-          errors.value.actions = __("Duplicate action for field {0}. Each field can only be targeted once.", [
-            getActionFieldLabel(getDuplicateActionField()),
-          ]);
+          errors.value.actions = __(
+            "Duplicate action for field {0}. Each field can only be targeted once.",
+            [getActionFieldLabel(getDuplicateActionField())]
+          );
         } else {
           errors.value.actions = "";
         }
@@ -500,7 +530,6 @@ const validateData = (key?: string) => {
   return errors.value;
 };
 
-// Save / Update
 const onSave = async () => {
   validateData();
 
@@ -520,7 +549,7 @@ const updateMacro = async () => {
       doctype: "HDX Macro",
       name: macroData.value.name,
     });
-    
+
     doc.title = macroData.value.title;
     doc.description = macroData.value.description;
     doc.available_for = macroData.value.available_for;
@@ -530,7 +559,7 @@ const updateMacro = async () => {
     doc.has_response = macroData.value.has_response ? 1 : 0;
     doc.response_type = macroData.value.response_type || "Communication";
     doc.response = macroData.value.response;
-    
+
     await call("frappe.client.save", { doc });
     await getMacroData.reload();
     history.reload();
@@ -545,27 +574,9 @@ const updateMacro = async () => {
 
 const discardChanges = () => {
   if (getMacroData.data) {
-    const data = getMacroData.data as MacroDocData;
-    macroData.value = {
-      name: data.name,
-      title: data.title,
-      description: data.description || "",
-      available_for: data.available_for,
-      enabled: Boolean(data.enabled ?? 1),
-      teams: data.teams?.map((t: MacroDocRow) => t.team || "").filter(Boolean) || [],
-      actions:
-        data.actions?.map((a: MacroDocRow) => ({
-          field: a.field || "",
-          value: a.value || "",
-        })) || [],
-      has_response: Boolean(data.has_response),
-      response_type: data.response_type || "Communication",
-      response: data.response || "",
-    };
+    macroData.value = toMacroForm(getMacroData.data as MacroDocData);
   }
   initialData.value = JSON.stringify(macroData.value);
   isDirty.value = false;
 };
-
-
 </script>

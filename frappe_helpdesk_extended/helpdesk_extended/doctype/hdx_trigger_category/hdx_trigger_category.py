@@ -3,6 +3,7 @@
 
 import frappe
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from frappe_helpdesk_extended.common.names import TRIGGER_CATEGORY
 
@@ -16,8 +17,7 @@ class HDXTriggerCategory(Document):
                 order_by="category_order DESC",
                 limit=1,
             )
-            max_order = last_category[0].category_order if last_category else 0
-            self.category_order = int(max_order or 0) + 1
+            self.category_order = cint(last_category[0].category_order if last_category else 0) + 1
 
     def on_change(self) -> None:
         frappe.local.hdx_trigger_list = None

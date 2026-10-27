@@ -1,5 +1,6 @@
-<!-- New file (no stock equivalent): an emoji picker for sentiment icons: a short list to pick from, or paste any
-     emoji. Exposes `togglePopover` / `isOpen` to its default slot and works with v-model. -->
+<!-- New file (no stock equivalent): v-model emoji picker for sentiment icons.
+     Offers a short list or any pasted emoji. The default slot receives
+     togglePopover and isOpen. -->
 <template>
   <Popover transition="default">
     <template #target="{ togglePopover, isOpen }">
@@ -8,7 +9,9 @@
       </slot>
     </template>
     <template #body="{ togglePopover }">
-      <div class="my-3 w-64 rounded-lg bg-surface-modal p-3 shadow-xl ring-1 ring-black ring-opacity-5">
+      <div
+        class="my-3 w-64 rounded-lg bg-surface-modal p-3 shadow-xl ring-1 ring-black ring-opacity-5"
+      >
         <div class="grid grid-cols-8 gap-1">
           <button
             v-for="emoji in EMOJIS"
@@ -41,10 +44,38 @@ defineProps<{ modelValue?: string }>();
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
 
 const EMOJIS = [
-  "😀", "😊", "🙂", "😐", "😕", "🙁", "😟", "😢",
-  "😭", "😠", "😡", "🤬", "😤", "😩", "😫", "😰",
-  "😱", "🤔", "😌", "😍", "🥳", "👍", "👎", "🙏",
-  "❤️", "💔", "⚠️", "🔥", "✅", "❌", "❓", "⭐",
+  "😀",
+  "😊",
+  "🙂",
+  "😐",
+  "😕",
+  "🙁",
+  "😟",
+  "😢",
+  "😭",
+  "😠",
+  "😡",
+  "🤬",
+  "😤",
+  "😩",
+  "😫",
+  "😰",
+  "😱",
+  "🤔",
+  "😌",
+  "😍",
+  "🥳",
+  "👍",
+  "👎",
+  "🙏",
+  "❤️",
+  "💔",
+  "⚠️",
+  "🔥",
+  "✅",
+  "❌",
+  "❓",
+  "⭐",
 ];
 
 function pick(emoji: string, togglePopover: () => void) {

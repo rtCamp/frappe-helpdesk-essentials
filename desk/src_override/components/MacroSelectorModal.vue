@@ -1,9 +1,7 @@
-<!-- New file (no stock equivalent): macro picker; previews the chosen macro against a ticket. -->
+<!-- New file (no stock equivalent): macro picker. In "preview" mode it previews
+     the chosen macro against a ticket; in "select" mode it only emits it. -->
 <template>
-  <Dialog
-    v-model="show"
-    :options="{ size: '4xl' }"
-  >
+  <Dialog v-model="show" :options="{ size: '4xl' }">
     <template #body>
       <div class="max-h-[575px]" :style="{ height: 'calc(100vh - 8rem)' }">
         <div class="flex items-center justify-between w-full p-4 pb-2">
@@ -41,7 +39,11 @@
               />
             </div>
             <Dropdown :options="filterOptions" placement="right">
-              <Button :label="activeFilterLabel" icon-left="filter" class="p-4" />
+              <Button
+                :label="activeFilterLabel"
+                icon-left="filter"
+                class="p-4"
+              />
             </Dropdown>
           </div>
         </div>
@@ -53,11 +55,11 @@
             <LoadingIndicator class="size-4" />
           </div>
           <div
-            v-if="!macrosResource.loading && filteredMacros.length"
+            v-if="!macrosResource.loading && macros.length"
             class="grid grid-cols-1 md:grid-cols-3 gap-2 pb-36"
           >
             <div
-              v-for="macro in filteredMacros"
+              v-for="macro in macros"
               :key="macro.name"
               class="flex cursor-pointer flex-col gap-2 rounded-lg border p-3 hover:bg-surface-gray-2 relative"
               @click="onMacroSelect(macro)"
@@ -68,8 +70,13 @@
               <div class="text-sm text-ink-gray-5 line-clamp-3">
                 {{ macro.description || __("No description") }}
               </div>
-              <div class="mt-auto pt-2 flex items-center gap-1 text-xs text-ink-gray-5">
-                <component :is="getScopeIcon(macro.available_for)" class="size-3.5" />
+              <div
+                class="mt-auto pt-2 flex items-center gap-1 text-xs text-ink-gray-5"
+              >
+                <component
+                  :is="getScopeIcon(macro.available_for)"
+                  class="size-3.5"
+                />
                 {{ macro.available_for }}
                 <span v-if="macro.has_response" class="ml-auto text-ink-gray-4">
                   {{ __("Has response") }}
@@ -83,10 +90,7 @@
               </div>
             </div>
           </div>
-          <div
-            v-if="!macrosResource.loading && !filteredMacros.length"
-            class="mt-2"
-          >
+          <div v-if="!macrosResource.loading && !macros.length" class="mt-2">
             <div class="flex h-56 flex-col items-center justify-center">
               <div class="text-p-sm text-ink-gray-4">
                 {{ __("No macros found") }}
@@ -119,11 +123,10 @@ import { useRouter } from "vue-router";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { canCreateAnyMacro } from "@/components/Settings/Macros/macroPermissions";
 
-type MacroModalMode = "preview" | "select";
 const props = withDefaults(
   defineProps<{
     ticketId?: string;
-    mode?: MacroModalMode;
+    mode?: "preview" | "select";
   }>(),
   {
     ticketId: "",
@@ -136,8 +139,8 @@ const emit = defineEmits(["preview", "selected"]);
 const router = useRouter();
 const { perms } = useHdxPermissions();
 
-// The New button only routes to the Macros page, which the router already gates on
-// macro capabilities — so don't offer it to a user who can't create any macro.
+// New only opens the Macros page, so hide it from users who cannot create any
+// macro.
 const canCreate = computed(() => canCreateAnyMacro(perms.roles || []));
 
 const search = ref("");
@@ -146,14 +149,33 @@ const activeFilter = ref("All");
 const loadingMacro = ref("");
 
 const filterOptions = [
-  { label: __("All"), value: "All", onClick: () => (activeFilter.value = "All") },
-  { label: __("Personal"), value: "Personal", onClick: () => (activeFilter.value = "Personal") },
-  { label: __("Team"), value: "Team", onClick: () => (activeFilter.value = "Team") },
-  { label: __("Global"), value: "Global", onClick: () => (activeFilter.value = "Global") },
+  {
+    label: __("All"),
+    value: "All",
+    onClick: () => (activeFilter.value = "All"),
+  },
+  {
+    label: __("Personal"),
+    value: "Personal",
+    onClick: () => (activeFilter.value = "Personal"),
+  },
+  {
+    label: __("Team"),
+    value: "Team",
+    onClick: () => (activeFilter.value = "Team"),
+  },
+  {
+    label: __("Global"),
+    value: "Global",
+    onClick: () => (activeFilter.value = "Global"),
+  },
 ];
 
 const activeFilterLabel = computed(() => {
-  return filterOptions.find((f) => f.value === activeFilter.value)?.label || __("All");
+  return (
+    filterOptions.find((option) => option.value === activeFilter.value)
+      ?.label || __("All")
+  );
 });
 
 function buildFilters() {
@@ -179,9 +201,7 @@ const macrosResource = createListResource({
   pageLength: 20,
 });
 
-const filteredMacros = computed(() => {
-  return (macrosResource.data || []) as MacroListItem[];
-});
+const macros = computed(() => (macrosResource.data || []) as MacroListItem[]);
 
 const getScopeIcon = (scope: string) => {
   const icons: Record<string, Component> = {
@@ -213,11 +233,10 @@ const onMacroSelect = async (macro: MacroListItem) => {
   }
 
   try {
-    const result = await previewResource.submit({
+    const preview: MacroPreviewResult = await previewResource.submit({
       macro_name: macro.name,
       ticket_id: props.ticketId,
     });
-    const preview = result as MacroPreviewResult;
 
     emit("preview", { macro, preview });
     show.value = false;
@@ -238,17 +257,16 @@ function reloadMacros() {
   macrosResource.list.reload();
 }
 
-// Focus search on open
+// Reset search and filter and focus the search box on every open.
 watch(
   show,
-  (newValue) => {
-    if (newValue) {
+  (open) => {
+    if (open) {
       search.value = "";
       activeFilter.value = "All";
       reloadMacros();
       nextTick(() => {
-        const inputEl = searchInput.value?.$el?.querySelector("input");
-        inputEl?.focus();
+        searchInput.value?.$el?.querySelector("input")?.focus();
       });
     }
   },

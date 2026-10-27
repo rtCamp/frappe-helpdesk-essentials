@@ -1,4 +1,5 @@
-<!-- Stock: helpdesk/desk/src/components/ListViewBuilder.vue. Changed: who may save a view (canSaveView) and the shared-view confirmation, for team-restricted views; the rowLabel, hideReload and quickFilters options used by the trigger, automation and macro lists. -->
+<!-- Overrides helpdesk desk/src/components/ListViewBuilder.vue: view save permission and the shared-view
+     confirmation cover team-restricted views. Adds the rowLabel, hideReload and quickFilters options. -->
 <template>
   <!-- View Controls -->
   <div
@@ -765,8 +766,8 @@ function handleViewUpdate() {
 
 const { findView, updateView, defaultView } = useView(options.value.doctype);
 
-// A user's own default list state is always theirs to save; a saved view only if they may
-// change it (frappe_helpdesk_extended/views/permissions.py).
+// The default list state is always saveable. A saved view follows the server
+// rules in frappe_helpdesk_extended/views/permissions.py.
 const canSaveView = computed(() => {
   let currentView: View = findView(route.query.view as string).value;
   if (currentView?.is_standard) return false;

@@ -18,12 +18,14 @@
       </template>
     </LayoutHeader>
 
-    <div v-if="automation.loading" class="flex-1 flex items-center justify-center">
+    <div
+      v-if="automation.loading"
+      class="flex-1 flex items-center justify-center"
+    >
       <LoadingIndicator :scale="10" />
     </div>
 
     <div v-else-if="automation.data" class="flex flex-1 overflow-hidden">
-      <!-- Left: Tabbed content -->
       <div class="flex-1 overflow-hidden">
         <Tabs
           v-model="tabIndex"
@@ -32,10 +34,13 @@
         >
           <template #tab-panel="{ tab }: { tab: any }">
             <div class="flex-1 overflow-y-auto pb-8">
-              <!-- Details Tab -->
               <div v-if="tab.label === __('Details')" class="flex flex-col">
-                <div class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4">
-                  <div class="flex h-8 items-center text-lg font-semibold text-ink-gray-8">
+                <div
+                  class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4"
+                >
+                  <div
+                    class="flex h-8 items-center text-lg font-semibold text-ink-gray-8"
+                  >
                     {{ __("Details") }}
                   </div>
                   <div class="flex items-center gap-2">
@@ -55,15 +60,20 @@
                   </div>
                 </div>
                 <div class="md:mx-5 mx-6">
-                  <div class="border border-outline-gray-1 rounded-lg bg-surface-base">
-                    <!-- Basic Info -->
+                  <div
+                    class="border border-outline-gray-1 rounded-lg bg-surface-base"
+                  >
                     <button
                       type="button"
                       class="w-full flex items-center justify-between px-5 py-3 hover:bg-surface-gray-1 transition-colors"
-                      :class="{ 'border-b border-outline-gray-1': sectionOpen.details }"
+                      :class="{
+                        'border-b border-outline-gray-1': sectionOpen.details,
+                      }"
                       @click="sectionOpen.details = !sectionOpen.details"
                     >
-                      <span class="text-sm font-semibold text-ink-gray-7">{{ __("Automation Details") }}</span>
+                      <span class="text-sm font-semibold text-ink-gray-7">{{
+                        __("Automation Details")
+                      }}</span>
                       <FeatherIcon
                         name="chevron-down"
                         class="h-4 w-4 text-ink-gray-4 transition-transform duration-200"
@@ -71,8 +81,10 @@
                       />
                     </button>
 
-                    <div v-show="sectionOpen.details" class="p-5 flex flex-col gap-4">
-                      <!-- Automation Name -->
+                    <div
+                      v-show="sectionOpen.details"
+                      class="p-5 flex flex-col gap-4"
+                    >
                       <div class="flex flex-col gap-1">
                         <label class="text-xs text-ink-gray-4">
                           {{ __("Automation Name") }}
@@ -89,41 +101,62 @@
                         />
                       </div>
 
-                      <!-- Disable -->
                       <div class="flex items-center gap-2">
-                        <FormControl v-model="form.disabled" type="checkbox" :disabled="!canWrite" @change="markDirty" />
+                        <FormControl
+                          v-model="form.disabled"
+                          type="checkbox"
+                          :disabled="!canWrite"
+                          @change="markDirty"
+                        />
                         <label
                           class="text-sm font-medium text-ink-gray-7"
-                          :class="canWrite ? 'cursor-pointer' : 'cursor-default'"
-                          @click="if (canWrite) { form.disabled = !form.disabled; markDirty(); }"
+                          :class="
+                            canWrite ? 'cursor-pointer' : 'cursor-default'
+                          "
+                          @click="
+                            if (canWrite) {
+                              form.disabled = !form.disabled;
+                              markDirty();
+                            }
+                          "
                         >
-                          {{ __('Disable') }}
+                          {{ __("Disable") }}
                         </label>
                       </div>
                     </div>
 
                     <div class="border-t border-outline-gray-1" />
 
-                    <!-- Conditions -->
                     <button
                       type="button"
                       class="w-full flex items-center justify-between px-5 py-3 hover:bg-surface-gray-1 transition-colors"
-                      :class="{ 'border-b border-outline-gray-1': sectionOpen.conditions }"
+                      :class="{
+                        'border-b border-outline-gray-1':
+                          sectionOpen.conditions,
+                      }"
                       @click="sectionOpen.conditions = !sectionOpen.conditions"
                     >
-                      <span class="text-sm font-semibold text-ink-gray-7">{{ __("Conditions") }}</span>
+                      <span class="text-sm font-semibold text-ink-gray-7">{{
+                        __("Conditions")
+                      }}</span>
                       <FeatherIcon
                         name="chevron-down"
                         class="h-4 w-4 text-ink-gray-4 transition-transform duration-200"
                         :class="{ 'rotate-180': sectionOpen.conditions }"
                       />
                     </button>
-                    <div v-show="sectionOpen.conditions" class="p-5 flex flex-col gap-5">
+                    <div
+                      v-show="sectionOpen.conditions"
+                      class="p-5 flex flex-col gap-5"
+                    >
                       <p class="text-sm text-ink-gray-4">
-                        {{ __("Conditions that must be met for the automation to run.") }}
+                        {{
+                          __(
+                            "Conditions that must be met for the automation to run."
+                          )
+                        }}
                       </p>
 
-                      <!-- Meet All -->
                       <div class="flex flex-col gap-2">
                         <div class="text-sm font-medium text-ink-gray-7">
                           {{ __("Meet ALL of the following") }}
@@ -137,7 +170,6 @@
                         />
                       </div>
 
-                      <!-- Meet Any -->
                       <div class="flex flex-col gap-2">
                         <div class="text-sm font-medium text-ink-gray-7">
                           {{ __("Meet ANY of the following") }}
@@ -154,21 +186,27 @@
 
                     <div class="border-t border-outline-gray-1" />
 
-                    <!-- Actions -->
                     <button
                       type="button"
                       class="w-full flex items-center justify-between px-5 py-3 hover:bg-surface-gray-1 transition-colors"
-                      :class="{ 'border-b border-outline-gray-1': sectionOpen.actions }"
+                      :class="{
+                        'border-b border-outline-gray-1': sectionOpen.actions,
+                      }"
                       @click="sectionOpen.actions = !sectionOpen.actions"
                     >
-                      <span class="text-sm font-semibold text-ink-gray-7">{{ __("Actions") }}</span>
+                      <span class="text-sm font-semibold text-ink-gray-7">{{
+                        __("Actions")
+                      }}</span>
                       <FeatherIcon
                         name="chevron-down"
                         class="h-4 w-4 text-ink-gray-4 transition-transform duration-200"
                         :class="{ 'rotate-180': sectionOpen.actions }"
                       />
                     </button>
-                    <div v-show="sectionOpen.actions" class="p-5 flex flex-col gap-3">
+                    <div
+                      v-show="sectionOpen.actions"
+                      class="p-5 flex flex-col gap-3"
+                    >
                       <AutomationActionsSection
                         :actions="form.actions"
                         :read-only="!canWrite"
@@ -179,10 +217,16 @@
                 </div>
               </div>
 
-              <!-- Activity Tab -->
-              <div v-else-if="tab.label === __('Activity')" class="flex flex-col">
-                <div class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4">
-                  <div class="flex h-8 items-center text-lg font-semibold text-ink-gray-8">
+              <div
+                v-else-if="tab.label === __('Activity')"
+                class="flex flex-col"
+              >
+                <div
+                  class="md:mx-5 md:my-4 flex items-center justify-between mx-6 mb-4 !mt-4"
+                >
+                  <div
+                    class="flex h-8 items-center text-lg font-semibold text-ink-gray-8"
+                  >
                     {{ __("Activity") }}
                   </div>
                 </div>
@@ -202,16 +246,22 @@
                     :key="activity.creation"
                     class="w-full px-6 md:px-5 grid grid-cols-[30px_minmax(auto,_1fr)] gap-2 sm:gap-4"
                   >
-                    <!-- Timeline dot + vertical line -->
                     <div
                       class="relative flex justify-center after:absolute after:left-[50%] after:top-2 after:-z-10 after:border-l after:border-outline-gray-1"
-                      :class="[i !== history.data.length - 1 ? 'after:h-full' : 'after:h-4']"
+                      :class="[
+                        i !== history.data.length - 1
+                          ? 'after:h-full'
+                          : 'after:h-4',
+                      ]"
                     >
-                      <div class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base">
-                        <DotIcon class="text-ink-gray-5 absolute left-[7.5px]" />
+                      <div
+                        class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base"
+                      >
+                        <DotIcon
+                          class="text-ink-gray-5 absolute left-[7.5px]"
+                        />
                       </div>
                     </div>
-                    <!-- Content -->
                     <div class="mb-4">
                       <HistoryBox :activity="activity" />
                     </div>
@@ -272,8 +322,12 @@ const router = useRouter();
 const { $dialog } = globalStore();
 const { perms } = useHdxPermissions();
 
-const canWrite = computed(() => perms.can_write?.includes("HDX Automation") ?? false);
-const canDelete = computed(() => perms.can_delete?.includes("HDX Automation") ?? false);
+const canWrite = computed(
+  () => perms.can_write?.includes("HDX Automation") ?? false
+);
+const canDelete = computed(
+  () => perms.can_delete?.includes("HDX Automation") ?? false
+);
 
 const isDirty = ref(false);
 const isSaving = ref(false);
@@ -284,7 +338,11 @@ const currentAutomationData = computed(() =>
   automation.data?.name === currentAutomationId.value ? automation.data : null
 );
 
-const sectionOpen = reactive({ details: true, conditions: true, actions: true });
+const sectionOpen = reactive({
+  details: true,
+  conditions: true,
+  actions: true,
+});
 
 const deleteAutomation = createResource({ url: "frappe.client.delete" });
 
@@ -330,7 +388,9 @@ const automation = createResource({
     populateForm(data);
   },
   onError(err: FrappeError) {
-    toast.error(err?.messages?.[0] || err?.message || __("Failed to load automation"));
+    toast.error(
+      err?.messages?.[0] || err?.message || __("Failed to load automation")
+    );
   },
 });
 
@@ -341,39 +401,47 @@ const history = createResource({
   auto: true,
 });
 
-watch(() => props.automationId, (newId) => {
-  currentAutomationId.value = decodeURIComponent(newId);
-  automation.update({ params: { doctype: "HDX Automation", name: currentAutomationId.value } });
-  automation.reload();
-  history.update({ params: { doctype: "HDX Automation", docname: currentAutomationId.value } });
-  history.reload();
-  isDirty.value = false;
-  tabIndex.value = 0;
-});
-
+watch(
+  () => props.automationId,
+  (newId) => {
+    currentAutomationId.value = decodeURIComponent(newId);
+    automation.update({
+      params: { doctype: "HDX Automation", name: currentAutomationId.value },
+    });
+    automation.reload();
+    history.update({
+      params: { doctype: "HDX Automation", docname: currentAutomationId.value },
+    });
+    history.reload();
+    isDirty.value = false;
+    tabIndex.value = 0;
+  }
+);
 
 function populateForm(data: AutomationData) {
   form.automation_name = data.automation_name || "";
   form.disabled = !!data.disabled;
-  const parseMeetField = (v: unknown) => {
-    if (!v) return [];
-    if (typeof v === "string") return JSON.parse(v);
-    return Array.isArray(v) ? v : [];
+  const parseMeetField = (value: unknown) => {
+    if (!value) return [];
+    if (typeof value === "string") return JSON.parse(value);
+    return Array.isArray(value) ? value : [];
   };
   form.meet_all = parseMeetField(data.meet_all);
   form.meet_any = parseMeetField(data.meet_any);
-  form.actions = (data.actions || []).map((a: ActionItem) => ({ ...a }));
+  form.actions = (data.actions || []).map((action: ActionItem) => ({
+    ...action,
+  }));
   nextTick(() => {
     isDirty.value = false;
   });
 }
 
-// v-model on FormControl in AutomationActionsSection may not emit native change events reliably,
-// so watch actions deeply to catch all field/recipient/value mutations.
+// FormControl v-model inside AutomationActionsSection does not reliably emit
+// native change events, so watch the actions deeply instead.
 watch(
   () => form.actions,
   () => markDirty(),
-  { deep: true },
+  { deep: true }
 );
 
 function markDirty() {
@@ -392,7 +460,11 @@ function validateActions(actions: typeof form.actions): string | null {
           : __("Comment body cannot be empty");
       }
     }
-    if (action.category === "Notify By" && action.sub_category && action.value) {
+    if (
+      action.category === "Notify By" &&
+      action.sub_category &&
+      action.value
+    ) {
       const stripped = (action.message || "").replace(/<[^>]*>/g, "").trim();
       if (!stripped) {
         return __("Notification message cannot be empty");
@@ -428,13 +500,13 @@ async function handleSave() {
     doc.disabled = form.disabled;
     doc.meet_all = JSON.stringify(form.meet_all);
     doc.meet_any = JSON.stringify(form.meet_any);
-    doc.actions = form.actions.map((a) => ({
+    doc.actions = form.actions.map((action) => ({
       doctype: "HDX Automation Action",
-      category: a.category || "",
-      sub_category: a.sub_category || "",
-      value: a.value || "",
-      subject: a.subject || "",
-      message: a.message || "",
+      category: action.category || "",
+      sub_category: action.sub_category || "",
+      value: action.value || "",
+      subject: action.subject || "",
+      message: action.message || "",
     }));
 
     await call("frappe.client.save", { doc });
@@ -442,9 +514,10 @@ async function handleSave() {
     history.reload();
     toast.success(__("Automation saved"));
   } catch (err: unknown) {
-    const e = err as FrappeError;
-    const msg = e?.messages?.[0] || e?.message || __("Failed to save automation");
-    toast.error(msg);
+    const error = err as FrappeError;
+    toast.error(
+      error?.messages?.[0] || error?.message || __("Failed to save automation")
+    );
   } finally {
     isSaving.value = false;
   }
@@ -487,10 +560,13 @@ function handleDelete() {
                 router.push({ name: "Automations" });
               },
               onError(err: FrappeError) {
-                const msg = err?.messages?.[0] || err?.message || __("Failed to delete automation");
+                const msg =
+                  err?.messages?.[0] ||
+                  err?.message ||
+                  __("Failed to delete automation");
                 toast.error(msg);
               },
-            },
+            }
           );
           close();
         },
@@ -500,16 +576,20 @@ function handleDelete() {
 }
 
 const deleteOptions = computed(() => [
-  ...(canDelete.value ? [{
-    label: __("Delete"),
-    icon: "trash-2",
-    onClick: handleDelete,
-  }] : []),
+  ...(canDelete.value
+    ? [
+        {
+          label: __("Delete"),
+          icon: "trash-2",
+          onClick: handleDelete,
+        },
+      ]
+    : []),
 ]);
 
 const tabs = computed(() => [
-  { label: __('Details'), name: 'details', icon: DetailsIcon },
-  { label: __('Activity'), name: 'activity', icon: ActivityIcon },
+  { label: __("Details"), name: "details", icon: DetailsIcon },
+  { label: __("Activity"), name: "activity", icon: ActivityIcon },
 ]);
 
 const breadcrumbs = computed(() => [
@@ -518,8 +598,12 @@ const breadcrumbs = computed(() => [
     route: { name: "Automations" },
   },
   {
-    label: currentAutomationData.value?.automation_name || currentAutomationId.value,
-    route: { name: "Automation", params: { automationId: currentAutomationId.value } },
+    label:
+      currentAutomationData.value?.automation_name || currentAutomationId.value,
+    route: {
+      name: "Automation",
+      params: { automationId: currentAutomationId.value },
+    },
   },
 ]);
 </script>

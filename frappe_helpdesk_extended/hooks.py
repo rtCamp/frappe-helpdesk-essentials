@@ -130,13 +130,13 @@ before_uninstall = "frappe_helpdesk_extended.install.before_uninstall"
 permission_query_conditions = {
     "HD View": "frappe_helpdesk_extended.views.permissions.permission_query",
     "HDX Macro": "frappe_helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro.permission_query",
-    "HDX Ticket Triage": "frappe_helpdesk_extended.ai_triage.permissions.permission_query",
+    "HDX Triage Log": "frappe_helpdesk_extended.ai_triage.permissions.permission_query",
 }
 
 has_permission = {
     "HD View": "frappe_helpdesk_extended.views.permissions.has_permission",
     "HDX Macro": "frappe_helpdesk_extended.helpdesk_extended.doctype.hdx_macro.hdx_macro.has_permission",
-    "HDX Ticket Triage": "frappe_helpdesk_extended.ai_triage.permissions.has_permission",
+    "HDX Triage Log": "frappe_helpdesk_extended.ai_triage.permissions.has_permission",
 }
 
 # Document Events
@@ -147,9 +147,9 @@ doc_events = {
     "HD View": {
         "validate": "frappe_helpdesk_extended.views.permissions.validate",
     },
-    # Rules (frappe_helpdesk_extended.rules.triggers): what starts a trigger run, and the status timestamps.
-    # AI triage (frappe_helpdesk_extended.ai_triage.gate): the triage row and job, and the agent freeze while a
-    # held "created" pass waits for triage. Its handlers return at once while AI triage is off.
+    # rules.triggers starts trigger runs and rules.status keeps the status timestamps. ai_triage.gate sets the
+    # Pending status, queues the job and freezes agent writes while a held "created" pass waits for triage; its
+    # handlers return at once while AI triage is off.
     "HD Ticket": {
         "before_insert": "frappe_helpdesk_extended.ai_triage.gate.ticket_before_insert",
         "before_validate": [
@@ -161,7 +161,12 @@ doc_events = {
             "frappe_helpdesk_extended.ai_triage.gate.ticket_after_insert",
         ],
         "on_update": "frappe_helpdesk_extended.rules.triggers.ticket_on_update",
+        # The last save step: drops the AI fields a customer may not read from the returned ticket.
+        "on_change": "frappe_helpdesk_extended.ai_triage.visibility.ticket_on_change",
         "on_trash": "frappe_helpdesk_extended.ai_triage.gate.ticket_on_trash",
+    },
+    "Version": {
+        "before_insert": "frappe_helpdesk_extended.ai_triage.visibility.version_before_insert",
     },
     "Communication": {
         "validate": "frappe_helpdesk_extended.ai_triage.gate.communication_validate",
@@ -210,13 +215,9 @@ scheduler_events = {
 # Overriding Methods
 # ------------------------------
 #
-# Stock list endpoints with the view filter registry applied (frappe_helpdesk_extended.views.overrides).
 override_whitelisted_methods = {
-    "helpdesk.api.doc.get_list_data": "frappe_helpdesk_extended.views.overrides.get_list_data",
-    "helpdesk.api.doc.get_filterable_fields": "frappe_helpdesk_extended.views.overrides.get_filterable_fields",
-    "helpdesk.helpdesk.doctype.hd_ticket.api.get_navigation_tickets": (
-        "frappe_helpdesk_extended.views.overrides.get_navigation_tickets"
-    ),
+    # Stock get_one reads the ticket with SELECT *, which ignores the AI fields' permission level.
+    "helpdesk.helpdesk.doctype.hd_ticket.api.get_one": "frappe_helpdesk_extended.ai_triage.visibility.get_one",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -288,12 +289,6 @@ export_python_type_annotations = True
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
 
-# Registries (frappe_helpdesk_extended.common.registry); client apps add entries under the same keys.
-# AI triage registers into each; its callables return nothing while AI triage is off.
-hdx_view_filterable_fields = ["frappe_helpdesk_extended.ai_triage.views.filterable_fields"]
-hdx_view_filter_resolvers = ["frappe_helpdesk_extended.ai_triage.views.filter_resolvers"]
-hdx_rule_conditions = ["frappe_helpdesk_extended.ai_triage.rules.get_conditions"]
-hdx_rule_actions = ["frappe_helpdesk_extended.ai_triage.rules.get_actions"]
+# App hooks read by frappe_helpdesk_extended.common.registry. AI triage's handlers do nothing while it is off.
 hdx_defer_created_pass = ["frappe_helpdesk_extended.ai_triage.gate.defer_created_pass"]
-hdx_macro_fields = ["frappe_helpdesk_extended.ai_triage.macros.get_macro_fields"]
 hdx_macro_before_apply = ["frappe_helpdesk_extended.ai_triage.macros.before_apply"]

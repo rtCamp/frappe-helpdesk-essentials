@@ -1,4 +1,4 @@
-<!-- Stock: helpdesk/desk/src/components/ViewModal.vue, plus a Private / Public / Team visibility choice with a team picker for managers. -->
+<!-- Overrides helpdesk desk/src/components/ViewModal.vue: managers choose Private, Public or Team visibility, with a team picker for Team. -->
 <template>
   <Dialog v-model:open="viewDialogConfig.show" :title="modalInfo.modalTitle">
     <template #default>
@@ -149,10 +149,10 @@ const teamOptions = computed(() =>
   (teamList.data || []).map((team) => ({ label: team.name, value: team.name }))
 );
 
-// Editing: start from the view's stored visibility and teams, and allow saving only once
-// they are known, so a quick save cannot reset a shared view to private.
-const loaded = ref(!(viewDialogConfig.value.mode === "edit" && view.value.name));
-if (!loaded.value) {
+// When editing, load the stored visibility and teams first and block saving
+// until then, so an early save cannot reset a shared view to private.
+const visibilityLoaded = ref(!(viewDialogConfig.value.mode === "edit" && view.value.name));
+if (!visibilityLoaded.value) {
   call("frappe.client.get", { doctype: "HD View", name: view.value.name }).then(
     (doc) => {
       visibility.value = doc.public
@@ -161,14 +161,14 @@ if (!loaded.value) {
         ? "team"
         : "private";
       teams.value = (doc.hdx_teams || []).map((row) => row.team);
-      loaded.value = true;
+      visibilityLoaded.value = true;
     }
   );
 }
 
 const canSubmit = computed(
   () =>
-    loaded.value &&
+    visibilityLoaded.value &&
     view.value.label.trim() &&
     !(
       canChooseVisibility.value &&

@@ -38,7 +38,9 @@ const moveToCategoryResource = createResource({
     emit("success");
   },
   onError(err: { messages?: string[]; message?: string }) {
-    toast.error(err?.messages?.[0] || err?.message || __("Failed to move triggers"));
+    toast.error(
+      err?.messages?.[0] || err?.message || __("Failed to move triggers")
+    );
   },
 });
 
@@ -52,7 +54,10 @@ const actions = computed(() => [
         toast.error(__("Please select a category"));
         return;
       }
-      moveToCategoryResource.submit({ category: category.value, triggers: props.triggers });
+      moveToCategoryResource.submit({
+        category: category.value,
+        triggers: props.triggers,
+      });
     },
   },
 ]);

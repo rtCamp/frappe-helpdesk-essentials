@@ -17,9 +17,7 @@
       />
     </Tooltip>
     <Tooltip
-      :text="
-        getNext() ? `Go to next: ${getNext()}` : 'No next record'
-      "
+      :text="getNext() ? `Go to next: ${getNext()}` : 'No next record'"
       :disabled="disableRight"
     >
       <Button
@@ -47,17 +45,29 @@ const props = defineProps<{
   idParam: string;
 }>();
 
-const { ids, currentIndex, goToNext, goToPrevious, getNext, getPrevious, initNavigation } =
-  useRecordNavigation(props.doctype, props.routeName, props.idParam);
+const {
+  ids,
+  currentIndex,
+  goToNext,
+  goToPrevious,
+  getNext,
+  getPrevious,
+  initNavigation,
+} = useRecordNavigation(props.doctype, props.routeName, props.idParam);
 
 // Init on mount and re-init whenever currentId changes (route param change reuses the component).
 onMounted(() => initNavigation(props.currentId));
-watch(() => props.currentId, (id) => initNavigation(id));
+watch(
+  () => props.currentId,
+  (id) => initNavigation(id)
+);
 
-const disableLeft = computed(() => !ids.value.length || currentIndex.value === 0);
+const disableLeft = computed(
+  () => !ids.value.length || currentIndex.value === 0
+);
 
 const disableRight = computed(
-  () => ids.value.length <= 1 || currentIndex.value >= ids.value.length - 1,
+  () => ids.value.length <= 1 || currentIndex.value >= ids.value.length - 1
 );
 
 onMounted(() => {

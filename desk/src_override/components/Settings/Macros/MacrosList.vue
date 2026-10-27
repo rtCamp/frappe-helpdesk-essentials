@@ -26,7 +26,10 @@
       :options="options"
       @empty-state-action="canCreate && (showNewMacroModal = true)"
     />
-    <NewMacroModal v-model="showNewMacroModal" @created="listViewRef?.reload?.()" />
+    <NewMacroModal
+      v-model="showNewMacroModal"
+      @created="listViewRef?.reload?.()"
+    />
   </div>
 </template>
 
@@ -69,7 +72,9 @@ onUnmounted(() => removeNavGuard());
 function handleBulkDelete(selections: Set<string>) {
   $dialog({
     title: __("Delete"),
-    message: __("Are you sure you want to delete {0} macro(s)?", [selections.size]),
+    message: __("Are you sure you want to delete {0} macro(s)?", [
+      selections.size,
+    ]),
     actions: [
       {
         label: __("Confirm"),
@@ -95,7 +100,9 @@ function handleBulkDelete(selections: Set<string>) {
             toast.success(__("{0} macro(s) deleted", [deleted]));
           }
           if (failed.length > 0) {
-            toast.error(__("{0} macro(s) could not be deleted", [failed.length]));
+            toast.error(
+              __("{0} macro(s) could not be deleted", [failed.length])
+            );
           }
         },
       },
@@ -146,11 +153,7 @@ const options = computed(() => {
     columnConfig: {
       title: {
         custom: ({ item }) => {
-          return h(
-            "div",
-            { class: "w-full truncate" },
-            String(item || "")
-          );
+          return h("div", { class: "w-full truncate" }, String(item || ""));
         },
       },
       description: {

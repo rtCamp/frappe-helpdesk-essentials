@@ -1,8 +1,4 @@
-// New file (no stock equivalent): meta-driven form types.
-/**
- * Override: Created to provide a Vue-based FormView component system
- * equivalent to the React FormView, using frappe-ui components.
- */
+// New file (no stock equivalent): types for the meta-driven FormView.
 
 import type { Component } from "vue";
 

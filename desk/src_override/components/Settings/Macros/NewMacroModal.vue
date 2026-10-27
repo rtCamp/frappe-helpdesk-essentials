@@ -1,8 +1,4 @@
-<!-- New file (no stock equivalent): new macro dialog. -->
-<!--
-  Modal for creating a new macro, matching the pattern used by other create operations
-  (triggers, automations, teams, etc.) — opens in-place instead of navigating to a new page.
--->
+<!-- New file (no stock equivalent): dialog that creates a macro and opens it. -->
 <template>
   <Dialog v-model="show" :options="{ title: __('New Macro'), size: '3xl' }">
     <template #body-content>
@@ -12,7 +8,6 @@
           :macro-data="macroData"
           :errors="errors"
           :agent-options="agentOptions"
-          :invalid-assignees="invalidAssignees"
           :ticket-field-options="ticketFieldOptions"
           :ticket-field-meta="ticketFieldMeta"
           :text-editor-menu-buttons="textEditorMenuButtons"
@@ -42,12 +37,7 @@
 
 <script setup lang="ts">
 import MacroFormContent from "./MacroFormContent.vue";
-import {
-  Button,
-  call,
-  Dialog,
-  toast,
-} from "frappe-ui";
+import { Button, call, Dialog, toast } from "frappe-ui";
 import { computed, nextTick, ref, watch } from "vue";
 import { __ } from "@/translation";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
@@ -55,8 +45,7 @@ import { textEditorMenuButtons } from "@/utils";
 import { getMeta } from "@/stores/meta";
 import { useRouter } from "vue-router";
 import { parseFrappeErrorMsg } from "@/utils/frappeError";
-import { EXCLUDED_FIELDNAMES, EXCLUDED_FIELDTYPES } from "./macroConstants";
-import { canOfferMacroScope } from "./macroPermissions";
+import { EXCLUDED_FIELDTYPES } from "./macroConstants";
 import { agentList, type AgentOption } from "@/composables/useAgentList";
 import { personOption } from "@/utils/personOption";
 
@@ -72,8 +61,8 @@ const emit = defineEmits<{
 }>();
 
 const show = defineModel<boolean>();
-watch(show, (v) => {
-  if (v) resetForm();
+watch(show, (isOpen) => {
+  if (isOpen) resetForm();
 });
 
 const router = useRouter();
@@ -81,21 +70,12 @@ const { perms } = useHdxPermissions();
 const formContentRef = ref();
 const saving = ref(false);
 
-// Default to the first scope the user can actually create — Personal is no longer a
-// guaranteed fallback, it needs "Can create private macro" like every other scope.
-const defaultScope = () => {
-  const roles = perms.roles || [];
-  return (
-    (["Personal", "Global", "Team"] as const).find((scope) => canOfferMacroScope("create", scope, roles)) ||
-    "Personal"
-  );
-};
-
+// Personal is the one scope every agent may create.
 const defaultMacroData = () => ({
   name: "",
   title: "",
   description: "",
-  available_for: defaultScope(),
+  available_for: "Personal",
   enabled: true as boolean,
   teams: [] as string[],
   actions: [] as { field: string; value: string }[],
@@ -118,14 +98,13 @@ function resetForm() {
   errors.value = { title: "", teams: "", response: "", actions: "" };
 }
 
-// Assignee options: every active agent. Assignment goes through Helpdesk's assign_to, so the
-// macro does not restrict who may be assigned.
+// Any active agent may be assigned; Helpdesk's assign_to does the assignment.
 const agentOptions = computed(() =>
-  ((agentList.data || []) as AgentOption[]).map((agent) => personOption(agent.full_name, agent.email))
+  ((agentList.data || []) as AgentOption[]).map((agent) =>
+    personOption(agent.full_name, agent.email)
+  )
 );
-const invalidAssignees: string[] = [];
 
-// Ticket fields via getMeta store
 const { getFields: getTicketFields } = getMeta("HD Ticket");
 
 const SPECIAL_MACRO_ACTION_OPTIONS = [
@@ -138,7 +117,9 @@ const SPECIAL_MACRO_ACTION_OPTIONS = [
 
 const ticketFields = computed(() => {
   return (getTicketFields() as TicketDocField[]).filter(
-    (f) => !EXCLUDED_FIELDTYPES.has(f.fieldtype || "") && !EXCLUDED_FIELDNAMES.has(f.fieldname || "")
+    (f) =>
+      !EXCLUDED_FIELDTYPES.has(f.fieldtype || "") &&
+      !perms.protected_fields.macro.includes(f.fieldname || "")
   );
 });
 
@@ -158,9 +139,10 @@ const ticketFieldMeta = computed(() => {
   return map;
 });
 
-// Helpers
+// TipTap's autolink wraps text like ticket.contact inside {{ }} in an <a> tag;
+// strip those so the Jinja expression stays valid.
 const sanitizeJinjaLinks = (html: string): string => {
-  return html.replace(/\{\{(.*?)\}\}/gs, (match, inner) => {
+  return html.replace(/\{\{(.*?)\}\}/gs, (_match, inner) => {
     const cleaned = inner.replace(/<a[^>]*>(.*?)<\/a>/gi, "$1");
     return `{{${cleaned}}}`;
   });
@@ -189,7 +171,6 @@ const addAction = async () => {
   formContentRef.value?.scrollToLastAction?.();
 };
 
-// Validation
 const getDuplicateActionField = () => {
   const seen = new Set<string>();
   for (const action of macroData.value.actions) {
@@ -202,25 +183,30 @@ const getDuplicateActionField = () => {
 };
 
 const getActionFieldLabel = (fieldname: string) => {
-  return ticketFieldOptions.value.find((option) => option.value === fieldname)?.label || fieldname;
+  return (
+    ticketFieldOptions.value.find((option) => option.value === fieldname)
+      ?.label || fieldname
+  );
 };
 
 const validateData = (key?: string) => {
-  const validateField = (k: string) => {
-    switch (k) {
+  const validateField = (fieldKey: string) => {
+    switch (fieldKey) {
       case "title":
-        errors.value.title = !macroData.value.title ? __("Title is required") : "";
+        errors.value.title = !macroData.value.title
+          ? __("Title is required")
+          : "";
         break;
       case "teams":
         errors.value.teams =
-          macroData.value.available_for === "Team" && !macroData.value.teams.length
+          macroData.value.available_for === "Team" &&
+          !macroData.value.teams.length
             ? __("At least one team is required")
             : "";
         break;
       case "response": {
-        const stripped = macroData.value.response
-          ?.replace(/<[^>]*>/g, "")
-          .trim() ?? "";
+        const stripped =
+          macroData.value.response?.replace(/<[^>]*>/g, "").trim() ?? "";
         errors.value.response =
           macroData.value.has_response && !stripped
             ? __("Response is required")
@@ -229,13 +215,16 @@ const validateData = (key?: string) => {
       }
       case "actions":
         if (!macroData.value.actions.length && !macroData.value.has_response) {
-          errors.value.actions = __("A macro must have at least one action or a response");
+          errors.value.actions = __(
+            "A macro must have at least one action or a response"
+          );
         } else if (macroData.value.actions.some((a) => !a.field)) {
           errors.value.actions = __("Please select a field for each action");
         } else if (getDuplicateActionField()) {
-          errors.value.actions = __("Duplicate action for field {0}. Each field can only be targeted once.", [
-            getActionFieldLabel(getDuplicateActionField()),
-          ]);
+          errors.value.actions = __(
+            "Duplicate action for field {0}. Each field can only be targeted once.",
+            [getActionFieldLabel(getDuplicateActionField())]
+          );
         } else {
           errors.value.actions = "";
         }
@@ -251,7 +240,6 @@ const validateData = (key?: string) => {
   return errors.value;
 };
 
-// Save
 const onSave = async () => {
   validateData();
   const firstError = Object.values(errors.value).find((e) => e);

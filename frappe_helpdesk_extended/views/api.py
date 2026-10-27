@@ -10,7 +10,6 @@ from helpdesk.api.doc import handle_assigned_on_filter, handle_at_me_support
 
 from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.common.permissions import is_manager, team_member_subquery
-from frappe_helpdesk_extended.common.registry import resolve_view_filters, view_filter_resolvers
 
 COUNT_CAP = 10000
 MAX_VIEWS = 50
@@ -144,8 +143,10 @@ def _parse_filters(raw: str | dict | list | None) -> dict | list:
 
 
 def _build_all_counts(view_filters_map: dict) -> dict:
-    """Counts for the unfiltered list ("__all__") and each visible view; a count that cannot be
-    computed is left out, since an unfiltered number in its place would overstate the view."""
+    """Counts for the unfiltered list ("__all__") and each visible view.
+
+    A count that cannot be computed is left out, since an unfiltered number in its place would overstate the view.
+    """
     counts = {}
     all_filters = _parse_filters(view_filters_map["__all__"]) if "__all__" in view_filters_map else None
     all_count = _safe_count(all_filters)
@@ -182,7 +183,7 @@ def get_view_counts(view: str | None = None, view_filters: str | None = None) ->
         count = _safe_count(_parse_filters(overrides["__all__"]) if "__all__" in overrides else None)
         return {} if count is None else {"__all__": count}
 
-    visible = {v["name"]: v for v in get_user_views(dt="HD Ticket", is_customer_portal=0)}
+    visible = {user_view["name"]: user_view for user_view in get_user_views(dt="HD Ticket", is_customer_portal=0)}
     if view not in visible:
         return {}
     count = _safe_count(_parse_filters(overrides.get(view, visible[view].get("filters"))))
@@ -214,37 +215,33 @@ def _filter_field_names(filters: dict | list | tuple | None) -> list[str] | None
 
 
 def _assert_filters_applicable(filters: dict | list) -> None:
-    """Reject a filter set naming anything that is not an HD Ticket field or a registered view key.
+    """Reject a filter set naming anything that is not an HD Ticket field.
 
-    A positional key such as "0" from a malformed payload lands here, as does any pseudo-field left
-    after the translations in _prepare_filters.
+    Catches a positional key such as "0" from a malformed payload, and any pseudo-field left after the
+    translations in _prepare_filters.
     """
     field_names = _filter_field_names(filters)
     if field_names is None:
         raise UnsupportedFilters("unusable filter shape")
 
     meta = frappe.get_meta("HD Ticket")
-    registered = view_filter_resolvers("HD Ticket")
     unknown = [
         name
         for name in field_names
-        if name not in OPTIONAL_FIELDS
-        and name not in default_fields
-        and name not in registered
-        and not meta.get_field(name)
+        if name not in OPTIONAL_FIELDS and name not in default_fields and not meta.get_field(name)
     ]
     if unknown:
         raise UnsupportedFilters(f"unknown filter fields: {', '.join(sorted(unknown))}")
 
 
 def _prepare_filters(filters: dict | list) -> dict | list | None:
-    """The translations the ticket list applies: `__assigned_on` through ToDo, then registered view keys."""
+    """Apply the ticket list's filter translations, such as `__assigned_on` through ToDo, and validate."""
     handle_assigned_on_filter(filters, "HD Ticket")
     _assert_filters_applicable(filters)
-    return resolve_view_filters("HD Ticket", filters)
+    return filters
 
 
-def _capped_count(filters: dict | list | None = None) -> int:
+def _capped_count(filters: dict | list | None) -> int:
     """HD Tickets matching `filters`, up to COUNT_CAP. Raises rather than count wider than the filters."""
     filters = _prepare_filters(filters) if filters else {}
     try:
@@ -256,7 +253,7 @@ def _capped_count(filters: dict | list | None = None) -> int:
     return len(rows)
 
 
-def _safe_count(filters: dict | list | None = None) -> int | None:
+def _safe_count(filters: dict | list | None) -> int | None:
     try:
         return _capped_count(filters)
     except UnsupportedFilters as e:

@@ -1,12 +1,13 @@
-<!-- New file (no stock equivalent): the HDX Settings page (rules switch, AI triage and its provider), a meta-driven form. -->
+<!-- New file (no stock equivalent): HDX Settings page, a meta-driven form with an activity tab. -->
 <template>
   <div class="flex flex-col h-full">
-    <!-- Page Header -->
     <LayoutHeader>
       <template #left-header>
         <div class="flex items-center gap-2">
           <LucideSettings class="size-4 text-ink-gray-4" />
-          <span class="text-lg font-medium text-ink-gray-9">{{ __("Extended Settings") }}</span>
+          <span class="text-lg font-medium text-ink-gray-9">{{
+            __("Extended Settings")
+          }}</span>
         </div>
       </template>
       <template #right-header>
@@ -27,12 +28,13 @@
       </template>
     </LayoutHeader>
 
-    <!-- Loading state -->
-    <div v-if="docWithMeta.loading" class="flex items-center justify-center flex-1">
+    <div
+      v-if="docWithMeta.loading"
+      class="flex items-center justify-center flex-1"
+    >
       <LoadingIndicator :scale="5" />
     </div>
 
-    <!-- Settings form -->
     <div v-else-if="formViewTabs" class="flex-1 overflow-y-auto">
       <Tabs
         v-model="tabIndex"
@@ -40,7 +42,6 @@
         class="flex flex-col h-full [&_[role='tab']]:px-0 [&_[role='tablist']]:px-6 [&_[role='tablist']]:gap-7.5 [&_[role='tabpanel'][data-state='active']]:flex-1 [&_[role='tabpanel'][data-state='active']]:min-h-0 [&_[role='tabpanel'][data-state='active']]:overflow-y-auto"
       >
         <template #tab-panel="{ tab }: { tab: any }">
-          <!-- Settings Tab -->
           <div v-if="tab.name === 'settings'" class="p-4">
             <div class="border border-outline-gray-1 rounded-lg p-4">
               <FormView
@@ -58,7 +59,6 @@
             </div>
           </div>
 
-          <!-- Activity Tab -->
           <div v-else-if="tab.name === 'activity'" class="p-4">
             <div v-if="history.loading" class="flex justify-center mt-10">
               <LoadingIndicator :scale="5" />
@@ -75,16 +75,20 @@
                 :key="activity.creation"
                 class="grid grid-cols-[30px_minmax(auto,_1fr)] gap-4"
               >
-                <!-- Timeline dot + vertical line -->
                 <div
                   class="relative flex justify-center after:absolute after:left-[50%] after:top-2 after:-z-10 after:border-l after:border-outline-gray-1"
-                  :class="[i !== history.data.length - 1 ? 'after:h-full' : 'after:h-4']"
+                  :class="[
+                    i !== history.data.length - 1
+                      ? 'after:h-full'
+                      : 'after:h-4',
+                  ]"
                 >
-                  <div class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base">
+                  <div
+                    class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base"
+                  >
                     <DotIcon class="text-ink-gray-5 absolute left-[7.5px]" />
                   </div>
                 </div>
-                <!-- Content -->
                 <div class="mb-4">
                   <HistoryBox :activity="activity" />
                 </div>
@@ -95,7 +99,6 @@
       </Tabs>
     </div>
 
-    <!-- Error / empty state -->
     <div v-else class="flex items-center justify-center flex-1">
       <div class="text-ink-gray-4 text-sm">
         {{ __("Could not load settings") }}
@@ -109,7 +112,7 @@ import { ref, computed } from "vue";
 import { LayoutHeader } from "@/components";
 import HistoryBox from "@/components/HistoryBox.vue";
 import { FormView } from "@/components/form-view";
-import type { FieldConfigType } from "@/components/form-view/types";
+import type { Field, FieldConfigType } from "@/components/form-view/types";
 import { DotIcon } from "@/components/icons";
 import { __ } from "@/translation";
 import {
@@ -123,18 +126,17 @@ import {
 import LucideSettings from "~icons/lucide/settings";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { HDX_DOCTYPES } from "@/utils/hdxConstants";
-import type { Field } from "../components/form-view/types";
 import { parseFrappeErrorMsg } from "@/utils/frappeError";
 
 const { perms, reload: reloadHdxPermissions } = useHdxPermissions();
-const canWrite = computed(() => perms.can_write?.includes("HDX Settings") ?? false);
+const canWrite = computed(
+  () => perms.can_write?.includes("HDX Settings") ?? false
+);
 const tabIndex = ref(0);
 const isDirty = ref(false);
 const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
 
-/**
- * HDX Settings is a Single doctype — docname equals the doctype name.
- */
+// HDX Settings is a Single doctype, so its docname is the doctype name.
 const docWithMeta = createResource({
   url: "frappe_helpdesk_extended.common.api.get_doc_with_meta",
   method: "GET",
@@ -158,10 +160,7 @@ const history = createResource({
   auto: true,
 });
 
-const formViewTabs = computed(() => {
-  const tabs = docWithMeta.data?.tabs;
-  return tabs ? tabs : null;
-});
+const formViewTabs = computed(() => docWithMeta.data?.tabs || null);
 
 const pageTabs = computed(() => [
   { label: __("Settings"), name: "settings" },
@@ -198,24 +197,23 @@ async function persist(diff: Record<string, unknown>) {
       name: HDX_DOCTYPES.SETTINGS,
       fieldname: diff,
     });
-    // Apply the saved diff to the in-memory docWithMeta so the FormView
-    // baseline can be updated without a full reload.
+    // Apply the saved diff to the loaded doc so the form baseline updates
+    // without a full reload.
     if (docWithMeta.data?.tabs) {
       const tabs = docWithMeta.data.tabs as Record<string, Field[]>;
       for (const [, fields] of Object.entries(tabs)) {
-        for (const f of fields || []) {
+        for (const field of fields || []) {
           if (
-            f &&
-            typeof f.fieldname === "string" &&
-            Object.prototype.hasOwnProperty.call(diff, f.fieldname)
+            field &&
+            typeof field.fieldname === "string" &&
+            Object.prototype.hasOwnProperty.call(diff, field.fieldname)
           ) {
-            f.value = (diff as Record<string, unknown>)[f.fieldname];
+            field.value = diff[field.fieldname];
           }
         }
       }
     }
 
-    // Reset the child form baseline to the in-memory updated tabs
     formViewRef.value?.resetForm();
     isDirty.value = false;
     toast.success(__("Settings saved"));

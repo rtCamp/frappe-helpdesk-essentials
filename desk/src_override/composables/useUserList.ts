@@ -2,7 +2,7 @@
 import { createResource } from "frappe-ui";
 import { computed, ref } from "vue";
 
-export interface UserOption {
+interface UserOption {
   name: string;
   email: string;
   full_name: string;
@@ -11,7 +11,7 @@ export interface UserOption {
 
 // Shape returned by frappe.desk.search.search_link
 interface SearchLinkResult {
-  value: string;       // user name (email)
+  value: string; // user name (email)
   label: string;
   description: string; // full_name
 }
@@ -39,7 +39,7 @@ export function useUserSearch() {
     }, 300);
   }
 
-  // null when idle or in-flight — components fall back to userStore.users.data
+  // null while idle or loading, so callers fall back to userStore.users.data
   const searchResults = computed<UserOption[] | null>(() => {
     if (!searchQuery.value.trim() || searchResource.loading) return null;
     return ((searchResource.data || []) as SearchLinkResult[]).map((r) => ({

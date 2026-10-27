@@ -9,7 +9,7 @@ export interface AgentOption {
   user_image: string | null;
 }
 
-// Shared across all components — fetched once on app load
+// Shared by every picker, fetched once on app load.
 export const agentList = createResource({
   url: "frappe_helpdesk_extended.common.api.get_agents",
   method: "GET",
@@ -18,18 +18,32 @@ export const agentList = createResource({
   initialData: [] as AgentOption[],
 });
 
-// Cache for agents outside the initial 100, populated by ensureAgent()
+// Agents outside the first 100, added by ensureAgent and by search selections.
 const knownAgents = ref<Record<string, AgentOption>>({});
 
-// Non-email sentinel values stored in condition/action fields
+// Non-email placeholder values stored in condition and action fields.
 const AGENT_SENTINELS = new Set([
-  "(agent)", "(end-user)", "(requester)", "(current-user)", "(assignee)",
-  "Requester", "Requester CC", "Assigned Agent", "Current User", "All Agents",
-  "set", "not set", "added", "created", "updated",
-  "-", "", "(current_user)", "(requester)",
+  "(agent)",
+  "(end-user)",
+  "(requester)",
+  "(current-user)",
+  "(assignee)",
+  "Requester",
+  "Requester CC",
+  "Assigned Agent",
+  "Current User",
+  "All Agents",
+  "set",
+  "not set",
+  "added",
+  "created",
+  "updated",
+  "-",
+  "",
+  "(current_user)",
 ]);
 
-// Call on mount for any pre-filled assignee that might not be in the first 100
+// Loads a pre-filled agent that may not be in the first 100.
 export async function ensureAgent(email: string | null | undefined) {
   if (!email || AGENT_SENTINELS.has(email)) return;
 
@@ -37,12 +51,19 @@ export async function ensureAgent(email: string | null | undefined) {
     await new Promise<void>((resolve) => {
       const stop = watch(
         () => agentList.loading,
-        (loading) => { if (!loading) { stop(); resolve(); } },
+        (loading) => {
+          if (!loading) {
+            stop();
+            resolve();
+          }
+        }
       );
     });
   }
 
-  const inList = (agentList.data || []).some((a: AgentOption) => a.name === email);
+  const inList = (agentList.data || []).some(
+    (a: AgentOption) => a.name === email
+  );
   if (inList || knownAgents.value[email]) return;
 
   const results: AgentOption[] = await createResource({
@@ -71,14 +92,15 @@ export function useAgentSearch() {
     if (searchTimer) clearTimeout(searchTimer);
 
     if (!query.trim()) {
-      // Selection just happened — persist results so the chosen agent remains
-      // visible after agentData reverts to the initial list
+      // A selection clears the query. Keep the search results so the chosen
+      // agent stays listed after agentData falls back to the initial list.
       const results = (searchResource.data || []) as AgentOption[];
       if (results.length) {
         const initial = (agentList.data || []) as AgentOption[];
         const extras: Record<string, AgentOption> = {};
-        for (const a of results) {
-          if (!initial.some((b) => b.name === a.name)) extras[a.name] = a;
+        for (const agent of results) {
+          if (!initial.some((known) => known.name === agent.name))
+            extras[agent.name] = agent;
         }
         if (Object.keys(extras).length) {
           knownAgents.value = { ...knownAgents.value, ...extras };
@@ -95,7 +117,7 @@ export function useAgentSearch() {
   const agentData = computed<AgentOption[]>(() => {
     let base: AgentOption[];
     if (searchQuery.value.trim()) {
-      // Keep showing the previous list while the request is in-flight
+      // Keep showing the initial list while the search is loading.
       base = searchResource.loading
         ? ((agentList.data || []) as AgentOption[])
         : ((searchResource.data || []) as AgentOption[]);
@@ -104,7 +126,7 @@ export function useAgentSearch() {
     }
 
     const extras = Object.values(knownAgents.value).filter(
-      (a) => !base.some((b) => b.name === a.name),
+      (agent) => !base.some((listed) => listed.name === agent.name)
     );
     return extras.length ? [...base, ...extras] : base;
   });

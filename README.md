@@ -30,7 +30,7 @@ Then, as a System Manager or Agent Manager:
 2. **Triggers, Automations, Macros**: create rules.
 3. **Settings > Views**: restrict views to teams, or disable them.
 
-Install the app before loading a large number of tickets: it adds five columns and indexes to
+Install the app before loading a large number of tickets: it adds fifteen columns and indexes to
 `HD Ticket`, and altering a table with millions of rows is slow.
 
 What install adds to Helpdesk's own doctypes:
@@ -38,10 +38,15 @@ What install adds to Helpdesk's own doctypes:
 | Doctype | Fields |
 |---|---|
 | `HD Ticket` | `hdx_status_changed_on`, `hdx_solved_on`, `hdx_direct_closed_on` (Datetime, indexed), `hdx_satisfaction_offered`, `hdx_created_pass_pending` (Check), on an "Extended" tab |
+| `HD Ticket`, "AI Triage" section | `hdx_triage_status` (Select, indexed), `hdx_intent`, `hdx_sentiment` (Link, indexed), `hdx_sub_intent` (Link), `hdx_language`, `hdx_ai_priority`, `hdx_ai_summary`, `hdx_intent_confidence`, `hdx_sentiment_confidence`, `hdx_language_confidence`; permlevel 1, `no_copy` |
 | `HD View` | `hdx_team_restricted`, `hdx_teams` (Table of `HDX View Team`), `hdx_disabled` |
 
 Indexes: `HD Ticket (status, hdx_status_changed_on)`, `HD Ticket (status, modified)`,
 `ToDo (reference_type, allocated_to, status)`, `User (email)`, `HD View (user)`, `HD Team Member (user)`.
+
+The triage fields are at permlevel 1. Install adds permlevel-1 read and write rows for Agent, Agent Manager and
+System Manager to `HD Ticket`'s custom permissions (Custom DocPerm, which Helpdesk's own install creates);
+customers get none. Uninstalling removes those rows again.
 
 Uninstalling drops these fields, columns and indexes again, along with the app's own doctypes.
 
@@ -56,7 +61,7 @@ frappe_helpdesk_extended/
 ├── common/        shared: names, registries, permissions, rules bridge, shared APIs (api.py)
 ├── rules/         triggers, automations, macros: engine, api.py, tags, Jinja sandbox
 ├── views/         team and disabled views: api.py, permissions.py, list endpoint overrides
-├── ai_triage/     AI triage: providers, the job, gate, api.py, permissions.py, registry entries
+├── ai_triage/     AI triage: providers, the job, gate, api.py, permissions.py, the portal get_one override
 ├── helpdesk_extended/doctype/   the "Helpdesk Extended" module's doctypes (HDX …)
 ├── www/helpdesk/  serves /helpdesk with this app's UI build
 ├── patches/, patches.txt
@@ -80,9 +85,6 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
   private views. Customers and customer-portal views keep stock Helpdesk's rules.
 - **Settings > Views** (managers) lists every view and edits one in full: name, icon, visibility and
   teams, enabled state, filters and columns.
-- **Filter registry:** other apps add filter keys that live on another doctype through
-  `hdx_view_filterable_fields` and `hdx_view_filter_resolvers` (section 5 below). The ticket list,
-  view counts and ticket navigation turn such a key into `name IN (subquery)`.
 
 ## Triggers, automations and macros
 
@@ -106,8 +108,12 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
 
 ## AI triage
 
-Off by default (`HDX Settings.ai_enabled`). While it is off nothing registers into rules, macros or views, no
-triage row is created and no model is called.
+Off by default (`HDX Settings.ai_enabled`). While it is off no ticket is triaged and no model is called; the
+ticket's AI fields stay in place, and rules, macros and views can still use them.
+
+- **Results are ticket fields** (`hdx_*` on `HD Ticket`, listed under Install): triage status, intent,
+  sub-intent, sentiment, language, AI priority, summary and three confidences. Each run also adds a row to
+  `HDX Triage Log` (model, tokens, raw response, error), which only agents can read.
 
 - **Provider:** an OpenAI-compatible `/chat/completions` endpoint or Azure OpenAI (`model` is the deployment).
   The model must support structured output (`response_format: json_schema`): it answers in a strict JSON schema
@@ -125,22 +131,37 @@ triage row is created and no model is called.
     provider's own message.
 - **Intents and sub-intents** are named by their title, or by an explicit key (inserted with
   `flags.name_set`); the model always sees titles, which are mapped back to names.
-- **New tickets** (`auto_triage_on_create`) get a Pending `HDX Ticket Triage` row and one job on the `long`
-  queue (deduplicated per ticket). The ticket page shows the result in a sidebar panel, editable, with
+- **New tickets** (`auto_triage_on_create`) get `hdx_triage_status` = Pending and one job on the `long`
+  queue (deduplicated per ticket). The job writes the fields without changing `modified` and runs the ticket's
+  "updated" triggers once, with the values from before the run as the old values, so `changed_to` conditions
+  match. Closed tickets are not triaged. The ticket page shows the result in a sidebar panel, editable, with
   **Re Triage** in the actions menu; `hdx:triage_complete` refreshes open pages.
 - **Rules wait for triage** with `require_triage_before_triggers`: the ticket's "created" trigger pass is held
-  until triage settles, so "AI Triage" conditions can match on creation. Meanwhile agents cannot save the ticket,
+  until triage settles, so conditions on the AI fields can match on creation. Meanwhile agents cannot save the ticket,
   reply, comment or apply macros, for at most `lock_timeout_minutes` after creation. A pass released after that
   timeout is claimed but not run, and a daily sweep releases passes whose job was lost, so the ticket is not kept
   out of hourly automations. `block_macros_while_pending` also blocks macros while a re-triage is pending.
-- **Rules:** the "AI Triage" condition category reads the triage row (hourly automations push it into SQL); the
-  action category sets triage fields. **Macros:** `_triage__<field>` actions. **Views:** `_triage__<field>`
-  filters (status, intent, sub_intent, sentiment, language, priority, summary).
-- **Read-only fields** (never set by rules, macros or the panel): ticket, status, model, triaged_at, tokens,
-  raw_response, error and the confidences.
-- **Permissions:** triage rows are for agents, and a row is readable or writable when its ticket is.
+- **Rules, macros and views** use the fields as any other ticket field: `["Ticket", "hdx_intent", ...]`
+  conditions and actions, macro rows with `field = "hdx_sentiment"`, list filters and columns. There is no
+  separate "AI Triage" category.
+- **Read-only fields** (never set by rules, macros or the panel): `hdx_triage_status` and the three confidences.
+- **Permissions:** agents read and write the fields (permlevel 1, see Install); customers and guests never
+  see them (`ai_triage/visibility.py`). Frappe's own permission checks keep them out of the form, lists,
+  reports and filters. Three places hand a ticket out without that check:
+  - the ticket a save returns (`frappe.client.set_value`, `save`, `PUT /api/resource`, which the customer
+    portal uses): an `on_change` hook drops what the user may not read, after rules have run;
+  - the ticket's version history, which the desk form loads for anyone who can read the ticket: the AI fields
+    stay out of it (`Version` `before_insert`), so agent edits of them are not in the history either;
+  - Helpdesk's `get_one`, which reads `SELECT *`: overridden to drop the fields for non-agents.
+
+  Field masking (`mask`) is not used: Frappe masks `frappe.db.get_value` for the session user too, and the
+  triage job runs as whoever created the ticket, usually the customer.
+  `HDX Triage Log` rows are readable by agents when their ticket is.
 - **Ticket page:** the triage panel and Re Triage are on the desktop and mobile ticket pages; intents and
-  sub-intents are picked and shown by title.
+  sub-intents are picked and shown by title. The panel's header shows a running or failed triage as a badge,
+  with the provider's error as the failed badge's tooltip.
+- **Editors:** the macro, trigger and automation editors hide the fields their actions may not set; the list
+  comes from the server (`common.api.get_ui_context`), so it cannot drift from what the server refuses.
 - **Pages:** Intent, Sub Intent and Sentiment lists in the sidebar's AI Triage section (while AI triage is on),
   and Extended Settings for all of the above.
 
@@ -237,9 +258,6 @@ nested list. The strings `"and"` / `"or"` sit between items; a group's conjuncti
 | `Ticket` | yes | yes | core |
 | `Requester` | yes | yes | core |
 | `Current User` | yes | no | core |
-| `AI Triage` | yes | yes | `ai_triage`, registered only when AI is on |
-
-Client apps add categories through `hdx_rule_conditions` (section 5).
 
 ### 1.3 Operators (exact strings)
 
@@ -276,7 +294,7 @@ Operators offered by fieldtype (the UI offers only these):
 Plain keys: any `HD Ticket` fieldname, except system fields (`name`, `creation`, `modified`, `modified_by`,
 `owner`, `docstatus`, `idx`, `parent*`) and names starting with `_`. The `hdx_` fields are plain keys:
 `hdx_status_changed_on`, `hdx_satisfaction_offered` (Check: `"Yes"` / `"No"`), `hdx_created_pass_pending`,
-`hdx_solved_on`, `hdx_direct_closed_on`.
+`hdx_solved_on`, `hdx_direct_closed_on`, and the AI triage fields (1.8).
 
 Virtual keys:
 
@@ -328,12 +346,23 @@ Operators `==`, `!=`. Value `(agent)`, `(end-user)` or a user id. Triggers only.
 | `Notify By` / `user_email` value | `Requester`, `Requester CC` (or `Requester CCs`), `Assigned Agent`, `Current User`, `All Agents`, or an email |
 | `Notify By` / `team_email` value | `_assigned_team` (singular), or an `HD Team` name |
 
-### 1.8 `AI Triage` keys (registered by `ai_triage`)
+### 1.8 AI triage fields (`Ticket` keys)
 
-Field = the `HDX Ticket Triage` fieldname: `status`, `intent`, `sub_intent`, `sentiment`, `language`, `priority`,
-`summary`, `confidence_intent`, `confidence_sentiment`, `confidence_language`. Operators by fieldtype as in 1.3.
-No triage row = false. Not offered: `ticket`, `model`, `triaged_at`, `tokens_in`, `tokens_out`, `raw_response`,
-`error`.
+The `HD Ticket` fields the triage job fills, used as `["Ticket", "<field>", op, value]` like any other ticket
+field (operators by fieldtype as in 1.3, change operators included):
+
+| Field | Type | Values |
+|---|---|---|
+| `hdx_triage_status` | Select | `Pending`, `Completed`, `Failed`; empty = never triaged |
+| `hdx_intent` | Link `HDX Triage Intent` | the intent's name (its title, or an explicit key) |
+| `hdx_sub_intent` | Link `HDX Triage Sub Intent` | same |
+| `hdx_sentiment` | Link `HDX Triage Sentiment` | the sentiment's name |
+| `hdx_language` | Data | language name, e.g. `English` |
+| `hdx_ai_priority` | Select | `low`, `normal`, `high`, `urgent` |
+| `hdx_ai_summary` | Small Text | |
+| `hdx_intent_confidence`, `hdx_sentiment_confidence`, `hdx_language_confidence` | Float | 0 to 1 |
+
+A ticket that was never triaged has these fields empty, so `is not set` matches it.
 
 
 ## 2. Actions
@@ -352,11 +381,10 @@ Action rows: `{"category", "sub_category", "value", "subject", "message"}`, run 
 | `Requester` | `contact.<fieldname>` | raw value | | set the field on the ticket's contact |
 | `Notify By` | `user_email` (also when empty) | recipient (1.7) | subject (Jinja; default `Update on Ticket <name>`), message (Jinja) | email + Communication |
 | `Notify By` | `team_email` | `_assigned_team` or a team | same | email to all team members |
-| `AI Triage` | triage fieldname | raw value | | set the field on the triage row (registered by `ai_triage`) |
 
 Fields actions may not set: `customer`, `_assign` (use `_assignee`), `hdx_solved_on`, `hdx_direct_closed_on`,
-`hdx_status_changed_on`, `hdx_created_pass_pending`. Triage: `ticket`,
-`raw_response`, `tokens_in`, `tokens_out`, `model`, `triaged_at`, `error`.
+`hdx_status_changed_on`, `hdx_created_pass_pending`, `hdx_triage_status` and the three triage confidences. The
+other AI triage fields are set like any ticket field (`["Ticket", "hdx_sentiment", "Negative"]`).
 
 Triggers: category order, then trigger order; each trigger fires at most once per save; up to 20 passes, stopping
 after the first pass in which nothing fired.
@@ -378,10 +406,10 @@ Macro action rows `{field, value}`, one row per field:
 | `_assignee` | one or more users: user id, comma-separated users, JSON list, or `@me` (whoever applies the macro). Applied after the ticket save with `assign_to.clear` + `assign_to.add` for each user. Only check: each user exists |
 | `_add_tags`, `_remove_tags`, `_set_tags` | comma-separated tags |
 | `_add_follower` | a user |
-| `_triage__<field>` | a field of the ticket's `HDX Ticket Triage` row (AI triage on) |
 
 Protected (never set by a macro): SLA and response-time fields, feedback fields, `hdx_satisfaction_offered`,
-`hdx_status_changed_on`, `hdx_solved_on`, `hdx_direct_closed_on`, `hdx_created_pass_pending`, `_assign`,
+`hdx_status_changed_on`, `hdx_solved_on`, `hdx_direct_closed_on`, `hdx_created_pass_pending`,
+`hdx_triage_status`, the three triage confidences, `_assign`,
 `status_category`, merge and split fields, `via_customer_portal`, `template`, `key`.
 
 Response: when `has_response`, `response` (Jinja, 2.1) is sent as a reply (`Communication`) or an internal
@@ -398,72 +426,27 @@ agent sends, in one request.
 | Disabled | `HD View.hdx_disabled` = 1 |
 | Assigned to me | stock: `{"_assign": ["like", "%@me%"]}` (list form `["_assign","like","%@me%"]`). `@agent` is dropped |
 | Unassigned | `{"_assign": ["is", "not set"]}` |
-| Triage filter keys | `_triage__<field>` (e.g. `_triage__intent`); `status` and `priority` would clash with HD Ticket fields |
+| AI triage filters | plain HD Ticket fields: `{"hdx_intent": "billing"}`, `{"hdx_triage_status": "Failed"}` |
 
 ## 5. Hooks
 
-All are read with `frappe.get_hooks(key)` (installed-apps order, HDX first), resolved once per request or job
-and cached on `frappe.local`. `ai_triage`'s callables return nothing while `HDX Settings.ai_enabled` is off.
+Read with `frappe.get_hooks(key)` (installed-apps order, HDX first). `ai_triage` uses both; its callables do
+nothing while `HDX Settings.ai_enabled` is off.
 
 ```python
-# Conditions: one entry per category. Core registers Ticket, Requester, Current User the same way.
-hdx_rule_conditions = ["my_app.rules.get_conditions"]
-def get_conditions() -> list[dict]:
-    return [{
-        "category": "AI Triage",                 # leaf[0]; unique; core categories cannot be replaced
-        "label": "AI Triage",
-        "contexts": ("trigger", "automation"),
-        "fields": "my_app.rules.fields",         # () -> [{fieldname, label, fieldtype, options}] for the editor
-        "evaluate": "my_app.rules.evaluate",     # (ticket, field, operator, value, ctx) -> bool
-        "sql": "my_app.rules.sql",               # optional, automations: (field, operator, value, Ticket)
-    }]                                           #   -> Criterion | None (None = check in Python); no joins
-
-# Actions: one entry per category. Core owns Ticket, Requester, Notify By.
-hdx_rule_actions = ["my_app.rules.get_actions"]
-def get_actions() -> list[dict]:
-    return [{"category": "AI Triage", "label": "AI Triage", "contexts": ("trigger", "automation"),
-             "fields": "my_app.rules.action_fields",
-             "validate": "my_app.rules.validate_action",   # optional: (row) -> None, raise to refuse the save
-             "apply": "my_app.rules.apply_action"}]        # (ticket, row, ctx) -> None; may stage writes in ctx.pending
-
-# After rules changed a ticket (once per save or per automation ticket, only when something was written).
-hdx_on_rules_applied = ["my_app.rules.on_rules_applied"]
-def on_rules_applied(ticket, *, source, event, fired, changes, previous) -> None: ...
-#   source "trigger" | "automation"; fired: rule names; changes: {(doctype, name): {field: value}}
-#   (assignee changes under "_assignee"); previous: old values of changed ticket fields. Errors are logged, not raised.
-
 # Hold back the "created" pass. Any True defers it; core sets hdx_created_pass_pending.
 hdx_defer_created_pass = ["my_app.rules.defer_created_pass"]
 def defer_created_pass(ticket) -> bool: ...
 # Release with frappe_helpdesk_extended.common.rules_bridge.run_deferred_created_pass(ticket_name, fire=True).
 
-# Extra macro fields under a prefix.
-hdx_macro_fields = ["my_app.rules.get_macro_fields"]
-def get_macro_fields() -> list[dict]:
-    return [{"prefix": "_triage__", "fields": "...", "read_only": {...},
-             "validate": "...",       # (fieldname, value) -> None
-             "apply": "...",          # (ticket, updates) -> None, after the ticket save
-             "current_value": "..."}] # optional, for the preview
-
 # Block a macro. Raise frappe.ValidationError to stop it.
 hdx_macro_before_apply = ["my_app.rules.before_macro_apply"]
 def before_macro_apply(ticket, *, macro=None, field_updates=None, source="macro") -> None: ...
-#   source "macro" | "macro_bulk"
-
-# Extra fields in the list filter picker.
-hdx_view_filterable_fields = ["my_app.views.filterable_fields"]
-def filterable_fields(doctype, show_customer_portal_fields=False) -> list[dict]: ...
-#   [{fieldname, fieldtype, label, options}]; a fieldname already present is skipped (stock wins)
-
-# Filter keys that live on another doctype linked to the ticket.
-hdx_view_filter_resolvers = ["my_app.views.filter_resolvers"]
-def filter_resolvers(doctype) -> list[dict]: ...
-#   [{"keys": {"_triage__intent": "intent", ...}, "source_doctype": "HDX Ticket Triage", "link_field": "ticket"}]
-#   HDX replaces those keys with name IN (SELECT link_field FROM source WHERE ...) in lists, counts and navigation.
+#   source "macro" | "macro_bulk" | "submit"
 ```
 
-`ai_triage` also needs to call back into rules (replay the held "created" pass, run an "updated" pass when a
-triage row changes) without importing `rules`. `common/rules_bridge.py` provides `run_deferred_created_pass`,
+`ai_triage` also needs to call back into rules (replay the held "created" pass, run an "updated" pass after the
+triage job writes the ticket) without importing `rules`. `common/rules_bridge.py` provides `run_deferred_created_pass`,
 `run_updated_pass`, `claim_created_pass` and `is_created_pass_pending`; `rules` fills them in.
 
 ## Contributing

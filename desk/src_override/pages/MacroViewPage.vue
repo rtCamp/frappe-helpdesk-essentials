@@ -11,5 +11,7 @@ import { useRoute } from "vue-router";
 const route = useRoute();
 const props = defineProps<{ macroId?: string }>();
 
-const macroId = computed(() => props.macroId || (route.params.macroId as string) || null);
+const macroId = computed(
+  () => props.macroId || (route.params.macroId as string) || null
+);
 </script>

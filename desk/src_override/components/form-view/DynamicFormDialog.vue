@@ -1,6 +1,9 @@
-<!-- New file (no stock equivalent): meta-driven form: dialog. -->
+<!-- New file (no stock equivalent): dialog that edits one child table row of a FormView. -->
 <template>
-  <Dialog v-model="dialogOpen" :options="{ title: __('Editing Row #') + rowIndex, size: 'xl' }">
+  <Dialog
+    v-model="dialogOpen"
+    :options="{ title: __('Editing Row #') + rowIndex, size: 'xl' }"
+  >
     <template #body-content>
       <div class="space-y-4 max-h-[60vh] overflow-y-auto py-2">
         <RenderField
@@ -10,12 +13,14 @@
           :model-value="localData[meta.fieldname] ?? ''"
           :form-values="localData"
           :read-only="isReadOnly"
-          :currency-symbol="currencySymbol"
           :field-config="{}"
-          @update:model-value="(val) => updateLocal(meta.fieldname, val)"
+          @update:model-value="(value) => updateLocal(meta.fieldname, value)"
         />
       </div>
-      <div v-if="!isReadOnly" class="flex justify-end gap-3 border-t border-outline-gray-1 pt-3 mt-3">
+      <div
+        v-if="!isReadOnly"
+        class="flex justify-end gap-3 border-t border-outline-gray-1 pt-3 mt-3"
+      >
         <Button :label="__('Save')" variant="solid" @click="handleSave" />
         <Button :label="__('Cancel')" variant="subtle" @click="handleClose" />
       </div>
@@ -37,7 +42,6 @@ const props = defineProps<{
   rowName: string;
   fieldMeta: ChildMetaField[];
   value: ChildRow[];
-  currencySymbol: string;
   isReadOnly?: boolean;
 }>();
 
@@ -48,30 +52,34 @@ const emit = defineEmits<{
 
 const dialogOpen = computed({
   get: () => props.open,
-  set: (val) => {
-    if (!val) emit("close");
+  set: (isOpen) => {
+    if (!isOpen) emit("close");
   },
 });
 
 const localData = ref<Record<string, unknown>>({});
 
 const filteredMeta = computed<Field[]>(() =>
-  enrichChildMeta(props.fieldMeta, props.value, props.rowName, props.rowIndex).filter(
-    (f) => f.label
-  )
+  enrichChildMeta(
+    props.fieldMeta,
+    props.value,
+    props.rowName,
+    props.rowIndex
+  ).filter((field) => field.label)
 );
 
+const rowValues = () =>
+  mapFieldsToObject(
+    filteredMeta.value.map((field) => ({
+      fieldname: field.fieldname,
+      fieldtype: field.fieldtype,
+      value: Array.isArray(field.value) ? null : field.value ?? "",
+    }))
+  );
+
 const visibleFields = computed<Field[]>(() => {
-  const ctx =
-    Object.keys(localData.value).length > 0
-      ? localData.value
-      : mapFieldsToObject(
-          filteredMeta.value.map((f) => ({
-            fieldname: f.fieldname,
-            fieldtype: f.fieldtype,
-            value: Array.isArray(f.value) ? null : f.value ?? "",
-          }))
-        );
+  const doc =
+    Object.keys(localData.value).length > 0 ? localData.value : rowValues();
 
   let sectionVisible = true;
   const result: Field[] = [];
@@ -79,21 +87,21 @@ const visibleFields = computed<Field[]>(() => {
   for (const field of filteredMeta.value) {
     if (field.fieldtype === "Section Break") {
       sectionVisible = field.depends_on
-        ? evaluateDependsOn(field.depends_on, ctx as Record<string, unknown>)
+        ? evaluateDependsOn(field.depends_on, doc)
         : true;
       continue;
     }
     if (field.fieldtype === "Column Break") continue;
     const fieldVisible = field.depends_on
-      ? evaluateDependsOn(field.depends_on, ctx as Record<string, unknown>)
+      ? evaluateDependsOn(field.depends_on, doc)
       : true;
     if (sectionVisible && fieldVisible) result.push(field);
   }
   return result;
 });
 
-const updateLocal = (fieldname: string, val: unknown) => {
-  localData.value = { ...localData.value, [fieldname]: val };
+const updateLocal = (fieldname: string, value: unknown) => {
+  localData.value = { ...localData.value, [fieldname]: value };
 };
 
 const handleSave = () => {
@@ -105,20 +113,10 @@ const handleClose = () => {
   emit("close");
 };
 
-// Reset local data whenever dialog opens with a new row
 watch(
   () => [props.open, props.rowIndex],
   () => {
-    if (props.open) {
-      const defaults = mapFieldsToObject(
-        filteredMeta.value.map((f) => ({
-          fieldname: f.fieldname,
-          fieldtype: f.fieldtype,
-          value: Array.isArray(f.value) ? null : f.value ?? "",
-        }))
-      );
-      localData.value = { ...defaults };
-    }
+    if (props.open) localData.value = rowValues();
   },
   { immediate: true }
 );

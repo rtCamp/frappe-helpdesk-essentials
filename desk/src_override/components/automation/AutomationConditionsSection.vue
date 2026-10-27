@@ -1,6 +1,5 @@
-<!-- New file (no stock equivalent): automation conditions section. -->
+<!-- New file (no stock equivalent): conditions editor for one HDX Automation condition list (all or any). -->
 <template>
-  <!-- Empty state: show an "Add condition" prompt -->
   <div
     v-if="props.conditions.length === 0 && !props.readOnly"
     class="flex p-4 items-center cursor-pointer justify-center gap-2 text-sm border border-dashed border-outline-gray-2 text-ink-gray-4 rounded-md hover:bg-surface-gray-1 transition"
@@ -10,7 +9,6 @@
     {{ __("Add a condition") }}
   </div>
 
-  <!-- Empty read-only state -->
   <div
     v-else-if="props.conditions.length === 0 && props.readOnly"
     class="flex p-4 items-center justify-center gap-2 text-sm border border-dashed border-outline-gray-1 text-ink-gray-4 rounded-md"
@@ -18,22 +16,37 @@
     {{ __("No condition added") }}
   </div>
 
-  <!-- Conditions tree -->
   <AutomationConditions
     v-else
     :conditions="props.conditions"
     :level="0"
     :fixed-conjunction="props.conjunction"
     :read-only="props.readOnly"
-    @update:conditions="(v) => { emit('update:conditions', v); emit('change'); }"
+    @update:conditions="
+      (conditions) => {
+        emit('update:conditions', conditions);
+        emit('change');
+      }
+    "
   />
 
-  <!-- Add condition / group buttons (only when conditions exist) -->
-  <div v-if="props.conditions.length > 0 && !props.readOnly" class="flex items-center gap-2 mt-2">
+  <div
+    v-if="props.conditions.length > 0 && !props.readOnly"
+    class="flex items-center gap-2 mt-2"
+  >
     <Dropdown :options="dropdownOptions">
-      <Button :icon-right="'chevron-down'" :label="__('Add condition')" size="sm" />
+      <Button
+        :icon-right="'chevron-down'"
+        :label="__('Add condition')"
+        size="sm"
+      />
     </Dropdown>
-    <Button variant="ghost" size="sm" :label="__('Clear all')" @click="clearAll" />
+    <Button
+      variant="ghost"
+      size="sm"
+      :label="__('Clear all')"
+      @click="clearAll"
+    />
   </div>
 </template>
 
@@ -43,7 +56,11 @@ import { __ } from "@/translation";
 import { Button, Dropdown, FeatherIcon } from "frappe-ui";
 import { onMounted, PropType, watch } from "vue";
 import { filterableFields } from "@/components/conditions-filter/filterableFields";
-import { automationFilterableFields, customerFilterableFields, virtualTicketFieldsRef } from "@/components/conditions-filter/automationFilterableFields";
+import {
+  automationFilterableFields,
+  customerFilterableFields,
+  virtualTicketFieldsRef,
+} from "@/components/conditions-filter/automationFilterableFields";
 
 const props = defineProps({
   conditions: {
@@ -62,19 +79,25 @@ const props = defineProps({
 
 const emit = defineEmits(["update:conditions", "change"]);
 
-/** Return a copy of the array with all string items normalised to the forced conjunction. */
-function normaliseConjunctions(arr: unknown[]): unknown[] {
-  return arr.map((item) => (typeof item === "string" ? props.conjunction : item));
+// Every conjunction in the list is forced to the section's conjunction.
+function normaliseConjunctions(conditions: unknown[]): unknown[] {
+  return conditions.map((item) =>
+    typeof item === "string" ? props.conjunction : item
+  );
 }
 
 function addFirstCondition() {
-  emit('update:conditions', [["", "", "", ""]]);
-  emit('change');
+  emit("update:conditions", [["", "", "", ""]]);
+  emit("change");
 }
 
 function addCondition() {
   const normalised = normaliseConjunctions(props.conditions);
-  emit("update:conditions", [...normalised, props.conjunction, ["", "", "", ""]]);
+  emit("update:conditions", [
+    ...normalised,
+    props.conjunction,
+    ["", "", "", ""],
+  ]);
   emit("change");
 }
 
@@ -90,7 +113,6 @@ const dropdownOptions = [
   },
 ];
 
-// Ensure filterable fields are pre-fetched
 onMounted(() => {
   if (!filterableFields.fetched) {
     filterableFields.submit();
@@ -103,11 +125,14 @@ onMounted(() => {
   }
 });
 
-// Watch for changes in virtualTicketFieldsRef and refresh automationFilterableFields
+// Virtual ticket fields are added to the field list, so refetch when they change.
 watch(
   () => virtualTicketFieldsRef.value,
   () => {
-    if (automationFilterableFields && typeof automationFilterableFields.refresh === 'function') {
+    if (
+      automationFilterableFields &&
+      typeof automationFilterableFields.refresh === "function"
+    ) {
       automationFilterableFields.refresh();
     }
   },

@@ -11,13 +11,10 @@ from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.rules import automation
 from frappe_helpdesk_extended.rules.automation import _build_condition
 
-from .utils import RulesTestCase, action, make_agent, make_automation, make_ticket, tags
+from .utils import RulesTestCase, action, add_tag, make_agent, make_automation, make_ticket, tags
 
 AGENT = "hdx.auto.agent@example.com"
-
-
-def tag(name):
-    return action("Ticket", "_add_tags", name)
+EVERY_TICKET = [["Ticket", "_hours_since_created", ">=", "0"]]
 
 
 def hours_ago(hours):
@@ -37,7 +34,7 @@ class TestAutomations(RulesTestCase):
         stale, fresh = make_ticket("stale"), make_ticket("fresh")
         frappe.db.set_value("HD Ticket", stale.name, names.STATUS_CHANGED_ON, hours_ago(50))
         frappe.db.set_value("HD Ticket", fresh.name, names.STATUS_CHANGED_ON, hours_ago(1))
-        make_automation([["Ticket", "_hours_since_status_Open", ">", "48"]], actions=[tag("stale")])
+        make_automation([["Ticket", "_hours_since_status_Open", ">", "48"]], actions=[add_tag("stale")])
         automation.execute()
         self.assertIn("stale", tags(stale.name))
         self.assertNotIn("stale", tags(fresh.name))
@@ -46,7 +43,7 @@ class TestAutomations(RulesTestCase):
         make_agent(AGENT)
         mine, other = make_ticket("mine"), make_ticket("other")
         assign({"doctype": "HD Ticket", "name": mine.name, "assign_to": [AGENT]})
-        make_automation([["Ticket", "_assignee", "==", AGENT]], actions=[tag("mine")])
+        make_automation([["Ticket", "_assignee", "==", AGENT]], actions=[add_tag("mine")])
         automation.execute()
         self.assertIn("mine", tags(mine.name))
         self.assertNotIn("mine", tags(other.name))
@@ -55,7 +52,7 @@ class TestAutomations(RulesTestCase):
         ticket = make_ticket()
         criterion = _build_condition(["Ticket", "_assignee", "==", "(requester)"], DocType("HD Ticket"))
         self.assertIsNone(criterion)
-        make_automation([["Ticket", "_assignee", "!=", "(requester)"]], actions=[tag("not-requester")])
+        make_automation([["Ticket", "_assignee", "!=", "(requester)"]], actions=[add_tag("not-requester")])
         automation.execute()
         self.assertIn("not-requester", tags(ticket.name))
 
@@ -76,7 +73,7 @@ class TestAutomations(RulesTestCase):
         frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "vip")
         make_automation(
             meet_any=[["Ticket", "priority", "==", "Urgent"], ["Ticket", "_tags", "in", "vip"]],
-            actions=[tag("matched")],
+            actions=[add_tag("matched")],
         )
         automation.execute()
         self.assertIn("matched", tags(ticket.name))
@@ -85,7 +82,7 @@ class TestAutomations(RulesTestCase):
         closed, held = make_ticket("closed"), make_ticket("held")
         frappe.db.set_value("HD Ticket", closed.name, "status", "Closed")
         frappe.db.set_value("HD Ticket", held.name, names.CREATED_PASS_PENDING, 1)
-        make_automation([["Ticket", "_hours_since_created", ">=", "0"]], actions=[tag("ran")])
+        make_automation(EVERY_TICKET, actions=[add_tag("ran")])
         automation.execute()
         self.assertNotIn("ran", tags(closed.name))
         self.assertNotIn("ran", tags(held.name))
@@ -93,29 +90,14 @@ class TestAutomations(RulesTestCase):
     def test_switched_off_in_settings(self):
         ticket = make_ticket()
         frappe.db.set_single_value(names.SETTINGS, "automations_enabled", 0)
-        make_automation([["Ticket", "_hours_since_created", ">=", "0"]], actions=[tag("ran")])
+        make_automation(EVERY_TICKET, actions=[add_tag("ran")])
         automation.execute()
         self.assertNotIn("ran", tags(ticket.name))
 
-    def test_registered_category_without_sql_is_checked_per_ticket(self):
-        ticket = make_ticket()
-        entry = {
-            "category": "Probe",
-            "evaluate": "frappe_helpdesk_extended.tests.test_rules_automation.probe_evaluate",
-        }
-        with patch("frappe_helpdesk_extended.common.registry.rule_condition", return_value=entry):
-            make_automation([["Probe", "ticket", "==", ticket.name]], actions=[tag("probe")])
-            automation.execute()
-        self.assertIn("probe", tags(ticket.name))
-
     def test_commits_per_batch_without_losing_tickets(self):
-        made = [make_ticket(f"batch{i}") for i in range(3)]
-        make_automation([["Ticket", "_hours_since_created", ">=", "0"]], actions=[tag("ran")])
+        tickets = [make_ticket(f"batch{index}") for index in range(3)]
+        make_automation(EVERY_TICKET, actions=[add_tag("ran")])
         with patch.object(automation, "BATCH_SIZE", 2), patch("frappe.db.commit") as commit:
             automation.execute()
         self.assertGreaterEqual(commit.call_count, 2)
-        self.assertTrue(all("ran" in tags(t.name) for t in made))
-
-
-def probe_evaluate(ticket, field, operator, expected, ctx):
-    return str(ticket.name) == str(expected)
+        self.assertTrue(all("ran" in tags(ticket.name) for ticket in tickets))

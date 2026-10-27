@@ -1,6 +1,5 @@
-<!-- Stock: helpdesk/desk/src/components/EmailEditor.vue. Changed: with a staged macro (useStagedMacro), Send
-     applies its changes and sends the reply in one request (rules.macros.submit_ticket_changes); Discard
-     drops it. -->
+<!-- Overrides helpdesk desk/src/components/EmailEditor.vue: with a staged macro, Send applies its
+     changes and sends the reply in one request. Discard drops the staged macro. -->
 <template>
   <Editor
     ref="editorRef"
@@ -483,7 +482,7 @@ const sendMail = createResource({
   debounce: 300,
 });
 
-// A staged macro's changes go with the reply: one request, one trigger run, all or nothing
+// Sent with the reply in one request, so triggers run once and both succeed or fail together.
 const stagedMacro = useStagedMacro(props.ticketId);
 const sendWithMacro = createResource({
   url: "frappe_helpdesk_extended.rules.macros.submit_ticket_changes",

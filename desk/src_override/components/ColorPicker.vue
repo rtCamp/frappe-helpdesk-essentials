@@ -1,13 +1,11 @@
-<!-- New file (no stock equivalent): colour picker for Color fields in the meta-driven forms. -->
+<!-- New file (no stock equivalent): color picker for Color fields in the
+     meta-driven forms. -->
 <template>
   <div
-    class="flex h-7 w-full items-center rounded border text-sm transition-colors dark:[color-scheme:dark]
-           bg-surface-gray-2 text-ink-gray-8 placeholder-ink-gray-4
-           hover:border-outline-elevation-2 hover:bg-surface-gray-3
-           focus-within:bg-surface-base focus-within:border-outline-gray-4 focus-within:shadow-sm focus-within:ring-2 focus-within:ring-outline-gray-3"
+    class="flex h-7 w-full items-center rounded border text-sm transition-colors dark:[color-scheme:dark] bg-surface-gray-2 text-ink-gray-8 placeholder-ink-gray-4 hover:border-outline-elevation-2 hover:bg-surface-gray-3 focus-within:bg-surface-base focus-within:border-outline-gray-4 focus-within:shadow-sm focus-within:ring-2 focus-within:ring-outline-gray-3"
     :class="disabled ? 'cursor-not-allowed opacity-60' : ''"
   >
-    <!-- Color swatch — clicks the hidden native color input -->
+    <!-- The swatch opens the hidden native color input inside it. -->
     <button
       type="button"
       class="relative ml-2 h-4 w-4 shrink-0 rounded-sm border border-outline-gray-2 focus:outline-none"
@@ -16,7 +14,6 @@
       :title="__('Pick a color')"
       @click="disabled ? undefined : nativeInput?.click()"
     >
-      <!-- Hidden native color input anchored to the swatch -->
       <input
         ref="nativeInput"
         type="color"
@@ -25,10 +22,9 @@
         class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         tabindex="-1"
         @input="onNativePick"
-      >
+      />
     </button>
 
-    <!-- Text input for direct hex editing -->
     <input
       ref="textInput"
       type="text"
@@ -39,7 +35,7 @@
       class="w-full bg-transparent px-2 py-1 font-mono text-sm text-ink-gray-8 placeholder-ink-gray-3 focus:outline-none disabled:cursor-not-allowed border-none focus:ring-0 focus:border-none"
       @input="onTextInput"
       @blur="onTextBlur"
-    >
+    />
   </div>
 </template>
 
@@ -59,42 +55,46 @@ const emit = defineEmits<{
 const nativeInput = ref<HTMLInputElement | null>(null);
 const textInput = ref<HTMLInputElement | null>(null);
 
-// What the text box shows while the user is typing (may be a partial/invalid hex)
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+// The text box content, which may be a partial hex while typing.
 const textValue = ref(props.modelValue || "");
 
-// What the color swatch previews — prefers live textValue so it updates instantly while typing
+// Prefer the typed value so the swatch updates while typing.
 const displayValue = computed(() => {
-  if (/^#[0-9a-fA-F]{6}$/.test(textValue.value)) return textValue.value;
-  const v = props.modelValue || "";
-  return /^#[0-9a-fA-F]{6}$/.test(v) ? v : "#000000";
+  if (HEX_COLOR.test(textValue.value)) return textValue.value;
+  const modelColor = props.modelValue || "";
+  return HEX_COLOR.test(modelColor) ? modelColor : "#000000";
 });
 
-// Keep textValue in sync when modelValue changes externally
-watch(() => props.modelValue, (v) => {
-  if (document.activeElement !== textInput.value) {
-    textValue.value = v || "";
+// Follow external changes, but not while the user is typing in the box.
+watch(
+  () => props.modelValue,
+  (color) => {
+    if (document.activeElement !== textInput.value) {
+      textValue.value = color || "";
+    }
   }
-});
+);
 
-function onNativePick(e: Event) {
-  const val = (e.target as HTMLInputElement).value;
-  textValue.value = val;
-  emit("update:modelValue", val);
+function onNativePick(event: Event) {
+  const color = (event.target as HTMLInputElement).value;
+  textValue.value = color;
+  emit("update:modelValue", color);
 }
 
-function onTextInput(e: Event) {
-  let val = (e.target as HTMLInputElement).value;
-  // Prepend # if user types without it
-  if (val && !val.startsWith("#")) val = "#" + val;
-  textValue.value = val;
-  if (/^#[0-9a-fA-F]{6}$/.test(val)) {
-    emit("update:modelValue", val);
+function onTextInput(event: Event) {
+  let color = (event.target as HTMLInputElement).value;
+  if (color && !color.startsWith("#")) color = "#" + color;
+  textValue.value = color;
+  if (HEX_COLOR.test(color)) {
+    emit("update:modelValue", color);
   }
 }
 
+// An incomplete hex reverts to the last valid value.
 function onTextBlur() {
-  // On blur, if value is invalid reset to last valid modelValue
-  if (!/^#[0-9a-fA-F]{6}$/.test(textValue.value)) {
+  if (!HEX_COLOR.test(textValue.value)) {
     textValue.value = props.modelValue || "";
   }
 }

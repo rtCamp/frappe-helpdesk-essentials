@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/pages/ticket/MobileTicketAgent.vue: the AI triage panel (Details tab), Re Triage and the awaiting-triage banner. -->
+<!-- Overrides helpdesk desk/src/pages/ticket/MobileTicketAgent.vue: adds the AI triage panel to the Details tab, the Re Triage button and the awaiting-triage banner. -->
 <template>
   <div class="flex flex-col">
     <LayoutHeader v-if="ticket.doc?.name">
@@ -72,9 +72,9 @@
       </div>
       <!-- right side -->
       <div class="flex items-center gap-2">
-        <!-- Helpdesk Extended: Re Triage, hidden while the first triage is still running -->
+        <!-- Hidden while the first triage is still running. -->
         <Button
-          v-if="hdxPerms.ai_enabled && triage?.name && ticket.doc.status !== 'Closed' && !isAwaitingTriage"
+          v-if="hdxPerms.ai_enabled && triage?.status && ticket.doc.status !== 'Closed' && !isAwaitingTriage"
           :label="__('Re Triage')"
           @click="retriage()"
         >
@@ -88,7 +88,7 @@
         />
       </div>
     </header>
-    <!-- Helpdesk Extended: held until the first triage's deferred "created" triggers have run. -->
+    <!-- Shown until the first triage's deferred "created" triggers have run. -->
     <div
       v-if="ticket.doc?.name && isAwaitingTriage"
       class="flex items-center gap-2 border-b border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-400"
@@ -157,8 +157,7 @@
                   "
                   class="!border-0"
                 />
-                <!-- Helpdesk Extended: AI triage -->
-                <TicketTriageSection v-if="triage?.name" class="px-2" />
+                <TicketTriageSection v-if="triage?.status" class="px-2" />
               </div>
 
               <!-- Rest Activities -->
@@ -456,7 +455,7 @@ const ticketWithFields = computed(() => ({
 
 provide(TicketSymbol, ticket);
 
-// Helpdesk Extended: AI triage, fetched only while it is switched on.
+// Triage is fetched only while AI triage is enabled.
 const { perms: hdxPerms, init: initHdx } = useHdxPermissions();
 initHdx();
 const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(() =>

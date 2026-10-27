@@ -29,10 +29,19 @@
         >
           <template #tab-panel="{ tab }: { tab: any }">
             <div class="flex-1 overflow-y-auto px-5 pb-5">
-              <div v-if="tab.label === __('Detail')" class="mt-4 flex flex-col gap-4">
+              <div
+                v-if="tab.label === __('Detail')"
+                class="mt-4 flex flex-col gap-4"
+              >
                 <div class="flex items-center justify-end">
                   <div v-if="canWrite" class="flex items-center gap-2">
-                    <Button v-if="isDirty" :label="__('Discard')" variant="subtle" size="sm" @click="cancelEdit" />
+                    <Button
+                      v-if="isDirty"
+                      :label="__('Discard')"
+                      variant="subtle"
+                      size="sm"
+                      @click="cancelEdit"
+                    />
                     <Button
                       :label="__('Save')"
                       variant="solid"
@@ -43,7 +52,9 @@
                   </div>
                 </div>
 
-                <div class="border border-outline-gray-1 rounded-lg bg-surface-base">
+                <div
+                  class="border border-outline-gray-1 rounded-lg bg-surface-base"
+                >
                   <div class="p-4 grid grid-cols-2 gap-x-8 gap-y-5">
                     <div class="flex flex-col gap-1">
                       <FormControl
@@ -54,16 +65,21 @@
                         size="sm"
                         variant="subtle"
                         :disabled="true"
-                        @input="markDirty"
                       />
                       <template v-else>
-                        <span class="text-xs text-ink-gray-4">{{ __("Name") }}</span>
-                        <span class="text-sm font-medium text-ink-gray-8">{{ editData.name }}</span>
+                        <span class="text-xs text-ink-gray-4">{{
+                          __("Name")
+                        }}</span>
+                        <span class="text-sm font-medium text-ink-gray-8">{{
+                          editData.name
+                        }}</span>
                       </template>
                     </div>
 
                     <div class="flex flex-col gap-1">
-                      <span class="text-xs text-ink-gray-4">{{ __("Icon") }}</span>
+                      <span class="text-xs text-ink-gray-4">{{
+                        __("Icon")
+                      }}</span>
                       <IconPicker
                         v-if="canWrite"
                         v-slot="{ togglePopover }"
@@ -77,13 +93,18 @@
                           @click="togglePopover"
                         />
                       </IconPicker>
-                      <span v-else class="text-2xl">{{ editData.icon || "-" }}</span>
+                      <span v-else class="text-2xl">{{
+                        editData.icon || "-"
+                      }}</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div v-else-if="tab.label === __('Activity')" class="mt-4 flex flex-col gap-4">
+              <div
+                v-else-if="tab.label === __('Activity')"
+                class="mt-4 flex flex-col gap-4"
+              >
                 <h2 class="text-lg font-semibold text-ink-gray-8">
                   {{ __("Activity") }}
                 </h2>
@@ -91,10 +112,18 @@
                 <div v-if="history.loading" class="flex justify-center mt-10">
                   <LoadingIndicator :scale="5" />
                 </div>
-                <div v-else-if="!history.data?.length" class="text-ink-gray-4 text-center mt-10 text-sm">
+                <div
+                  v-else-if="!history.data?.length"
+                  class="text-ink-gray-4 text-center mt-10 text-sm"
+                >
                   {{ __("No activity found") }}
                 </div>
-                <div v-for="activity in history.data" v-else :key="activity.creation" class="px-2">
+                <div
+                  v-for="activity in history.data"
+                  v-else
+                  :key="activity.creation"
+                  class="px-2"
+                >
                   <HistoryBox :activity="activity" />
                 </div>
               </div>
@@ -106,7 +135,6 @@
       <DocSidebar
         doctype="HDX Triage Sentiment"
         :doc-name="sentiment.data.name"
-        :user-tags="sentiment.data._user_tags"
         :owner="sentiment.data.owner"
         :creation="sentiment.data.creation"
         :modified="sentiment.data.modified"
@@ -114,7 +142,10 @@
       />
     </div>
 
-    <div v-else-if="sentiment.loading" class="flex items-center justify-center h-full">
+    <div
+      v-else-if="sentiment.loading"
+      class="flex items-center justify-center h-full"
+    >
       <LoadingIndicator :scale="10" />
     </div>
   </div>
@@ -128,14 +159,25 @@ import DocSidebar from "@/components/DocSidebar.vue";
 import IconPicker from "@/components/EmojiPicker.vue";
 import GenericNavigation from "@/components/GenericNavigation.vue";
 import { __ } from "@/translation";
-import { Breadcrumbs, Button, call, createResource, FormControl, LoadingIndicator, Tabs, toast } from "frappe-ui";
+import {
+  Breadcrumbs,
+  Button,
+  call,
+  createResource,
+  FormControl,
+  LoadingIndicator,
+  Tabs,
+  toast,
+} from "frappe-ui";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { HDX_DOCTYPES } from "@/utils/hdxConstants";
 import { parseFrappeErrorMsg } from "@/utils/frappeError";
 
 const props = defineProps<{ sentimentId: string }>();
 const { perms } = useHdxPermissions();
-const canWrite = computed(() => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_SENTIMENT) ?? false);
+const canWrite = computed(
+  () => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_SENTIMENT) ?? false
+);
 const currentSentimentId = ref(decodeURIComponent(props.sentimentId));
 const tabIndex = ref(0);
 const isDirty = ref(false);
@@ -161,19 +203,35 @@ const sentiment = createResource({
 const history = createResource({
   url: "frappe_helpdesk_extended.common.api.get_doc_history",
   method: "GET",
-  params: { doctype: "HDX Triage Sentiment", docname: currentSentimentId.value },
+  params: {
+    doctype: "HDX Triage Sentiment",
+    docname: currentSentimentId.value,
+  },
   auto: true,
 });
 
-watch(() => props.sentimentId, (newId) => {
-  currentSentimentId.value = decodeURIComponent(newId);
-  sentiment.update({ params: { doctype: "HDX Triage Sentiment", name: currentSentimentId.value } });
-  sentiment.reload();
-  history.update({ params: { doctype: "HDX Triage Sentiment", docname: currentSentimentId.value } });
-  history.reload();
-  isDirty.value = false;
-  tabIndex.value = 0;
-});
+watch(
+  () => props.sentimentId,
+  (newId) => {
+    currentSentimentId.value = decodeURIComponent(newId);
+    sentiment.update({
+      params: {
+        doctype: "HDX Triage Sentiment",
+        name: currentSentimentId.value,
+      },
+    });
+    sentiment.reload();
+    history.update({
+      params: {
+        doctype: "HDX Triage Sentiment",
+        docname: currentSentimentId.value,
+      },
+    });
+    history.reload();
+    isDirty.value = false;
+    tabIndex.value = 0;
+  }
+);
 
 const tabs = computed(() => [
   { label: __("Detail"), name: "data" },

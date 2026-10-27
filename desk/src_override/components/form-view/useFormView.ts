@@ -1,8 +1,5 @@
-// New file (no stock equivalent): meta-driven form state.
-/**
- * Override: Composable providing shared form context via Vue provide/inject,
- * equivalent to React's FormContextProvider.
- */
+// New file (no stock equivalent): FormView context (doctype, docname, mutate
+// callback) shared with nested fields through provide/inject.
 
 import { inject, provide, ref, type InjectionKey, type Ref } from "vue";
 
@@ -21,15 +18,15 @@ export const provideFormView = () => {
   const doctype = ref("");
   const mutateData = ref<MutateFn | null>(null);
 
-  const ctx: FormViewContext = { docname, doctype, mutateData };
-  provide(FORM_VIEW_KEY, ctx);
-  return ctx;
+  const context: FormViewContext = { docname, doctype, mutateData };
+  provide(FORM_VIEW_KEY, context);
+  return context;
 };
 
 export const useFormView = (): FormViewContext => {
-  const ctx = inject(FORM_VIEW_KEY);
-  if (!ctx) {
+  const context = inject(FORM_VIEW_KEY);
+  if (!context) {
     throw new Error("useFormView must be used within a FormView component");
   }
-  return ctx;
+  return context;
 };

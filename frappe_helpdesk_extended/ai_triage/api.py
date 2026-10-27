@@ -5,64 +5,63 @@ from frappe import _
 
 from frappe_helpdesk_extended.ai_triage import settings
 from frappe_helpdesk_extended.ai_triage.gate import is_agent_freeze_active, validate_ticket_not_awaiting_triage
-from frappe_helpdesk_extended.ai_triage.triage import enqueue_triage, get_lock_seconds_remaining, triage_name_for
+from frappe_helpdesk_extended.ai_triage.triage import enqueue_triage, get_lock_seconds_remaining, mark_pending
 from frappe_helpdesk_extended.common import names
+from frappe_helpdesk_extended.common.permissions import is_agent
 
 
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
 def get_ticket_triage(ticket: str | int) -> dict | None:
-    """The ticket's triage row, with intent and sub-intent titles, the sentiment icon and the freeze state."""
+    """The ticket's AI fields under their short names, the last failed run's error and the freeze state.
+
+    Returns None before the first triage.
+    """
     if not ticket:
         frappe.throw(_("Ticket ID is required"))
     ticket = str(ticket)
     frappe.has_permission("HD Ticket", "read", ticket, throw=True)
-
-    triage_name = triage_name_for(ticket)
-    if not triage_name:
+    if not is_agent():
         return None
 
-    triage = frappe.get_doc(names.TICKET_TRIAGE, triage_name)
-    result = triage.as_dict()
-    result["intent_title"] = (
-        frappe.db.get_value(names.TRIAGE_INTENT, triage.intent, "title") if triage.intent else None
-    ) or triage.intent
-    result["sub_intent_title"] = (
-        frappe.db.get_value(names.TRIAGE_SUB_INTENT, triage.sub_intent, "title") if triage.sub_intent else None
-    ) or triage.sub_intent
-    result["sentiment_icon"] = (
-        frappe.db.get_value(names.TRIAGE_SENTIMENT, triage.sentiment, "icon") if triage.sentiment else ""
-    ) or ""
+    fields = names.TRIAGE_TICKET_FIELDS
+    row = frappe.db.get_value("HD Ticket", ticket, list(fields.values()), as_dict=True)
+    if not row or not row[names.TRIAGE_STATUS]:
+        return None
+    result = frappe._dict({key: row[fieldname] for key, fieldname in fields.items()})
+    result.ticket = ticket
+    result.error = (
+        frappe.db.get_value(names.TRIAGE_LOG, {"ticket": ticket}, "error", order_by="creation desc")
+        if result.status == "Failed"
+        else None
+    )
     frozen = is_agent_freeze_active(ticket)
-    result["awaiting_created_triggers"] = 1 if frozen else 0
-    # lets the frontend schedule its own unlock timer
-    result["freeze_seconds_remaining"] = get_lock_seconds_remaining(ticket) if frozen else None
+    result.awaiting_created_triggers = 1 if frozen else 0
+    # The frontend schedules its own unlock timer from this.
+    result.freeze_seconds_remaining = get_lock_seconds_remaining(ticket) if frozen else None
     return result
 
 
 @frappe.whitelist(methods=["POST"])
 def retriage_ticket(ticket: str | int) -> dict:
-    """Reset the ticket's triage to Pending and queue a new job."""
+    """Mark the ticket's triage Pending and queue a new job."""
     if not ticket:
         frappe.throw(_("Ticket ID is required"))
     ticket = str(ticket)
     frappe.has_permission("HD Ticket", "write", ticket, throw=True)
+    if not is_agent():
+        frappe.throw(_("Only agents can re-triage a ticket."), frappe.PermissionError)
     if not settings.is_enabled():
         frappe.throw(_("AI triage is switched off in HDX Settings."))
+    if frappe.db.get_value("HD Ticket", ticket, "status") == "Closed":
+        frappe.throw(_("Cannot triage a closed ticket. Please reopen the ticket before triaging."))
 
     # A first triage still in flight owns the held "created" pass; resetting under it would race for that pass.
     validate_ticket_not_awaiting_triage(
         ticket, message="AI triage is already running on this ticket. Please wait for it to finish."
     )
 
-    triage_name = triage_name_for(ticket)
-    if triage_name:
-        frappe.db.set_value(names.TICKET_TRIAGE, triage_name, {"status": "Pending", "error": ""})
-    else:
-        # The caller passed the ticket write check above; the triage row is system-owned bookkeeping.
-        frappe.get_doc({"doctype": names.TICKET_TRIAGE, "ticket": ticket, "status": "Pending"}).insert(
-            ignore_permissions=True
-        )
+    mark_pending(ticket)
     enqueue_triage(ticket)
     return {"status": "enqueued"}
 
@@ -72,7 +71,7 @@ def _options(doctype: str) -> list[dict]:
     if not frappe.has_permission(doctype, "read"):
         return []
     rows = frappe.get_all(doctype, {"enabled": 1}, ["name", "title"], order_by="title asc")
-    return [{"label": r.title or r.name, "value": r.name} for r in rows]
+    return [{"label": row.title or row.name, "value": row.name} for row in rows]
 
 
 # Called by stock UniInput/TicketField through `url_method`, which POSTs; both verbs stay accepted.

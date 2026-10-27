@@ -1,4 +1,4 @@
-"""HDX Ticket Triage: agents only, and a row is readable or writable when its ticket is."""
+"""HDX Triage Log: agents only, and a row is readable or writable when its ticket is."""
 
 from typing import Any
 

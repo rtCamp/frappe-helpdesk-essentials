@@ -76,8 +76,7 @@
           </div>
         </Section>
 
-        <!-- Helpdesk Extended: AI triage -->
-        <TicketTriageSection v-if="triage?.name" />
+        <TicketTriageSection v-if="triage?.status" />
 
         <!-- Ticket Info (custom fields) -->
         <div v-if="Boolean(customFields.length)">

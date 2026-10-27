@@ -1,5 +1,7 @@
 """Macros: preview and apply a macro's field changes and response on a ticket, one or in bulk."""
 
+import gc
+
 import frappe
 from frappe import _
 from frappe.desk.form.assign_to import _add as assign_add
@@ -15,32 +17,15 @@ from frappe_helpdesk_extended.rules.jinja import (
     safe_user_dict,
 )
 
-# =============================================================================
-# SPECIAL MACRO ACTIONS
-# =============================================================================
-# Macro actions include several built-in actions that do not correspond
-# to plain fields on the ticket form — things like assigning an agent, managing
-# tags, or adding a follower. HD Ticket has no native equivalents for these.
-#
-# To support them without changing the macro action schema (field + value),
-# we use underscore-prefixed sentinel values for field. When a macro is
-# applied, these sentinels are intercepted before the generic ticket.update()
-# call and routed to their own handlers.
-#
-# Current special actions:
-#   _assignee     — Replaces the ticket's current assignees with one or more users, through
-#                   Helpdesk's assignment (ToDo + _assign).
-#   _add_tags     — Appends tags to the ticket without removing existing ones.
-#   _remove_tags  — Removes specific tags from the ticket, leaving others intact.
-#   _set_tags     — Replaces ALL existing tags with the given set (destructive).
-#   _add_follower — Adds a user as a follower via Frappe's Document Follow system.
-#
-# To add a new special action:
-#   1. Add the sentinel name to SPECIAL_MACRO_FIELDS and SPECIAL_FIELD_LABELS below.
-#   2. Add a handler branch in apply_field_updates().
-#   3. Add validation in HDXMacro._validate_special_action() (hdx_macro.py).
-#   4. Add the option + value input in SPECIAL_MACRO_ACTION_OPTIONS (MacroView.vue).
-# =============================================================================
+# Macro actions that are not HD Ticket fields. They use underscore-prefixed names in the action's field and
+# are handled in apply_field_updates instead of ticket.update():
+#   _assignee      replaces the ticket's assignees through Helpdesk's assign_to (ToDo and _assign)
+#   _add_tags      adds tags, keeping the existing ones
+#   _remove_tags   removes the given tags
+#   _set_tags      replaces all tags with the given set
+#   _add_follower  adds a Document Follow for a user
+# A new one also needs validation in HDXMacro._validate_special_action (hdx_macro.py) and an option in
+# SPECIAL_MACRO_ACTION_OPTIONS (MacroView.vue).
 
 SPECIAL_MACRO_FIELDS = {"_assignee", "_add_tags", "_remove_tags", "_set_tags", "_add_follower"}
 
@@ -51,9 +36,6 @@ SPECIAL_FIELD_LABELS = {
     "_set_tags": "Set Tags",
     "_add_follower": "Add Follower",
 }
-
-# Fields outside HD Ticket (e.g. another app's per-ticket record) come from the `hdx_macro_fields`
-# registry: each entry owns a prefix, and an update to "<prefix><field>" is validated and applied by it.
 
 LOCKED_STATUS = "Closed"
 
@@ -68,17 +50,15 @@ def _ensure_ticket_not_closed(ticket: Document) -> None:
         frappe.throw(_("This ticket is closed and cannot be modified."), frappe.PermissionError)
 
 
-#: Sentinel standing for "whoever is applying this", resolved at apply time.
+# Stands for whoever applies the macro; resolved at apply time.
 ME_SENTINEL = "@me"
 
 
 def split_user_values(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
-    """Tokenize csv / list / json-list user values into an ordered unique list.
+    """Split a comma-separated, list or JSON-list user value into an ordered list without duplicates.
 
-    Raw tokens only: the ``@me`` sentinel is returned verbatim. Callers that
-    need concrete users go through ``parse_user_values``. At save time the
-    session user is the macro AUTHOR, not the applier, so validation keeps the
-    sentinel unresolved.
+    ``@me`` is kept as it is: at save time the session user is the macro's author, not whoever applies it.
+    ``parse_user_values`` resolves it.
     """
     if value is None:
         return []
@@ -103,60 +83,25 @@ def split_user_values(value: str | list[str] | tuple[str, ...] | None) -> list[s
     if not isinstance(raw_values, list | tuple):
         raw_values = [raw_values]
 
-    users = []
-    seen = set()
-    for user in raw_values:
-        normalized = str(user).strip()
-        if not normalized:
-            continue
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        users.append(normalized)
-    return users
+    stripped_values = (str(user).strip() for user in raw_values)
+    return list(dict.fromkeys(user for user in stripped_values if user))
 
 
 def parse_user_values(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
-    """Normalize user values from csv/list into an ordered unique list.
-
-    Resolves the ``@me`` sentinel against ``frappe.session.user`` -- correct at
-    apply time, wrong at authoring time (see ``split_user_values``).
-    """
-    users = []
-    seen = set()
-    for token in split_user_values(value):
-        normalized = frappe.session.user if token == ME_SENTINEL else token
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        users.append(normalized)
-    return users
+    """``split_user_values`` with ``@me`` resolved to the session user, for use at apply time."""
+    return list(
+        dict.fromkeys(frappe.session.user if token == ME_SENTINEL else token for token in split_user_values(value))
+    )
 
 
-def _registered_field(field_name: str) -> tuple[dict | None, str | None]:
-    """(registry entry, fieldname without prefix) for a field another app provides, or (None, None)."""
-    for entry in registry.macro_fields():
-        if field_name.startswith(entry["prefix"]):
-            return entry, field_name[len(entry["prefix"]) :]
-    return None, None
+def _validate_field_updates(field_updates: list[dict] | None) -> None:
+    """Check an agent's ``field_updates`` payload.
 
-
-def _validate_field_updates(field_updates: list[dict] | None) -> list[dict]:
-    """Validate, normalize, and dedupe a ``field_updates`` payload.
-
-    Enforces
-    ``SENSITIVE_MACRO_FIELDS`` (system-managed fields that no agent
-    action should ever set directly) and ``EXCLUDED_FIELDTYPES``
-    (non-value fieldtypes).
-
-    Normalization: field names are lowercased + stripped. When the same
-    field appears multiple times, the later entry wins so the draft
-    client can send the latest value without deduping on the client.
-
-    Returns the normalized list; an empty input yields ``[]``.
+    Each item needs ``field`` and ``value``; a field must be a special action or an HD Ticket field that is
+    neither in ``SENSITIVE_MACRO_FIELDS`` (system-managed) nor of an ``EXCLUDED_FIELDTYPES`` type.
     """
     if not field_updates:
-        return []
+        return
 
     if not isinstance(field_updates, list):
         frappe.throw(
@@ -170,9 +115,6 @@ def _validate_field_updates(field_updates: list[dict] | None) -> list[dict]:
     )
 
     ticket_meta = frappe.get_meta("HD Ticket")
-    normalized: list[dict] = []
-    seen_fields: set[str] = set()
-
     for idx, update in enumerate(field_updates):
         if not isinstance(update, dict) or "field" not in update or "value" not in update:
             frappe.throw(
@@ -186,16 +128,7 @@ def _validate_field_updates(field_updates: list[dict] | None) -> list[dict]:
             )
         field_name = update["field"].strip().lower()
 
-        entry, registered_field = _registered_field(field_name)
-        if entry:
-            if not registered_field or registered_field in (entry.get("read_only") or ()):
-                frappe.throw(
-                    _("{0} cannot be modified here (item {1}).").format(frappe.bold(field_name), idx),
-                    frappe.ValidationError,
-                )
-            if entry.get("validate"):
-                frappe.get_attr(entry["validate"])(registered_field, update["value"])
-        elif field_name not in SPECIAL_MACRO_FIELDS:
+        if field_name not in SPECIAL_MACRO_FIELDS:
             if not ticket_meta.has_field(field_name):
                 frappe.throw(
                     _("Field {0} does not exist on HD Ticket.").format(frappe.bold(update["field"])),
@@ -206,31 +139,26 @@ def _validate_field_updates(field_updates: list[dict] | None) -> list[dict]:
                     _("{0} is a system-managed field and cannot be modified here.").format(frappe.bold(field_name)),
                     frappe.ValidationError,
                 )
-            df = ticket_meta.get_field(field_name)
-            if df and df.fieldtype in EXCLUDED_FIELDTYPES:
+            docfield = ticket_meta.get_field(field_name)
+            if docfield and docfield.fieldtype in EXCLUDED_FIELDTYPES:
                 frappe.throw(
-                    _("{0} ({1}) cannot be edited.").format(frappe.bold(df.label or field_name), df.fieldtype),
+                    _("{0} ({1}) cannot be edited.").format(
+                        frappe.bold(docfield.label or field_name), docfield.fieldtype
+                    ),
                     frappe.ValidationError,
                 )
 
-        if field_name in seen_fields:
-            normalized = [n for n in normalized if n["field"] != field_name]
-        seen_fields.add(field_name)
-        normalized.append({"field": field_name, "value": update["value"]})
-
-    return normalized
-
 
 def _duplicate_macro_attachments(macro_name: str) -> list[Document]:
-    """Duplicate File docs attached to the macro so they can be moved to Communication/Comment."""
-    files = frappe.get_all(
+    """Private, unattached copies of the macro's files, for the reply or comment to take over."""
+    file_names = frappe.get_all(
         "File",
         filters={"attached_to_doctype": names.MACRO, "attached_to_name": macro_name},
-        fields=["name"],
+        pluck="name",
     )
     copies = []
-    for f in files:
-        new_file = frappe.copy_doc(frappe.get_doc("File", f.name), ignore_no_copy=False)
+    for file_name in file_names:
+        new_file = frappe.copy_doc(frappe.get_doc("File", file_name), ignore_no_copy=False)
         new_file.attached_to_doctype = None
         new_file.attached_to_name = None
         new_file.is_private = 1
@@ -240,38 +168,24 @@ def _duplicate_macro_attachments(macro_name: str) -> list[Document]:
     return copies
 
 
-def apply_field_updates(ticket: Document, field_updates: list[dict] | dict | None) -> list[str]:
-    """Apply a set of field updates (regular + special + registered) to an HD Ticket.
+def apply_field_updates(ticket: Document, field_updates: dict) -> list[str]:
+    """Apply field updates, regular and special, to an HD Ticket and return the field names.
 
-    1. Tags and followers write to the database directly.
-    2. Regular HD Ticket fields go through ``ticket.update()`` + ``ticket.save()`` so form hooks and
-       validations still fire.
-    3. The assignee (Helpdesk's assign_to) and registered fields go last, after the save.
-
-    Accepts either a list of ``{"field", "value"}`` dicts (the wire format) or a pre-merged dict.
-    Returns the list of field names that were written to.
+    Tags and followers are written to the database first. Regular fields then go through ``ticket.save()`` so
+    form hooks and validations run. The assignee goes last, through Helpdesk's assign_to.
     """
     from frappe_helpdesk_extended.rules.tags import add_tags, remove_tags, set_tags
 
     if not field_updates:
         return []
 
-    if isinstance(field_updates, list):
-        merged_updates = {}
-        for update in field_updates:
-            merged_updates[update["field"].strip().lower()] = update["value"]
-    else:
-        merged_updates = {k.strip().lower(): v for k, v in field_updates.items()}
+    merged_updates = {field.strip().lower(): value for field, value in field_updates.items()}
 
     regular_updates = {}
-    registered_updates: dict[str, tuple[dict, dict]] = {}
     special_actions = []
     assignees = None
     for field, value in merged_updates.items():
-        entry, registered_field = _registered_field(field)
-        if entry:
-            registered_updates.setdefault(entry["prefix"], (entry, {}))[1][registered_field] = value
-        elif field == "_assignee":
+        if field == "_assignee":
             # "@me" is whoever applies the macro.
             assignees = parse_user_values(value)
         elif field in SPECIAL_MACRO_FIELDS:
@@ -290,9 +204,7 @@ def apply_field_updates(ticket: Document, field_updates: list[dict] | dict | Non
         elif field == "_set_tags":
             set_tags("HD Ticket", ticket, value, _skip_triggers=skip_trigger_on_tags)
         elif field == "_add_follower":
-            # Use direct insert rather than follow_document() because that helper
-            # silently no-ops when the user hasn't enabled document_follow_notify
-            # in their profile — a macro action should always add the follower.
+            # Inserted directly: follow_document() does nothing for users without document_follow_notify.
             if not frappe.db.exists(
                 "Document Follow",
                 {"ref_doctype": "HD Ticket", "ref_docname": ticket.name, "user": value},
@@ -327,12 +239,9 @@ def apply_field_updates(ticket: Document, field_updates: list[dict] | dict | Non
                 ignore_permissions=True,
             )
 
-    for entry, updates in registered_updates.values():
-        frappe.get_attr(entry["apply"])(ticket, updates)
-
     from frappe_helpdesk_extended.rules.triggers import note_ticket_update
 
-    # Inside single_trigger_run: a write that starts no pass of its own (a tag removal) still gets the run
+    # Inside single_trigger_run, a write that starts no pass of its own (a tag removal) still gets the run.
     note_ticket_update(ticket.name)
     return list(merged_updates.keys())
 
@@ -348,7 +257,7 @@ def _apply_macro_to_ticket(
 
     _ensure_ticket_not_closed(ticket)
     registry.macro_before_apply(ticket, macro=macro, field_updates=field_updates, source=source)
-    # One trigger run after the field changes, assignee, tags and the response, instead of one at the first write
+    # One trigger run after the field changes, assignee, tags and response, instead of one at the first write.
     with single_trigger_run(ticket.name):
         _apply_macro_to_ticket_inner(macro, ticket, field_updates, response)
 
@@ -372,55 +281,46 @@ def _apply_macro_to_ticket_inner(
     if response is not None:
         final_response = response
     elif macro.has_response and macro.response:
-        current_user = frappe.session.user
-        requester_user = (
-            frappe.db.get_value("User", {"email": ticket.raised_by}, "name") if ticket.get("raised_by") else None
-        )
-        template_ctx = {
-            # See safe_ticket_dict — strips SLA/feedback/merge/computed
-            # fields so they cannot be rendered into outgoing content.
-            "ticket": safe_ticket_dict(ticket),
-            "current_user": safe_user_dict(current_user) if current_user and current_user != "Guest" else {},
-            "customer": frappe.get_cached_doc("HD Customer", ticket.customer).as_dict()
-            if ticket.get("customer")
-            else {},
-            "requester": safe_user_dict(requester_user),
-        }
-        final_response = restricted_render_template(
-            macro.response,
-            template_ctx,
-        )
+        final_response = restricted_render_template(macro.response, _response_context(ticket, ticket))
     else:
         final_response = None
 
     if final_response and strip_html_tags(final_response).strip():
         attachment_copies = _duplicate_macro_attachments(macro.name)
         if (macro.response_type or "Communication") == "Comment":
-            # new_comment expects list of dicts with file_url
+            # new_comment takes file URLs, reply_via_agent takes File names.
             ticket.new_comment(
                 final_response,
-                attachments=[{"file_url": f.file_url} for f in attachment_copies],
+                attachments=[{"file_url": file_copy.file_url} for file_copy in attachment_copies],
             )
         else:
-            # reply_via_agent expects list of File doc names
             ticket.reply_via_agent(
                 final_response,
-                attachments=[f.name for f in attachment_copies],
+                attachments=[file_copy.name for file_copy in attachment_copies],
             )
+
+
+def _response_context(ticket: Document, ticket_data: Document | dict) -> dict:
+    """The template context for a macro's response; ``ticket_data`` is the ticket as the response sees it."""
+    current_user = frappe.session.user
+    requester_user = (
+        frappe.db.get_value("User", {"email": ticket.raised_by}, "name") if ticket.get("raised_by") else None
+    )
+    return {
+        "ticket": safe_ticket_dict(ticket_data),
+        "current_user": safe_user_dict(current_user) if current_user and current_user != "Guest" else {},
+        "customer": frappe.get_cached_doc("HD Customer", ticket.customer).as_dict() if ticket.get("customer") else {},
+        "requester": safe_user_dict(requester_user),
+    }
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def preview_macro(macro_name: str, ticket_id: str | int) -> dict:
-    """Return a preview of the changes a macro will apply to a ticket.
+    """The changes a macro would make to a ticket, for the agent to review and edit before applying.
 
-    Returns field updates with current and new values (plus field metadata for
-    rendering the right input widget), and the rendered response string so the
-    agent can review and modify before applying.
-
-    Args:
-        macro_name: Name of the HDX Macro document.
-        ticket_id: Name of the HD Ticket document.
+    Each field update carries its current and new value and the field metadata the input widget needs; the
+    response is rendered as apply_macro would render it.
     """
     if not is_agent():
         frappe.throw(_("Only agents can preview macros."), frappe.PermissionError)
@@ -436,21 +336,7 @@ def preview_macro(macro_name: str, ticket_id: str | int) -> dict:
     field_updates = []
     for action in macro.actions:
         field_name = action.field.strip().lower()
-        entry, registered_field = _registered_field(field_name)
-
-        if entry:
-            current = entry.get("current_value")
-            field_updates.append(
-                {
-                    "field": field_name,
-                    "label": registered_field,
-                    "fieldtype": "Data",
-                    "options": None,
-                    "current_value": frappe.get_attr(current)(ticket, registered_field) if current else None,
-                    "new_value": action.value,
-                }
-            )
-        elif field_name in SPECIAL_MACRO_FIELDS:
+        if field_name in SPECIAL_MACRO_FIELDS:
             if field_name in ("_add_tags", "_remove_tags", "_set_tags"):
                 current_value = frappe.db.get_value("HD Ticket", ticket_id, "_user_tags") or ""
             elif field_name == "_assignee":
@@ -481,35 +367,16 @@ def preview_macro(macro_name: str, ticket_id: str | int) -> dict:
                 }
             )
 
-    # Simulate the ticket state after field updates so the preview response
-    # matches what apply_macro will actually render and send.
+    # The response renders against the ticket as it would be after the field updates, as in apply_macro.
     simulated_ticket = ticket.as_dict()
     for action in macro.actions:
         field_name = action.field.strip().lower()
-        if field_name not in SPECIAL_MACRO_FIELDS and not _registered_field(field_name)[0]:
+        if field_name not in SPECIAL_MACRO_FIELDS:
             simulated_ticket[field_name] = action.value
 
     response = None
     if macro.has_response and macro.response:
-        current_user = frappe.session.user
-        requester_user = (
-            frappe.db.get_value("User", {"email": ticket.raised_by}, "name") if ticket.get("raised_by") else None
-        )
-        preview_ctx = {
-            # Must match apply_macro's production context — strip
-            # sensitive fields here too so the preview's rendered output
-            # reflects what the agent will actually send.
-            "ticket": safe_ticket_dict(simulated_ticket),
-            "current_user": safe_user_dict(current_user) if current_user and current_user != "Guest" else {},
-            "customer": frappe.get_cached_doc("HD Customer", ticket.customer).as_dict()
-            if ticket.get("customer")
-            else {},
-            "requester": safe_user_dict(requester_user),
-        }
-        response = restricted_render_template(
-            macro.response,
-            preview_ctx,
-        )
+        response = restricted_render_template(macro.response, _response_context(ticket, simulated_ticket))
 
     macro_attachments = frappe.get_all(
         "File",
@@ -532,19 +399,10 @@ def apply_macro(
     field_updates: str | list[dict] | None = None,
     response: str | None = None,
 ) -> None:
-    """Apply a macro to a ticket, with optional agent overrides.
+    """Apply a macro to a ticket, with the agent's overrides.
 
-    The macro's actions and response are used as the base. Any field_updates
-    provided by the agent override the macro's values for those fields. If
-    response is provided, it overrides the macro's rendered response.
-
-    Args:
-        macro_name: Name of the HDX Macro document.
-        ticket_id: Name of the HD Ticket document.
-        field_updates: Optional list of {"field": "...", "value": "..."} dicts
-            that override the macro's field actions.
-        response: Optional response string that overrides the macro's rendered
-            response. Pass an empty string to suppress sending a response.
+    ``field_updates`` (``[{"field", "value"}]``) override the macro's actions for those fields; ``response``
+    replaces its rendered response, and an empty string sends none.
     """
     if not is_agent():
         frappe.throw(_("Only agents can apply macros."), frappe.PermissionError)
@@ -560,7 +418,6 @@ def apply_macro(
 
     ticket = frappe.get_doc("HD Ticket", str(ticket_id))
     ticket.check_permission("write")
-    _ensure_ticket_not_closed(ticket)
 
     _apply_macro_to_ticket(
         macro=macro,
@@ -612,7 +469,7 @@ def submit_ticket_changes(
     with single_trigger_run(ticket.name):
         if macro or field_updates:
             updated = apply_field_updates(ticket, merged_macro_updates(macro, field_updates))
-            # The save moved the ticket on; the message goes out from the saved state
+            # The message goes out from the saved ticket.
             ticket = frappe.get_doc("HD Ticket", ticket.name)
         if reply:
             ticket.reply_via_agent(
@@ -643,7 +500,7 @@ BULK_MACRO_CHUNK_SIZE = 100
 
 @frappe.whitelist(methods=["POST"])
 def apply_macro_bulk(macro_name: str, ticket_ids: str | list[str | int], bulk_id: str | None = None) -> dict:
-    """Enqueue bulk macro application as background jobs and return immediately."""
+    """Queue the macro for the tickets as background jobs of BULK_MACRO_CHUNK_SIZE tickets each."""
     if not is_agent():
         frappe.throw(_("Only agents can apply macros."), frappe.PermissionError)
 
@@ -685,7 +542,7 @@ def apply_macro_bulk(macro_name: str, ticket_ids: str | list[str | int], bulk_id
     macro.check_permission("read")
     _ensure_macro_enabled(macro)
 
-    chunks = [list(c) for c in frappe.utils.create_batch(normalized_ticket_ids, BULK_MACRO_CHUNK_SIZE)]
+    chunks = [list(chunk) for chunk in frappe.utils.create_batch(normalized_ticket_ids, BULK_MACRO_CHUNK_SIZE)]
     frappe.db.commit()  # nosemgrep
 
     bulk_id = bulk_id or frappe.generate_hash(length=12)
@@ -715,7 +572,7 @@ def _process_macro_chunk(
     user: str | None = None,
     bulk_id: str | None = None,
 ) -> None:
-    """Background job: apply macro to a chunk of tickets."""
+    """Background job: apply the macro to each ticket, then tell the user how many failed."""
     if user:
         frappe.set_user(user)  # nosemgrep: frappe-semgrep.rules.security.frappe-setuser
 
@@ -744,7 +601,7 @@ def _process_macro_chunk(
 
         frappe.db.commit()  # nosemgrep
     except Exception:
-        # chunk-level failure, e.g. macro fetch — mark the whole chunk failed
+        # A failure outside the per-ticket loop, such as loading the macro, fails the whole chunk.
         frappe.log_error(
             title=f"Bulk macro chunk failed for {macro_name}",
             message=frappe.get_traceback(),
@@ -767,22 +624,15 @@ def _process_macro_chunk(
             after_commit=True,
         )
 
-    import gc
-
     gc.collect()
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def get_macro_actions(macro_name: str) -> dict:
-    """Return field actions for a macro without requiring an existing ticket.
+    """A macro's actions for the new-ticket form, where there is no ticket yet.
 
-    Used when applying a macro on the new-ticket form where no ticket ID
-    exists yet. Only returns non-special field actions (those that map
-    directly to HD Ticket fields).
-
-    Args:
-        macro_name: Name of the HDX Macro document.
+    Only the assignee and actions on HD Ticket fields are returned; the other special actions are left out.
     """
     if not is_agent():
         frappe.throw(_("Only agents can use macros."), frappe.PermissionError)
@@ -807,7 +657,7 @@ def get_macro_actions(macro_name: str) -> dict:
                 }
             )
             continue
-        if field_name in SPECIAL_MACRO_FIELDS or _registered_field(field_name)[0]:
+        if field_name in SPECIAL_MACRO_FIELDS:
             continue
 
         meta_field = ticket_meta.get_field(field_name)

@@ -1,4 +1,5 @@
-<!-- New file (no stock equivalent): Jinja variable picker. -->
+<!-- New file (no stock equivalent): floating list of Jinja variables grouped by
+     source, positioned at a caret and flipped above it near the viewport bottom. -->
 <template>
   <Teleport to="body">
     <div
@@ -16,16 +17,25 @@
           {{ group }}
         </div>
         <button
-          v-for="(item, i) in groupedItems[group]"
+          v-for="(item, indexInGroup) in groupedItems[group]"
           :key="item.value"
           class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors"
-          :class="flatIndex(group, i) === selectedIndex ? 'bg-surface-gray-2 text-ink-gray-9' : 'text-ink-gray-8 hover:bg-surface-gray-1'"
+          :class="
+            flatIndex(group, indexInGroup) === selectedIndex
+              ? 'bg-surface-gray-2 text-ink-gray-9'
+              : 'text-ink-gray-8 hover:bg-surface-gray-1'
+          "
           @click="$emit('select', item)"
-          @mouseover="$emit('hover', flatIndex(group, i))"
+          @mouseover="$emit('hover', flatIndex(group, indexInGroup))"
         >
           <span class="flex flex-col items-start min-w-0">
-            <span class="truncate w-full text-ink-gray-9">{{ item.label }}</span>
-            <span class="font-mono text-[11px] text-ink-gray-4 truncate w-full">{{ item.value }}</span>
+            <span class="truncate w-full text-ink-gray-9">{{
+              item.label
+            }}</span>
+            <span
+              class="font-mono text-[11px] text-ink-gray-4 truncate w-full"
+              >{{ item.value }}</span
+            >
           </span>
         </button>
       </template>
@@ -55,17 +65,26 @@ const style = computed(() => {
   const GAP = 4;
   const MAX_HEIGHT = 288;
   const MAX_WIDTH = 320;
-  const { innerWidth: vw, innerHeight: vh } = window;
+  const { innerWidth: viewportWidth, innerHeight: viewportHeight } = window;
   const { top, left: anchorLeft, bottom } = props.anchorRect;
 
-  const spaceBelow = vh - bottom - GAP;
+  const spaceBelow = viewportHeight - bottom - GAP;
   const spaceAbove = top - GAP;
-  const flipUp = spaceBelow < Math.min(MAX_HEIGHT, 160) && spaceAbove > spaceBelow;
-  const left = Math.min(anchorLeft, vw - MAX_WIDTH - 8);
+  const flipUp =
+    spaceBelow < Math.min(MAX_HEIGHT, 160) && spaceAbove > spaceBelow;
+  const left = Math.min(anchorLeft, viewportWidth - MAX_WIDTH - 8);
 
   return flipUp
-    ? { bottom: `${vh - top + GAP}px`, left: `${left}px`, maxHeight: `${Math.min(spaceAbove, MAX_HEIGHT)}px` }
-    : { top: `${bottom + GAP}px`, left: `${left}px`, maxHeight: `${Math.min(spaceBelow, MAX_HEIGHT)}px` };
+    ? {
+        bottom: `${viewportHeight - top + GAP}px`,
+        left: `${left}px`,
+        maxHeight: `${Math.min(spaceAbove, MAX_HEIGHT)}px`,
+      }
+    : {
+        top: `${bottom + GAP}px`,
+        left: `${left}px`,
+        maxHeight: `${Math.min(spaceBelow, MAX_HEIGHT)}px`,
+      };
 });
 
 const groups = computed(() => {
@@ -84,12 +103,13 @@ const groupedItems = computed(() => {
   return map;
 });
 
-function flatIndex(group: string, i: number): number {
+// Index across all groups in display order, the order selectedIndex counts in.
+function flatIndex(group: string, indexInGroup: number): number {
   let offset = 0;
-  for (const g of groups.value) {
-    if (g === group) return offset + i;
-    offset += groupedItems.value[g].length;
+  for (const name of groups.value) {
+    if (name === group) return offset + indexInGroup;
+    offset += groupedItems.value[name].length;
   }
-  return i;
+  return indexInGroup;
 }
 </script>

@@ -1,6 +1,6 @@
-// New file (no stock equivalent): fields offered to trigger conditions, per category.
+// New file (no stock equivalent): fields offered to trigger conditions: virtual
+// ticket fields, HD Ticket fields and HD Customer fields.
 import { createResource } from "frappe-ui";
-import { getMeta } from "@/stores/meta";
 
 const VIRTUAL_TICKET_FIELDS = [
   {
@@ -50,9 +50,22 @@ const VIRTUAL_TICKET_FIELDS = [
   },
 ];
 
+const SYSTEM_FIELDS = new Set([
+  "name",
+  "creation",
+  "modified",
+  "modified_by",
+  "owner",
+  "docstatus",
+  "idx",
+  "parent",
+  "parentfield",
+  "parenttype",
+]);
+
 const EXCLUDED_FIELDS = new Set([
   "_assign",
-  // Auto-managed by trigger/automation status-change logic; not directly settable.
+  // Maintained by the rule engine on status changes.
   "hdx_solved_on",
   "hdx_direct_closed_on",
 ]);
@@ -64,12 +77,13 @@ export const triggerFilterableFields = createResource({
     ignore_team_restrictions: true,
   },
   transform: (data) => {
-    const SYSTEM_FIELDS = new Set([
-      "name", "creation", "modified", "modified_by", "owner",
-      "docstatus", "idx", "parent", "parentfield", "parenttype",
-    ]);
     const real = data
-      .filter((field) => !field.fieldname.startsWith("_") && !SYSTEM_FIELDS.has(field.fieldname) && !EXCLUDED_FIELDS.has(field.fieldname))
+      .filter(
+        (field) =>
+          !field.fieldname.startsWith("_") &&
+          !SYSTEM_FIELDS.has(field.fieldname) &&
+          !EXCLUDED_FIELDS.has(field.fieldname)
+      )
       .map((field) => ({
         label: field.label,
         value: field.fieldname,
@@ -80,60 +94,20 @@ export const triggerFilterableFields = createResource({
   },
 });
 
-const CUSTOMER_SYSTEM_FIELDS = new Set([
-  "name", "creation", "modified", "modified_by", "owner",
-  "docstatus", "idx", "parent", "parentfield", "parenttype",
-]);
-
-/** Fields for the Requester (HD Customer) category. */
+// Fields for the Requester (HD Customer) category.
 export const customerFilterableFields = createResource({
   url: "helpdesk.api.doc.get_filterable_fields",
   params: { doctype: "HD Customer", ignore_team_restrictions: true },
   transform: (data) =>
     data
-      .filter((f) => !f.fieldname.startsWith("_") && !CUSTOMER_SYSTEM_FIELDS.has(f.fieldname))
-      .map((f) => ({ label: f.label, value: f.fieldname, ...f })),
-});
-
-/** Fields excluded from the AI Triage category (API Metadata and Debug sections). */
-const AI_TRIAGE_EXCLUDED_FIELDS = new Set([
-  "ticket",       // FK back to ticket
-  "model",        // API Metadata
-  "triaged_at",
-  "tokens_in",
-  "tokens_out",
-  "raw_response", // Debug
-  "error",
-]);
-
-const LAYOUT_FIELDTYPES = new Set([
-  "Section Break", "Column Break", "Tab Break",
-  "HTML", "Heading", "Button", "Fold",
-]);
-
-// Calling getMeta at module level triggers the fetch and caches it via frappe.desk.form.load.getdoctype.
-const { getFields: _getAITriageFields } = getMeta("HDX Ticket Triage");
-
-/**
- * Fields for the AI Triage (HDX Ticket Triage) category.
- * Backed by the meta store — no extra API call needed.
- * Exposes a `.data` getter so it is drop-in compatible with the createResource resources.
- */
-export const aiTriageFilterableFields = {
-  get data() {
-    return _getAITriageFields()
       .filter(
-        (f) =>
-          !LAYOUT_FIELDTYPES.has(f.fieldtype) &&
-          !f.fieldname.startsWith("_") &&
-          !AI_TRIAGE_EXCLUDED_FIELDS.has(f.fieldname)
+        (field) =>
+          !field.fieldname.startsWith("_") &&
+          !SYSTEM_FIELDS.has(field.fieldname)
       )
-      .map((f) => ({
-        label: f.label,
-        value: f.fieldname,
-        fieldname: f.fieldname,
-        fieldtype: f.fieldtype,
-        options: f.options ?? "",
-      }));
-  },
-};
+      .map((field) => ({
+        label: field.label,
+        value: field.fieldname,
+        ...field,
+      })),
+});

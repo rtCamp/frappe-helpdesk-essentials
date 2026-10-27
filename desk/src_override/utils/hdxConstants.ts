@@ -2,14 +2,9 @@
 
 export const HDX_DOCTYPES = {
   SETTINGS: "HDX Settings",
-  TICKET_TRIAGE: "HDX Ticket Triage",
   TRIAGE_INTENT: "HDX Triage Intent",
   TRIAGE_SUB_INTENT: "HDX Triage Sub Intent",
   TRIAGE_SENTIMENT: "HDX Triage Sentiment",
-  TRIGGER: "HDX Trigger",
-  TRIGGER_CATEGORY: "HDX Trigger Category",
-  AUTOMATION: "HDX Automation",
-  MACRO: "HDX Macro",
 };
 
 export const noMediaTextEditorMenuButtons = [

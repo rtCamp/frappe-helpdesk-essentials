@@ -1,12 +1,28 @@
-<!-- New file (no stock equivalent): the ticket sidebar's AI triage panel. Edits save straight to the ticket's
-     HDX Ticket Triage row (no draft); system fields stay out, as in the macro and rule field lists. -->
+<!-- New file (no stock equivalent): AI triage panel in the ticket sidebar. It
+     edits the ticket's hdx_* triage fields. Edits save straight to the ticket,
+     which runs its "updated" triggers. A running or failed triage shows as a
+     badge, with the error as the tooltip. -->
 <template>
-  <Section v-if="triage?.name" :collapsible="true" :opened="false">
+  <Section v-if="triage?.status" :collapsible="true" :opened="false">
     <template #header="{ opened, toggle }">
       <div class="flex gap-2.5 items-center py-[13px] justify-between">
-        <Tooltip text="Manage triage for this ticket">
-          <span class="text-ink-gray-8 font-medium text-base cursor-pointer select-none" @click="toggle"> Triage </span>
-        </Tooltip>
+        <div class="flex items-center gap-2">
+          <Tooltip text="Manage triage for this ticket">
+            <span
+              class="text-ink-gray-8 font-medium text-base cursor-pointer select-none"
+              @click="toggle"
+            >
+              Triage
+            </span>
+          </Tooltip>
+          <Tooltip v-if="statusBadge" :text="statusBadge.tooltip">
+            <Badge
+              :label="statusBadge.label"
+              :theme="statusBadge.theme"
+              variant="subtle"
+            />
+          </Tooltip>
+        </div>
         <LucideChevronDown
           class="size-4 text-ink-gray-6 cursor-pointer"
           :class="{ 'rotate-180': opened }"
@@ -14,15 +30,16 @@
         />
       </div>
     </template>
-    <!-- Rendered through TicketField so triage rows carry the same horizontal FieldLabel + flat control
-         styling as the Overview and More Details sections. -->
+    <!-- TicketField gives these the same look as the other sidebar fields. -->
     <div class="space-y-2.5 pb-4 pt-0.5">
       <template v-for="field in triageFields" :key="field.fieldname">
         <TicketField
           v-if="field.visible"
           :field="field"
           :value="field.value"
-          @change="({ fieldname, value }) => handleFieldUpdate(fieldname, value)"
+          @change="
+            ({ fieldname, value }) => handleFieldUpdate(fieldname, value)
+          "
         />
       </template>
     </div>
@@ -33,82 +50,102 @@
 import { HDXTicketTriageSymbol, HDXTriageReloadSymbol } from "@/hdx-types";
 import { parseField } from "@/composables/formCustomisation";
 import { getMeta } from "@/stores/meta";
-import { call, toast, Tooltip } from "frappe-ui";
+import { Badge, call, toast, Tooltip } from "frappe-ui";
 import { computed, inject, type Ref } from "vue";
 import Section from "@/components/Section.vue";
 import TicketField from "../TicketField.vue";
 import { TicketSymbol } from "@/types";
 import { parseFrappeErrorMsg } from "@/utils/frappeError";
-import { HDX_DOCTYPES } from "@/utils/hdxConstants";
 import { __ } from "@/translation";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 
 const triage = inject(HDXTicketTriageSymbol);
 const reloadTriage = inject(HDXTriageReloadSymbol, () => {});
 const ticket = inject(TicketSymbol);
-const isTicketAwaitingTriage = inject<Ref<boolean>>("isTicketAwaitingTriage", computed(() => false));
+const isTicketAwaitingTriage = inject<Ref<boolean>>(
+  "isTicketAwaitingTriage",
+  computed(() => false)
+);
 
 // Locked while the ticket is closed or still waiting for its first triage.
 const disabled = computed(
   () => ticket?.value?.doc?.status === "Closed" || isTicketAwaitingTriage.value
 );
 
-// Mirrors READ_ONLY_FIELDS in frappe_helpdesk_extended/ai_triage/fields.py.
-const EXCLUDED_FIELDS = new Set([
-  "ticket",
-  "status",
-  "model",
-  "triaged_at",
-  "tokens_in",
-  "tokens_out",
-  "raw_response",
-  "error",
-  "confidence_intent",
-  "confidence_sentiment",
-  "confidence_language",
-]);
+// A completed triage shows no badge.
+const statusBadge = computed(() => {
+  if (triage?.value?.status === "Pending") {
+    return {
+      label: __("Running"),
+      theme: "gray",
+      tooltip: __("AI triage is running"),
+    };
+  }
+  if (triage?.value?.status === "Failed") {
+    return {
+      label: __("Failed"),
+      theme: "red",
+      tooltip: triage.value.error || __("AI triage failed"),
+    };
+  }
+  return null;
+});
 
-const LAYOUT_FIELDTYPES = new Set(["Section Break", "Column Break", "Tab Break", "HTML", "Fold", "Heading"]);
-
-// Intents and sub-intents may be named by an explicit key; pick and show them by title.
-const TITLED_OPTIONS: Record<string, string> = {
-  intent: "frappe_helpdesk_extended.ai_triage.api.get_intent_options",
-  sub_intent: "frappe_helpdesk_extended.ai_triage.api.get_sub_intent_options",
+// Ticket fields agents may edit, mapped to their key in get_ticket_triage's
+// data. Status and confidences are written only by the triage job.
+const EDITABLE_FIELDS: Record<string, string> = {
+  hdx_intent: "intent",
+  hdx_sub_intent: "sub_intent",
+  hdx_sentiment: "sentiment",
+  hdx_language: "language",
+  hdx_ai_priority: "priority",
+  hdx_ai_summary: "summary",
 };
 
-const { getFields: getTriageFields } = getMeta(HDX_DOCTYPES.TICKET_TRIAGE);
+// Intent and sub-intent names may be import keys, so options come from these
+// methods to pick and show them by title.
+const TITLED_OPTIONS: Record<string, string> = {
+  hdx_intent: "frappe_helpdesk_extended.ai_triage.api.get_intent_options",
+  hdx_sub_intent:
+    "frappe_helpdesk_extended.ai_triage.api.get_sub_intent_options",
+};
+
+const { getFields: getTicketFields } = getMeta("HD Ticket");
 
 const triageFields = computed(() => {
-  const fieldsMeta = getTriageFields();
+  const fieldsMeta = getTicketFields();
   if (!fieldsMeta || fieldsMeta.length === 0) return [];
 
   return fieldsMeta
-    .filter((f) => !LAYOUT_FIELDTYPES.has(f.fieldtype) && !EXCLUDED_FIELDS.has(f.fieldname))
-    .map((f) => {
-      const parsed = parseField(f, triage?.value ?? {});
+    .filter((field) => field.fieldname in EDITABLE_FIELDS)
+    .map((field) => {
+      const parsed = parseField(field, ticket?.value?.doc ?? {});
+      // Inside the Triage panel, "AI Intent" reads as "Intent".
+      const label = (parsed?.label || field.fieldname).replace(/^AI /, "");
       return {
-        label: parsed?.label || f.fieldname,
-        value: triage?.value?.[f.fieldname] ?? null,
+        label,
+        value: triage?.value?.[EDITABLE_FIELDS[field.fieldname]] ?? null,
         fieldtype: parsed?.fieldtype,
         doctype: parsed?.options || "",
         options: parsed?.options || "",
-        placeholder: `Enter ${parsed?.label || f.fieldname}`,
-        readonly: Boolean(parsed?.read_only),
-        disabled: Boolean(parsed?.read_only) || disabled.value,
-        url_method: TITLED_OPTIONS[f.fieldname] || "",
-        fieldname: f.fieldname,
+        placeholder: `Enter ${label}`,
+        readonly: false,
+        disabled: disabled.value,
+        url_method: TITLED_OPTIONS[field.fieldname] || "",
+        fieldname: field.fieldname,
         required: false,
-        visible: parsed?.display_via_depends_on && !parsed?.hidden,
+        visible: true,
       };
     });
 });
 
 async function handleFieldUpdate(fieldname: string, value: unknown) {
-  if (disabled.value || !triage?.value?.name) return;
+  const ticketId = ticket?.value?.doc?.name;
+  if (disabled.value || !ticketId) return;
   try {
     await call("frappe.client.set_value", {
-      doctype: HDX_DOCTYPES.TICKET_TRIAGE,
-      name: triage.value.name,
+      doctype: "HD Ticket",
+      name: ticketId,
       fieldname,
       value,
     });

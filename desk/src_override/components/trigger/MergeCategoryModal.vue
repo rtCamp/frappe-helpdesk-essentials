@@ -22,7 +22,13 @@
       />
     </template>
     <template #actions>
-      <Button class="w-full" variant="solid" :label="__('Merge')" :loading="mergeCategoryResource.loading" @click="handleMerge" />
+      <Button
+        class="w-full"
+        variant="solid"
+        :label="__('Merge')"
+        :loading="mergeCategoryResource.loading"
+        @click="handleMerge"
+      />
     </template>
   </Dialog>
 </template>
@@ -49,7 +55,9 @@ const mergeCategoryResource = createResource({
     emit("success");
   },
   onError(err: { messages?: string[]; message?: string }) {
-    toast.error(err?.messages?.[0] || err?.message || __("Failed to merge category"));
+    toast.error(
+      err?.messages?.[0] || err?.message || __("Failed to merge category")
+    );
   },
 });
 
@@ -58,6 +66,9 @@ function handleMerge() {
     toast.error(__("Please select a category"));
     return;
   }
-  mergeCategoryResource.submit({ source: props.categoryId, target: toCategory.value });
+  mergeCategoryResource.submit({
+    source: props.categoryId,
+    target: toCategory.value,
+  });
 }
 </script>

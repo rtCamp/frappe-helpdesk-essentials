@@ -20,7 +20,10 @@
       </template>
     </LayoutHeader>
 
-    <div v-if="docWithMeta.data || docWithMeta.loading" class="flex flex-1 overflow-hidden">
+    <div
+      v-if="docWithMeta.data || docWithMeta.loading"
+      class="flex flex-1 overflow-hidden"
+    >
       <div class="flex-1 overflow-hidden">
         <Tabs
           v-model="tabIndex"
@@ -29,8 +32,10 @@
         >
           <template #tab-panel="{ tab }: { tab: any }">
             <div class="flex-1 overflow-y-auto px-5 pb-5">
-              <!-- Data tab -->
-              <div v-if="tab.label === __('Detail')" class="mt-4 flex flex-col gap-4">
+              <div
+                v-if="tab.label === __('Detail')"
+                class="mt-4 flex flex-col gap-4"
+              >
                 <div class="flex items-center justify-end">
                   <div v-if="canWrite" class="flex items-center gap-2">
                     <Button
@@ -50,7 +55,10 @@
                   </div>
                 </div>
 
-                <div v-if="docWithMeta.loading" class="flex justify-center mt-10">
+                <div
+                  v-if="docWithMeta.loading"
+                  class="flex justify-center mt-10"
+                >
                   <LoadingIndicator :scale="5" />
                 </div>
                 <div v-else-if="formViewTabs">
@@ -68,8 +76,10 @@
                 </div>
               </div>
 
-              <!-- Activity tab -->
-              <div v-else-if="tab.label === __('Activity')" class="mt-4 flex flex-col gap-4">
+              <div
+                v-else-if="tab.label === __('Activity')"
+                class="mt-4 flex flex-col gap-4"
+              >
                 <h2 class="text-lg font-semibold text-ink-gray-8">
                   {{ __("Activity") }}
                 </h2>
@@ -77,10 +87,18 @@
                 <div v-if="history.loading" class="flex justify-center mt-10">
                   <LoadingIndicator :scale="5" />
                 </div>
-                <div v-else-if="!history.data?.length" class="text-ink-gray-4 text-center mt-10 text-sm">
+                <div
+                  v-else-if="!history.data?.length"
+                  class="text-ink-gray-4 text-center mt-10 text-sm"
+                >
                   {{ __("No activity found") }}
                 </div>
-                <div v-for="activity in history.data" v-else :key="activity.creation" class="px-2">
+                <div
+                  v-for="activity in history.data"
+                  v-else
+                  :key="activity.creation"
+                  class="px-2"
+                >
                   <HistoryBox :activity="activity" />
                 </div>
               </div>
@@ -130,21 +148,23 @@ import { parseFrappeErrorMsg } from "@/utils/frappeError";
 
 const props = defineProps<{ subIntentId: string }>();
 const { perms } = useHdxPermissions();
-const canWrite = computed(() => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_SUB_INTENT) ?? false);
+const canWrite = computed(
+  () => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_SUB_INTENT) ?? false
+);
 const currentSubIntentId = ref(decodeURIComponent(props.subIntentId));
 const tabIndex = ref(0);
 const isDirty = ref(false);
 const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
 
-/**
- * Fetch the document together with all field metadata and current values,
- * organised into tabs — returned by get_doc_with_meta.
- * The response shape is: { message: { tabs: Record<string, Field[]> } }
- */
+// get_doc_with_meta returns { tabs: Record<string, Field[]> }: field metadata
+// with current values, grouped by tab.
 const docWithMeta = createResource({
   url: "frappe_helpdesk_extended.common.api.get_doc_with_meta",
   method: "GET",
-  params: { doctype: "HDX Triage Sub Intent", docname: currentSubIntentId.value },
+  params: {
+    doctype: "HDX Triage Sub Intent",
+    docname: currentSubIntentId.value,
+  },
   auto: true,
   onSuccess() {
     isDirty.value = false;
@@ -154,21 +174,37 @@ const docWithMeta = createResource({
 const history = createResource({
   url: "frappe_helpdesk_extended.common.api.get_doc_history",
   method: "GET",
-  params: { doctype: "HDX Triage Sub Intent", docname: currentSubIntentId.value },
+  params: {
+    doctype: "HDX Triage Sub Intent",
+    docname: currentSubIntentId.value,
+  },
   auto: true,
 });
 
-watch(() => props.subIntentId, (newId) => {
-  currentSubIntentId.value = decodeURIComponent(newId);
-  docWithMeta.update({ params: { doctype: "HDX Triage Sub Intent", docname: currentSubIntentId.value } });
-  docWithMeta.reload();
-  history.update({ params: { doctype: "HDX Triage Sub Intent", docname: currentSubIntentId.value } });
-  history.reload();
-  isDirty.value = false;
-  tabIndex.value = 0;
-});
+watch(
+  () => props.subIntentId,
+  (newId) => {
+    currentSubIntentId.value = decodeURIComponent(newId);
+    docWithMeta.update({
+      params: {
+        doctype: "HDX Triage Sub Intent",
+        docname: currentSubIntentId.value,
+      },
+    });
+    docWithMeta.reload();
+    history.update({
+      params: {
+        doctype: "HDX Triage Sub Intent",
+        docname: currentSubIntentId.value,
+      },
+    });
+    history.reload();
+    isDirty.value = false;
+    tabIndex.value = 0;
+  }
+);
 
-/** Tabs fed directly from the API response — keys become tab names */
+// The first tab shows the other fields in a column with description below them.
 const formViewTabs = computed(() => {
   const tabs = docWithMeta.data?.tabs;
   if (!tabs) return null;
@@ -179,18 +215,19 @@ const formViewTabs = computed(() => {
     ...tabs,
     [firstTabKey]: [
       { label: null, fieldname: "_col_break_1", fieldtype: "Column Break" },
-      ...(tabs[firstTabKey] || []).filter((f: { fieldname: string }) => f.fieldname !== "description"),
+      ...(tabs[firstTabKey] || []).filter(
+        (field: { fieldname: string }) => field.fieldname !== "description"
+      ),
       { label: null, fieldname: "_sec_break_1", fieldtype: "Section Break" },
-      ...(tabs[firstTabKey] || []).filter((f: { fieldname: string }) => f.fieldname === "description"),
+      ...(tabs[firstTabKey] || []).filter(
+        (field: { fieldname: string }) => field.fieldname === "description"
+      ),
     ],
   };
 });
 
-/**
- * The API puts doc.creation / doc.modified on every field_info entry.
- * owner comes from the "owner" field's value in the fields list.
- * Extract both for the sidebar.
- */
+// The API copies doc.creation and doc.modified onto every field entry, and
+// owner is the value of the "owner" field. The sidebar needs all three.
 const docMeta = computed(() => {
   const tabs = docWithMeta.data?.tabs;
   if (!tabs) return null;
@@ -198,11 +235,11 @@ const docMeta = computed(() => {
   let modified = "";
   let owner = "";
   for (const fields of Object.values(tabs) as Record<string, unknown>[][]) {
-    for (const f of fields || []) {
-      const field = f as Record<string, unknown>;
+    for (const field of fields || []) {
       if (!creation && field.creation) creation = String(field.creation);
       if (!modified && field.modified) modified = String(field.modified);
-      if (!owner && field.fieldname === "owner") owner = String(field.value || "");
+      if (!owner && field.fieldname === "owner")
+        owner = String(field.value || "");
       if (creation && modified && owner) break;
     }
     if (creation && modified && owner) break;
@@ -210,13 +247,12 @@ const docMeta = computed(() => {
   return { creation, modified, owner };
 });
 
-/** Page-level tabs (Data + Activity) for the outer Tabs component */
 const pageTabs = computed(() => [
   { label: __("Detail"), name: "data" },
   { label: __("Activity"), name: "activity" },
 ]);
 
-/** Hide system fields and make name read-only */
+// Hide system fields and keep name read-only.
 const fieldConfig = computed<FieldConfigType>(() => ({
   creation: { hidden: true },
   modified: { hidden: true },
@@ -242,13 +278,11 @@ const cancelEdit = () => {
 
 async function persist(diff: Record<string, unknown>) {
   try {
-    const { ...fieldUpdates } = diff;
-
-    if (Object.keys(fieldUpdates).length > 0) {
+    if (Object.keys(diff).length > 0) {
       await call("frappe.client.set_value", {
         doctype: "HDX Triage Sub Intent",
         name: currentSubIntentId.value,
-        fieldname: fieldUpdates,
+        fieldname: diff,
       });
     }
 

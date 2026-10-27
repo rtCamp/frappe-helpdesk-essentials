@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/pages/ticket/TicketAgent.vue: provides the ticket's AI triage (row, reload, re-triage, awaiting-triage state) to the sidebar and header while AI triage is on. -->
+<!-- Overrides helpdesk desk/src/pages/ticket/TicketAgent.vue: provides AI triage data and actions to the sidebar and header when AI triage is enabled. -->
 <template>
   <div v-if="ticket.doc?.name" class="flex-1">
     <TicketHeader :viewers="viewers" />
@@ -115,7 +115,7 @@ const customizations: Resource<Customizations> = createResource({
 
 provide(TicketSymbol, ticket);
 
-// Helpdesk Extended: AI triage, fetched only while it is switched on.
+// Triage is fetched only while AI triage is enabled.
 const { perms: hdxPerms, init: initHdx } = useHdxPermissions();
 initHdx();
 const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(() =>

@@ -1,5 +1,5 @@
-<!-- Stock: helpdesk/desk/src/components/CommentTextEditor.vue. Changed: with a staged macro (useStagedMacro),
-     the comment and the macro's changes are added in one request (rules.macros.submit_ticket_changes). -->
+<!-- Overrides helpdesk desk/src/components/CommentTextEditor.vue: with a staged macro, the comment
+     and the macro's changes are saved in one request. -->
 <template>
   <Editor
     ref="editorRef"
@@ -146,7 +146,7 @@ const props = defineProps({
 
 const emit = defineEmits(["submit", "discard"]);
 
-// A staged macro's changes go with the comment: one request, one trigger run, all or nothing
+// Saved with the comment in one request, so triggers run once and both succeed or fail together.
 const stagedMacro = useStagedMacro(props.ticketId);
 
 const newComment = useStorage("commentBoxContent" + props.ticketId, null);

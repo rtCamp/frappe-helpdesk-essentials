@@ -33,7 +33,7 @@ def is_gate_armed() -> bool:
 
 
 def lock_timeout_minutes() -> int:
-    """Minutes after creation when the agent freeze lifts even if triage has not settled (0 = no freeze)."""
+    """Minutes after creation when the agent freeze lifts even if triage has not settled. 0 means no freeze."""
     return cint(_settings().lock_timeout_minutes)
 
 

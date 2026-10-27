@@ -19,7 +19,7 @@ INTENT_FIELDS = {
     "enabled": ("Check", None, 0, 0),
 }
 
-# doctype -> {fieldname: (fieldtype, options, reqd, unique)}; options None = not checked.
+# Maps each doctype to {fieldname: (fieldtype, options, reqd, unique)}. Options of None are not checked.
 MODEL = {
     names.TRIGGER_CATEGORY: {
         "category_name": ("Data", None, 1, 1),
@@ -58,8 +58,8 @@ MODEL = {
     names.MACRO_ACTION: {"field": ("Data", None, 1, 0), "value": ("Small Text", None, 0, 0)},
     names.MACRO_TEAM: {"team": ("Link", "HD Team", 1, 0)},
     names.VIEW_TEAM: {"team": ("Link", "HD Team", 1, 0)},
-    names.TICKET_TRIAGE: {
-        "ticket": ("Link", "HD Ticket", 1, 1),
+    names.TRIAGE_LOG: {
+        "ticket": ("Link", "HD Ticket", 1, 0),
         "status": ("Select", "Pending\nCompleted\nFailed", 1, 0),
         "intent": ("Link", names.TRIAGE_INTENT, 0, 0),
         "sub_intent": ("Link", names.TRIAGE_SUB_INTENT, 0, 0),
@@ -103,6 +103,16 @@ MODEL = {
         names.DIRECT_CLOSED_ON: ("Datetime", None, 0, 0),
         names.SATISFACTION_OFFERED: ("Check", None, 0, 0),
         names.CREATED_PASS_PENDING: ("Check", None, 0, 0),
+        names.TRIAGE_STATUS: ("Select", "\nPending\nCompleted\nFailed", 0, 0),
+        names.TRIAGE_INTENT_FIELD: ("Link", names.TRIAGE_INTENT, 0, 0),
+        names.TRIAGE_SUB_INTENT_FIELD: ("Link", names.TRIAGE_SUB_INTENT, 0, 0),
+        names.TRIAGE_SENTIMENT_FIELD: ("Link", names.TRIAGE_SENTIMENT, 0, 0),
+        names.TRIAGE_LANGUAGE: ("Data", None, 0, 0),
+        names.TRIAGE_PRIORITY: ("Select", "\nlow\nnormal\nhigh\nurgent", 0, 0),
+        names.TRIAGE_SUMMARY: ("Small Text", None, 0, 0),
+        names.TRIAGE_INTENT_CONFIDENCE: ("Float", None, 0, 0),
+        names.TRIAGE_SENTIMENT_CONFIDENCE: ("Float", None, 0, 0),
+        names.TRIAGE_LANGUAGE_CONFIDENCE: ("Float", None, 0, 0),
     },
     "HD View": {
         names.VIEW_TEAM_RESTRICTED: ("Check", None, 0, 0),
@@ -160,7 +170,7 @@ class TestDataModel(IntegrationTestCase):
             with self.subTest(doctype=doctype):
                 by_title = frappe.get_doc({"doctype": doctype, "title": "_hdx_test_ Refund request"}).insert()
                 self.assertEqual(by_title.name, "_hdx_test_ Refund request")
-                # Named by an explicit key, titled for people.
+                # Named by an explicit key, with the title kept for display.
                 named = frappe.get_doc(
                     {"doctype": doctype, "name": "_hdx_test_refund_key", "title": "_hdx_test_ Refund"}
                 )

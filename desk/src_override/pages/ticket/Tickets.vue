@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/pages/ticket/Tickets.vue: adds bulk Apply Macro to the selection banner (applied in background jobs, progress over the socket). -->
+<!-- Overrides helpdesk desk/src/pages/ticket/Tickets.vue: adds bulk Apply Macro to the selection banner. It runs in background jobs that report progress over the socket. -->
 <template>
   <div>
     <LayoutHeader>
@@ -153,7 +153,7 @@ const showMacroSelectorModal = ref(false);
 const showBulkMacroConfirm = ref(false);
 const applyingBulkMacro = ref(false);
 
-// accumulates per-chunk completion events (keyed by client-generated bulk_id) into one toast
+// Collects per-chunk completion events, keyed by the client-generated bulk_id, into one toast.
 type BulkMacroProgress = { chunkCount: number | null; chunksReceived: number; success: number; failed: number };
 const bulkMacroProgress = reactive<Record<string, BulkMacroProgress>>({});
 
@@ -234,7 +234,7 @@ async function applyBulkMacro() {
     });
   } catch {
     delete bulkMacroProgress[bulkId];
-    // Error toast is shown by frappe-ui / backend throw
+    // frappe-ui already shows the error toast.
   } finally {
     applyingBulkMacro.value = false;
     // Keep selectedBulkMacro for the close transition; :key remounts on next pick.

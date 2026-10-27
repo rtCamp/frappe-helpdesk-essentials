@@ -30,7 +30,9 @@
     <ListViewBuilder
       ref="listViewRef"
       :options="options"
-      @row-click="(row) => $router.push({ name: 'Trigger', params: { triggerId: row } })"
+      @row-click="
+        (row) => $router.push({ name: 'Trigger', params: { triggerId: row } })
+      "
       @empty-state-action="canCreate && (showNewTriggerModal = true)"
     />
     <NewTriggerModal v-model="showNewTriggerModal" />
@@ -39,17 +41,24 @@
       v-model:title="category.title"
       :edit="editTitle"
       :category-id="category.id"
-      :original-title="_title"
+      :original-title="originalTitle"
       @success="handleCategorySuccess"
     />
-    <MoveToCategoryModal v-model="moveToModal" :triggers="Array.from(listSelections)" @success="handleMoveSuccess" />
+    <MoveToCategoryModal
+      v-model="moveToModal"
+      :triggers="Array.from(listSelections)"
+      @success="handleMoveSuccess"
+    />
     <MergeCategoryModal
       v-model="mergeModal"
       :category-title="category.title"
       :category-id="category.id"
       @success="handleMergeSuccess"
     />
-    <TriggerReorderModal v-model="showReorderModal" @success="listViewRef?.reload()" />
+    <TriggerReorderModal
+      v-model="showReorderModal"
+      @success="listViewRef?.reload()"
+    />
   </div>
 </template>
 
@@ -64,7 +73,14 @@ import TriggerReorderModal from "@/components/trigger/TriggerReorderModal.vue";
 import { globalStore } from "@/stores/globalStore";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { capture } from "@/telemetry";
-import { Button, createResource, Dropdown, FeatherIcon, toast, usePageMeta } from "frappe-ui";
+import {
+  Button,
+  createResource,
+  Dropdown,
+  FeatherIcon,
+  toast,
+  usePageMeta,
+} from "frappe-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { setNavigationContext } from "@/composables/useGenericNavigation";
@@ -77,13 +93,25 @@ const { $dialog } = globalStore();
 const { perms } = useHdxPermissions();
 const router = useRouter();
 
-const canWrite = computed(() => perms.can_write?.includes("HDX Trigger") ?? false);
-const canCreate = computed(() => perms.can_create?.includes("HDX Trigger") ?? false);
-const canDeleteTrigger = computed(() => perms.can_delete?.includes("HDX Trigger") ?? false);
+const canWrite = computed(
+  () => perms.can_write?.includes("HDX Trigger") ?? false
+);
+const canCreate = computed(
+  () => perms.can_create?.includes("HDX Trigger") ?? false
+);
+const canDeleteTrigger = computed(
+  () => perms.can_delete?.includes("HDX Trigger") ?? false
+);
 
-const canCreateCategory = computed(() => perms.can_create?.includes("HDX Trigger Category") ?? false);
-const canWriteCategory = computed(() => perms.can_write?.includes("HDX Trigger Category") ?? false);
-const canDeleteCategory = computed(() => perms.can_delete?.includes("HDX Trigger Category") ?? false);
+const canCreateCategory = computed(
+  () => perms.can_create?.includes("HDX Trigger Category") ?? false
+);
+const canWriteCategory = computed(
+  () => perms.can_write?.includes("HDX Trigger Category") ?? false
+);
+const canDeleteCategory = computed(
+  () => perms.can_delete?.includes("HDX Trigger Category") ?? false
+);
 
 const removeNavGuard = router.beforeEach((to, from) => {
   if (to.name === "Trigger" && from.name === "TriggerList") {
@@ -93,19 +121,22 @@ const removeNavGuard = router.beforeEach((to, from) => {
 });
 onUnmounted(() => removeNavGuard());
 
-const deleteTriggers = createResource({ url: "frappe.desk.reportview.delete_items" });
-const deleteCategory = createResource({ url: "frappe_helpdesk_extended.rules.api.delete_category" });
+const deleteTriggers = createResource({
+  url: "frappe.desk.reportview.delete_items",
+});
+const deleteCategory = createResource({
+  url: "frappe_helpdesk_extended.rules.api.delete_category",
+});
 
 const category = reactive({
   title: "",
   id: "",
 });
 
-const _title = ref("");
+const originalTitle = ref("");
 const listViewRef = ref(null);
 const editTitle = ref(false);
 
-// modals state
 const showCategoryModal = ref(false);
 const moveToModal = ref(false);
 const mergeModal = ref(false);
@@ -151,7 +182,7 @@ const groupByActions = computed(() => [
             showCategoryModal.value = true;
             category.title = groupedRow.group.label;
             category.id = groupedRow.group.value;
-            _title.value = groupedRow.group.label;
+            originalTitle.value = groupedRow.group.label;
           },
         },
       ]
@@ -251,7 +282,9 @@ function handleMergeSuccess() {
 function handleCategoryDelete(groupedRow) {
   $dialog({
     title: __("Delete category?"),
-    message: __("All triggers in this category will also be deleted. This cannot be undone."),
+    message: __(
+      "All triggers in this category will also be deleted. This cannot be undone."
+    ),
     actions: [
       {
         label: __("Confirm"),
@@ -268,7 +301,11 @@ function handleCategoryDelete(groupedRow) {
                 close();
               },
               onError: (err: { messages?: string[]; message?: string }) => {
-                toast.error(err?.messages?.[0] || err?.message || __("Failed to delete category"));
+                toast.error(
+                  err?.messages?.[0] ||
+                    err?.message ||
+                    __("Failed to delete category")
+                );
               },
             }
           );
@@ -298,10 +335,12 @@ function handleDeleteTriggers() {
 function resetState() {
   category.title = "";
   category.id = "";
-  _title.value = "";
+  originalTitle.value = "";
 }
 
-const canSelectTriggers = computed(() => canWrite.value || canDeleteTrigger.value);
+const canSelectTriggers = computed(
+  () => canWrite.value || canDeleteTrigger.value
+);
 
 const options = computed(() => ({
   doctype: "HDX Trigger",

@@ -1,11 +1,9 @@
-// New file (no stock equivalent): "hours since status" fields, one per HD Ticket Status.
+// New file (no stock equivalent): virtual "Hours since <status>" condition
+// fields, one per HD Ticket Status.
 
 import { createResource } from "frappe-ui";
 
-/**
- * Resource to fetch all HD Ticket Statuses and return virtual 'Hours since <status>' fields.
- */
-export const statusTimeFieldsResource = createResource({
+const statusTimeFieldsResource = createResource({
   url: "frappe.client.get_list",
   params: {
     doctype: "HD Ticket Status",
@@ -14,11 +12,11 @@ export const statusTimeFieldsResource = createResource({
   },
   transform: (statuses) => {
     return statuses.map((status: { name: string }) => {
-      const safe = status.name.replace(/[^a-zA-Z0-9_]/g, "_");
+      const slug = status.name.replace(/[^a-zA-Z0-9_]/g, "_");
       return {
         label: `Hours since ${status.name}`,
-        value: `_hours_since_status_${safe}`,
-        fieldname: `_hours_since_status_${safe}`,
+        value: `_hours_since_status_${slug}`,
+        fieldname: `_hours_since_status_${slug}`,
         fieldtype: "TimeComparison",
         _status_name: status.name,
       };
@@ -26,9 +24,6 @@ export const statusTimeFieldsResource = createResource({
   },
 });
 
-/**
- * Async helper to get the status time fields (for use in getVirtualTicketFields).
- */
 export async function fetchStatusTimeFields() {
   await statusTimeFieldsResource.fetch();
   return statusTimeFieldsResource.data ?? [];

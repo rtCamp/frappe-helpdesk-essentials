@@ -1,5 +1,5 @@
-// Stock: helpdesk/desk/src/composables/useView.ts, plus disabled and team-restricted views
-// (hdx_disabled, hdx_team_restricted, hdx_teams) and the view permission rule.
+// Overrides helpdesk desk/src/composables/useView.ts: hides disabled views and adds
+// team-restricted views and the view permission rules.
 import { EditIcon, PinIcon, UnpinIcon } from "@/components/icons";
 import {
   canManageView,
@@ -130,8 +130,8 @@ export function useView(dt: string = null) {
       .map(parseView)
   );
 
-  // Team-restricted views are listed with the public ones; the server only returns those of
-  // the user's teams.
+  // Team-restricted views are listed with the public ones. The server returns
+  // only those of the user's teams.
   const publicViews = computed(() =>
     views.data?.filter((view: View) => isSharedView(view)).map(parseView)
   );

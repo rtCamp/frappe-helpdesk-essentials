@@ -3,10 +3,18 @@
   <div>
     <LayoutHeader>
       <template #left-header>
-        <Breadcrumbs :items="[{ label: __('Intent'), route: { name: 'IntentList' } }]" />
+        <Breadcrumbs
+          :items="[{ label: __('Intent'), route: { name: 'IntentList' } }]"
+        />
       </template>
       <template #right-header>
-        <Button v-if="canCreate" :label="__('New Intent')" theme="gray" variant="solid" @click="openNewDialog">
+        <Button
+          v-if="canCreate"
+          :label="__('New Intent')"
+          theme="gray"
+          variant="solid"
+          @click="openNewDialog"
+        >
           <template #prefix>
             <LucidePlus class="h-4 w-4" />
           </template>
@@ -40,7 +48,11 @@
         </div>
       </template>
       <template #actions>
-        <Button variant="solid" :label="__('Create')" @click="createNewIntent" />
+        <Button
+          variant="solid"
+          :label="__('Create')"
+          @click="createNewIntent"
+        />
       </template>
     </Dialog>
   </div>
@@ -51,7 +63,15 @@ import { computed, ref, h, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { LayoutHeader, ListViewBuilder } from "@/components";
 import { __ } from "@/translation";
-import { Badge, Breadcrumbs, Button, call, Dialog, FormControl, toast } from "frappe-ui";
+import {
+  Badge,
+  Breadcrumbs,
+  Button,
+  call,
+  Dialog,
+  FormControl,
+  toast,
+} from "frappe-ui";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import LucidePlus from "~icons/lucide/plus";
 import { HDX_DOCTYPES } from "@/utils/hdxConstants";
@@ -65,8 +85,12 @@ const showNewDialog = ref(false);
 const newIntentName = ref("");
 const newIntentDescription = ref("");
 
-const canCreate = computed(() => perms.can_create?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false);
-const canDelete = computed(() => perms.can_delete?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false);
+const canCreate = computed(
+  () => perms.can_create?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false
+);
+const canDelete = computed(
+  () => perms.can_delete?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false
+);
 const options = {
   doctype: HDX_DOCTYPES.TRIAGE_INTENT,
   rowRoute: {

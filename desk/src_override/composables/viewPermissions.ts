@@ -1,9 +1,9 @@
-// New file (no stock equivalent). Who may change a view, as the server decides it in
-// frappe_helpdesk_extended/views/permissions.py: managers manage every view; other agents only
-// their own personal views (not public, not team-restricted).
+// New file (no stock equivalent): who may change a view, mirroring
+// frappe_helpdesk_extended/views/permissions.py. Managers manage every view;
+// other agents only their own views that are neither public nor team-restricted.
 import { useAuthStore } from "@/stores/auth";
 
-export interface ScopedView {
+interface ScopedView {
   user?: string;
   public?: boolean | number;
   hdx_team_restricted?: boolean | number;
