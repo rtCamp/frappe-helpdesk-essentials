@@ -178,6 +178,14 @@ class TestClassification(TriageTestCase):
         self.assertIsNone(row.sub_intent)
         self.assertIsNone(row.sentiment)
 
+    def test_no_sub_reason_means_no_sub_intent(self):
+        self.ai()
+        ticket = make_ticket()
+        self.run_job(ticket, classification(sub_intent=triage.NO_SUB_INTENT))
+        row = self.triage_row(ticket)
+        self.assertEqual(row.intent, self.intent.name)
+        self.assertIsNone(row.sub_intent)
+
     def test_provider_error_records_failed(self):
         self.ai()
         ticket = make_ticket()
@@ -236,7 +244,19 @@ class TestSchema(TriageTestCase):
         schema = triage.build_triage_schema(["a"], ["b"], ["c"])
         self.assertIn("sub_intent", schema["properties"])
         self.assertIn("sub_intent", schema["required"])
-        self.assertEqual(schema["properties"]["sub_intent"]["enum"], ["b", None])
+        self.assertEqual(schema["properties"]["sub_intent"]["enum"], ["b", triage.NO_SUB_INTENT])
+
+    def test_schema_has_no_null_in_enums_or_types(self):
+        """Portable across providers: Gemini, for one, documents enums as strings only."""
+
+        def walk(node):
+            if isinstance(node, dict):
+                self.assertNotIn(None, node.get("enum", []))
+                self.assertNotIn("null", node.get("type") if isinstance(node.get("type"), list) else [])
+                for value in node.values():
+                    walk(value)
+
+        walk(triage.build_triage_schema(["a"], ["b"], ["c"]))
 
     def test_sub_intent_omitted_when_list_empty(self):
         schema = triage.build_triage_schema(["a"], [], ["c"])
@@ -248,6 +268,11 @@ class TestProviders(TriageTestCase):
     def settings(self, **overrides):
         self.ai(**overrides)
         return frappe.get_cached_doc(names.SETTINGS)
+
+    def failure(self, status, text="", retry_after=None):
+        reply = MagicMock(status_code=status, ok=False, text=text)
+        reply.headers = {"Retry-After": retry_after} if retry_after else {}
+        return reply
 
     def response(self):
         reply = MagicMock()
@@ -281,6 +306,65 @@ class TestProviders(TriageTestCase):
         )
         self.assertIn("api-key", post.call_args.kwargs["headers"])
         self.assertNotIn("model", post.call_args.kwargs["json"])
+
+    def with_key(self, key="secret-key"):
+        from frappe.utils.password import set_encrypted_password
+
+        set_encrypted_password(names.SETTINGS, names.SETTINGS, key, "api_key")
+
+    def headers_sent(self, **overrides):
+        provider = providers.get_provider(self.settings(**overrides))
+        with patch("frappe_helpdesk_extended.ai_triage.providers.requests.post", return_value=self.response()) as post:
+            provider.classify("prompt", "text", {"type": "object"})
+        return post.call_args.kwargs
+
+    def test_extra_headers_and_the_key_placeholder(self):
+        self.with_key()
+        sent = self.headers_sent(extra_headers="X-Team: support\n\n# a comment\n")
+        self.assertEqual(sent["headers"]["X-Team"], "support")
+        self.assertEqual(sent["headers"]["Authorization"], "Bearer secret-key")
+
+        # A header that carries the key replaces the default auth header
+        sent = self.headers_sent(extra_headers="Ocp-Apim-Subscription-Key: {api_key}")
+        self.assertEqual(sent["headers"]["Ocp-Apim-Subscription-Key"], "secret-key")
+        self.assertNotIn("Authorization", sent["headers"])
+        sent = self.headers_sent(provider="Azure OpenAI", extra_headers="Ocp-Apim-Subscription-Key: {api_key}")
+        self.assertNotIn("api-key", sent["headers"])
+
+    def test_a_malformed_header_line_is_refused(self):
+        with self.assertRaises(ValueError):
+            providers.get_provider(self.settings(extra_headers="no colon here"))
+
+    def test_the_timeout_setting_is_used(self):
+        self.assertEqual(self.headers_sent(request_timeout=7)["timeout"], 7)
+        self.assertEqual(self.headers_sent(request_timeout=0)["timeout"], providers.TIMEOUT_SECONDS)
+
+    def test_one_retry_on_busy_or_server_errors_and_timeouts(self):
+        provider = providers.get_provider(self.settings())
+        target = "frappe_helpdesk_extended.ai_triage.providers.requests.post"
+        with patch("frappe_helpdesk_extended.ai_triage.providers.time.sleep") as sleep:
+            with patch(target, side_effect=[self.failure(503), self.response()]) as post:
+                self.assertEqual(provider.classify("p", "t", {}).classification, {"intent": "x"})
+            self.assertEqual(post.call_count, 2)
+            with patch(target, side_effect=[self.failure(429, retry_after="60"), self.response()]):
+                provider.classify("p", "t", {})
+            sleep.assert_called_with(providers.MAX_RETRY_WAIT_SECONDS)
+            with patch(target, side_effect=[providers.requests.Timeout(), self.response()]) as post:
+                provider.classify("p", "t", {})
+            self.assertEqual(post.call_count, 2)
+            with patch(target, side_effect=[self.failure(503), self.failure(503)]) as post:
+                with self.assertRaises(providers.requests.HTTPError):
+                    provider.classify("p", "t", {})
+            self.assertEqual(post.call_count, 2)
+
+    def test_no_retry_on_a_rejected_request_and_the_reason_is_kept(self):
+        provider = providers.get_provider(self.settings())
+        failure = self.failure(400, text='{"error": "Invalid JSON payload: unknown field"}')
+        with patch("frappe_helpdesk_extended.ai_triage.providers.requests.post", side_effect=[failure]) as post:
+            with self.assertRaises(providers.requests.HTTPError) as caught:
+                provider.classify("p", "t", {})
+        self.assertEqual(post.call_count, 1)
+        self.assertIn("unknown field", str(caught.exception))
 
 
 class TestHeldCreatedPass(TriageTestCase):

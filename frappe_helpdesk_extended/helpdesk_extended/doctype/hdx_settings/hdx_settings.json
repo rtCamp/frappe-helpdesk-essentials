@@ -19,6 +19,8 @@
   "ai_provider_column_break",
   "model",
   "api_version",
+  "request_timeout",
+  "extra_headers",
   "ai_prompt_section",
   "prompt_template"
  ],
@@ -92,7 +94,7 @@
    "options": "OpenAI-compatible\nAzure OpenAI"
   },
   {
-   "description": "Base URL, e.g. https://api.openai.com/v1 or https://<resource>.openai.azure.com",
+   "description": "Base URL, e.g. https://api.openai.com/v1, https://generativelanguage.googleapis.com/v1beta/openai (Gemini) or https://<resource>.openai.azure.com",
    "fieldname": "endpoint",
    "fieldtype": "Data",
    "label": "Endpoint"
@@ -118,6 +120,20 @@
    "fieldname": "api_version",
    "fieldtype": "Data",
    "label": "API Version"
+  },
+  {
+   "default": "45",
+   "description": "Seconds to wait for the model's answer. A timeout, a lost connection, a 429 or a 5xx is retried once.",
+   "fieldname": "request_timeout",
+   "fieldtype": "Int",
+   "label": "Request Timeout (Seconds)",
+   "non_negative": 1
+  },
+  {
+   "description": "Extra request headers, one \"Name: value\" per line. Write {api_key} to insert the API Key; when any header does, the default Authorization (or Azure api-key) header is not sent. Example for Azure API Management: Ocp-Apim-Subscription-Key: {api_key}",
+   "fieldname": "extra_headers",
+   "fieldtype": "Small Text",
+   "label": "Extra Headers"
   },
   {
    "depends_on": "eval:doc.ai_enabled",

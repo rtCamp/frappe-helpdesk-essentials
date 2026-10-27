@@ -91,6 +91,8 @@ MODEL = {
         "api_key": ("Password", None, 0, 0),
         "model": ("Data", None, 0, 0),
         "api_version": ("Data", None, 0, 0),
+        "request_timeout": ("Int", None, 0, 0),
+        "extra_headers": ("Small Text", None, 0, 0),
         "prompt_template": ("Code", None, 0, 0),
         "block_macros_while_pending": ("Check", None, 0, 0),
     },

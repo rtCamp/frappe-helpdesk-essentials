@@ -4,7 +4,7 @@ DEFAULT_PROMPT = """You are a support ticket triage system. Analyze the customer
 
 Classification rules:
 1. intent: The primary reason the customer is reaching out, chosen from the provided list.
-2. sub_intent: The specific sub-reason, chosen from the provided list; return null when no sub-reason is \
+2. sub_intent: The specific sub-reason, chosen from the provided list; return "(none)" when no sub-reason is \
 discernible.
 3. sentiment: Assess the emotional tone, calibrated for customer service. A customer reporting an issue is NOT \
 inherently negative.

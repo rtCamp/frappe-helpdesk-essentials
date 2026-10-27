@@ -22,10 +22,12 @@ class HDXSettings(Document):
         automations_enabled: DF.Check
         block_macros_while_pending: DF.Check
         endpoint: DF.Data | None
+        extra_headers: DF.SmallText | None
         lock_timeout_minutes: DF.Int
         model: DF.Data | None
         prompt_template: DF.Code | None
         provider: DF.Literal["OpenAI-compatible", "Azure OpenAI"]
+        request_timeout: DF.Int
         require_triage_before_triggers: DF.Check
     # end: auto-generated types
 

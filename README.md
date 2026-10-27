@@ -109,9 +109,20 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
 Off by default (`HDX Settings.ai_enabled`). While it is off nothing registers into rules, macros or views, no
 triage row is created and no model is called.
 
-- **Provider:** an OpenAI-compatible `/chat/completions` endpoint (OpenAI, vLLM, Ollama, LiteLLM, …) or Azure
-  OpenAI (`model` is the deployment). The model answers in a strict JSON schema; intents, sub-intents and
-  sentiments are enums of the enabled records. The prompt is `prompt_template`, or a neutral default.
+- **Provider:** an OpenAI-compatible `/chat/completions` endpoint or Azure OpenAI (`model` is the deployment).
+  The model must support structured output (`response_format: json_schema`): it answers in a strict JSON schema
+  in which intents, sub-intents and sentiments are enums of the enabled records, with plain string enums only
+  (no sub-reason is `"(none)"`, not `null`), so providers that reject `null` in enums work too. The prompt is
+  `prompt_template`, or a neutral default.
+  - Works with: OpenAI, Azure OpenAI, Google Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`,
+    the Gemini API key, a model such as `gemini-2.5-flash`), Mistral, xAI, OpenRouter / Groq / Together and
+    similar for models with structured output, and self-hosted vLLM, Ollama (`http://host:11434/v1`), LM Studio
+    and llama.cpp. Providers without an OpenAI-compatible endpoint, such as Bedrock and Vertex, need a gateway such as LiteLLM in front.
+  - `extra_headers`: extra request headers, one `Name: value` per line, for gateways and API Management.
+    `{api_key}` in a value inserts the API Key; then the default `Authorization` / `api-key` header is not sent.
+  - `request_timeout` (seconds, default 45) bounds each attempt. A timeout, a lost connection, a 429 or a 5xx is
+    retried once (after the provider's `Retry-After`, at most 10 s); any other error fails the triage with the
+    provider's own message.
 - **Intents and sub-intents** are named by their title, or by an explicit key (inserted with
   `flags.name_set`); the model always sees titles, which are mapped back to names.
 - **New tickets** (`auto_triage_on_create`) get a Pending `HDX Ticket Triage` row and one job on the `long`

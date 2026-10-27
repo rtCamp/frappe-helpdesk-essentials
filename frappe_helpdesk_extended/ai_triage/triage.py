@@ -15,6 +15,8 @@ from frappe_helpdesk_extended.common import names, rules_bridge
 
 QUEUE = "long"
 REALTIME_EVENT = "hdx:triage_complete"
+# The model's answer for "no specific sub-reason"; it maps to no sub-intent
+NO_SUB_INTENT = "(none)"
 logger = frappe.logger("hdx-ai-triage")
 
 
@@ -59,13 +61,15 @@ def build_triage_schema(intents: list[str], sub_intents: list[str], sentiments: 
                 "description": "The primary reason the customer is reaching out.",
                 "enum": intents,
             },
+            # A plain string enum with a "none" choice, not null: providers differ on null in an enum (Gemini
+            # documents string enums only), and a string enum works everywhere.
             "sub_intent": {
-                "type": ["string", "null"],
+                "type": "string",
                 "description": (
                     "The specific sub-reason for the ticket, chosen from the list; "
-                    "null if the ticket has no specific sub-reason."
+                    f'"{NO_SUB_INTENT}" if the ticket has no specific sub-reason.'
                 ),
-                "enum": [*sub_intents, None],
+                "enum": [*sub_intents, NO_SUB_INTENT],
             },
             "sentiment": {
                 "type": "string",
