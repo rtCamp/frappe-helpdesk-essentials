@@ -32,6 +32,7 @@ from frappe_helpdesk_extended.rules.triggers import (
 )
 
 BATCH_SIZE = 20
+AUTOMATION_SAVEPOINT = "hdx_automation_ticket"
 CLOSED = "Closed"
 
 _HOURS_FIELD_MAP = {
@@ -171,6 +172,8 @@ def run_automation(automation: Document) -> None:
 
     for batch_start in range(0, len(ticket_names), BATCH_SIZE):
         for ticket_name in ticket_names[batch_start : batch_start + BATCH_SIZE]:
+            # One savepoint per ticket: a failure undoes only that ticket's writes, not the batch's.
+            frappe.db.savepoint(AUTOMATION_SAVEPOINT)
             try:
                 ticket = frappe.get_doc("HD Ticket", ticket_name)
                 match = all(_eval_leaf(ticket, cond) for cond in meet_all_mem)
@@ -181,6 +184,7 @@ def run_automation(automation: Document) -> None:
                     apply_actions(ticket, automation, ordered_actions, True, pending=pending)
                     flush_pending(ticket, pending)
             except Exception:
+                frappe.db.rollback(save_point=AUTOMATION_SAVEPOINT)
                 frappe.log_error(
                     title=f"Automation '{automation.name}': error processing ticket {ticket_name}",
                     message=frappe.get_traceback(),
@@ -216,6 +220,9 @@ def _eval_leaf(ticket: Document, condition: list) -> bool:
             threshold = float(hours)
         except ValueError, TypeError:
             return False
+        if operator == "==":
+            # Same one-hour window as the SQL criterion: the hour that ends `threshold` hours ago.
+            return threshold <= elapsed_hours <= threshold + 1
         return compare(str(elapsed_hours), operator, str(threshold))
 
     status_name = _parse_status_hours_field(field)
@@ -226,17 +233,8 @@ def _eval_leaf(ticket: Document, condition: list) -> bool:
         return _compare_hours(ticket.get(names.STATUS_CHANGED_ON), expected)
 
     if field == "_hours_since_created":
-        opening_date = ticket.get("opening_date")
-        opening_time = ticket.get("opening_time")
-        opened_at = None
-        if opening_date and opening_time:
-            try:
-                opened_at = get_datetime(f"{opening_date} {opening_time}")
-            except Exception:
-                opened_at = None
-        if opened_at is None:
-            opened_at = get_datetime(opening_date) if opening_date else ticket.get("creation")
-        return _compare_hours(opened_at, expected)
+        # `creation`, as in the SQL criterion, so the two paths agree.
+        return _compare_hours(ticket.get("creation"), expected)
 
     if field == "_hours_since_update":
         return _compare_hours(ticket.get("modified"), expected)

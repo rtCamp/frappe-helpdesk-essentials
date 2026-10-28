@@ -143,6 +143,20 @@ class TestMacroApply(RulesTestCase):
         with self.assertRaises(frappe.ValidationError):
             macros.apply_macro(macro.name, ticket.name, field_updates=[macro_action("_assign", "[]")])
 
+    def test_override_values_must_name_existing_users_before_anything_is_written(self):
+        for override in (macro_action("_assignee", "nobody@example.invalid"), macro_action("_add_follower", "")):
+            with self.subTest(override=override):
+                ticket = make_ticket(priority="Low")
+                macro = make_macro([macro_action("priority", "High")], label=f"override {override['field']}")
+                with self.assertRaises(frappe.ValidationError):
+                    macros.apply_macro(macro.name, ticket.name, field_updates=[override])
+                self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Low")
+
+    def test_bulk_apply_is_capped(self):
+        macro = make_macro([macro_action("priority", "High")], label="bulk cap")
+        with self.assertRaises(frappe.ValidationError):
+            macros.apply_macro_bulk(macro.name, [str(n) for n in range(macros.BULK_MACRO_MAX_TICKETS + 1)])
+
     def test_closed_ticket_and_disabled_macro_are_refused(self):
         ticket = make_ticket()
         macro = make_macro([macro_action("priority", "High")])
@@ -227,6 +241,9 @@ class TestMacroPermissions(RulesTestCase):
         self.assertTrue(has_permission(self.team_macro, "read", AGENT))
         self.assertFalse(has_permission(self.team_macro, "read", AGENT2))
         self.assertFalse(has_permission(self.personal_macro, "read", AGENT))
+        self.assertTrue(has_permission(self.global_macro, "select", AGENT))
+        self.assertTrue(has_permission(self.team_macro, "print", AGENT))
+        self.assertFalse(has_permission(self.team_macro, "select", AGENT2))
 
     def test_only_managers_write_shared_macros(self):
         self.assertFalse(has_permission(self.global_macro, "write", AGENT))

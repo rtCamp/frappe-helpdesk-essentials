@@ -19,7 +19,7 @@ from frappe.desk.form.assign_to import _add as assign_add
 from frappe.desk.form.assign_to import clear as assign_clear
 from frappe.email.email_body import get_message_id
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_string_between, now_datetime, split_emails, strip_html_tags
+from frappe.utils import cint, flt, get_datetime, get_string_between, now_datetime, split_emails, strip_html_tags
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_default_email_content
 
 from frappe_helpdesk_extended.common import names
@@ -163,17 +163,21 @@ def compare(
         result = actual in values
         return result if operator == "in" else not result
     elif operator in ("like", "not like"):
-        pattern = re.escape(str(expected)).replace(r"\%", ".*")
+        pattern = re.escape(str(expected))
         result = bool(re.search(pattern, actual, re.IGNORECASE))
         return result if operator == "like" else not result
     elif operator == "between":
         if isinstance(expected, list | tuple) and len(expected) == 2:
-            from_val, to_val = str(expected[0]), str(expected[1])
+            from_value, to_value = str(expected[0]), str(expected[1])
         else:
             parts = str(expected).split(",")
-            from_val = parts[0].strip() if parts else ""
-            to_val = parts[1].strip() if len(parts) > 1 else ""
-        return from_val <= actual <= to_val
+            from_value = parts[0].strip() if parts else ""
+            to_value = parts[1].strip() if len(parts) > 1 else ""
+        bounds = _comparable(actual, from_value, field_type), _comparable(actual, to_value, field_type)
+        if None in bounds:
+            return False
+        (actual_low, low), (actual_high, high) = bounds
+        return low <= actual_low and actual_high <= high
     elif operator == "==":
         if field_type == "Check":
             if expected == "Yes" and cint(actual) == 1:
@@ -190,11 +194,10 @@ def compare(
     elif operator == "!=":
         return actual.lower() != str(expected).lower()
     elif operator in ("<", ">", "<=", ">="):
-        try:
-            actual_value = flt(actual)
-            expected_value = flt(expected)
-        except ValueError, TypeError:
-            actual_value, expected_value = actual, str(expected)
+        pair = _comparable(actual, expected, field_type)
+        if pair is None:
+            return False
+        actual_value, expected_value = pair
         if operator == "<":
             return actual_value < expected_value
         elif operator == ">":
@@ -205,6 +208,27 @@ def compare(
             return actual_value >= expected_value
 
     return False
+
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def _comparable(actual: Any, expected: Any, field_type: str | None) -> tuple[Any, Any] | None:
+    """Both values as numbers, or as datetimes for date fields and ISO dates; None when they cannot be ordered."""
+    actual, expected = str(actual).strip(), str(expected).strip()
+    if not actual or not expected:
+        return None
+    if field_type not in ("Date", "Datetime"):
+        try:
+            return float(actual), float(expected)
+        except ValueError:
+            pass
+    if field_type in ("Date", "Datetime") or (_ISO_DATE.match(actual) and _ISO_DATE.match(expected)):
+        try:
+            return get_datetime(actual), get_datetime(expected)
+        except Exception:
+            return None
+    return None
 
 
 def get_base_context() -> dict[str, dict[str, str]]:
@@ -223,8 +247,8 @@ def get_base_context() -> dict[str, dict[str, str]]:
 def apply_ctx(raw: str, ticket: Document | dict, is_automation: bool = False) -> str:
     """Render a rule's template against the ticket in the restricted Jinja environment.
 
-    Automations run without a session user, so their context has no ``current_user``. Returns ``raw`` when
-    rendering fails.
+    Automations run without a session user, so their context has no ``current_user``. A template that fails to
+    render is logged and yields "", so callers skip the message instead of sending raw template syntax.
     """
     if not raw or ("{" not in raw and "%" not in raw):
         return raw
@@ -253,7 +277,8 @@ def apply_ctx(raw: str, ticket: Document | dict, is_automation: bool = False) ->
     try:
         return restricted_render_template(raw, template_ctx)
     except Exception:
-        return raw
+        frappe.log_error(title=f"Rules: template failed to render for ticket {ticket.get('name')}")
+        return ""
 
 
 def eval_tags_condition(ticket: Document, operator: str, expected: str | list[str]) -> bool:
@@ -360,10 +385,14 @@ def apply_actions(
             pending.setdefault(ticket_key, {})["_user_tags"] = new_tags
 
         elif category == "Ticket" and sub_category == "_assignee":
+            if is_automation and (value or "").strip().lower() == "(current_user)":
+                # An automation has no current user; assigning would fall back to the scheduler's user.
+                _logger.warning(f"Automation {rule.name}: (current_user) assignee skipped on ticket {ticket.name}")
+                continue
             pending.setdefault(ticket_key, {})[ASSIGNEE_KEY] = compute_assignee(ticket, value)
 
         elif category == "Ticket" and sub_category == "_add_comment":
-            _apply_add_comment(ticket, action)
+            _apply_add_comment(ticket, action, is_automation)
 
         elif category == "Ticket" and sub_category == "_autoreply":
             # Sent to the requester from the system sender.
@@ -433,7 +462,7 @@ def apply_actions(
                 ticket.raised_by = value
 
         elif category == "Notify By" and value:
-            _send_notification(ticket, action)
+            _send_notification(ticket, action, is_automation)
 
         elif category and sub_category:
             _logger.warning(f"Rule {rule.name}: unknown action category {category!r}; skipped")
@@ -596,16 +625,18 @@ def get_notification_sender(return_system_default: bool = False) -> tuple[str | 
     return None, None
 
 
-def _send_notification(ticket: Document, action: Document | frappe._dict) -> None:
+def _send_notification(ticket: Document, action: Document | frappe._dict, is_automation: bool = False) -> None:
     """Send the email of a Notify By action."""
-    raw_subject = action.subject or f"Update on Ticket {ticket.name}"
-    raw_message = action.message or ""
-
-    subject = apply_ctx(raw_subject, ticket)
-    message = apply_ctx(raw_message, ticket)
+    default_subject = f"Update on Ticket {ticket.name}"
+    subject = apply_ctx(action.subject or default_subject, ticket, is_automation) or default_subject
+    message = apply_ctx(action.message or "", ticket, is_automation)
+    if not strip_html_tags(message).strip():
+        return
 
     recipient_type = action.value
     sub_category = action.sub_category or "user_email"
+    if is_automation and recipient_type == "Current User":
+        return
     recipients, ccs = _resolve_recipients(ticket, recipient_type, sub_category)
     if not recipients:
         return
@@ -728,13 +759,13 @@ def resolve_user_sentinel(expected: str) -> str | None:
     return user_email(user)
 
 
-def _apply_add_comment(ticket: Document, action: Document | frappe._dict) -> None:
+def _apply_add_comment(ticket: Document, action: Document | frappe._dict, is_automation: bool = False) -> None:
     """Add an HD Ticket Comment with the action's message rendered against the ticket."""
     raw = action.message or ""
     if not raw:
         return
 
-    content = apply_ctx(raw, ticket)
+    content = apply_ctx(raw, ticket, is_automation)
 
     if not strip_html_tags(content).strip():
         return

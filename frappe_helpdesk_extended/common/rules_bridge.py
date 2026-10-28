@@ -17,15 +17,16 @@ def is_created_pass_pending(ticket_name: str | int) -> bool:
 
 
 def claim_created_pass(ticket_name: str | int) -> bool:
-    """Atomically take ownership of the owed "created" pass.
+    """Take ownership of the owed "created" pass, once.
 
-    A single conditional UPDATE instead of read-then-clear, so two workers racing on the same ticket cannot both
-    run it. The pass sends autoreplies and assigns agents, so it must run exactly once.
+    The flag is read with a row lock (SELECT ... FOR UPDATE), so a second worker racing on the same ticket waits
+    and then sees it cleared. The pass sends autoreplies and assigns agents, so it must run exactly once.
     """
-    ticket = frappe.qb.DocType("HD Ticket")
-    field = getattr(ticket, names.CREATED_PASS_PENDING)
-    frappe.qb.update(ticket).set(field, 0).where((ticket.name == str(ticket_name)) & (field == 1)).run()
-    return cint(frappe.db._cursor.rowcount) == 1
+    owed = frappe.db.get_value("HD Ticket", str(ticket_name), names.CREATED_PASS_PENDING, for_update=True)
+    if not cint(owed):
+        return False
+    frappe.db.set_value("HD Ticket", str(ticket_name), names.CREATED_PASS_PENDING, 0, update_modified=False)
+    return True
 
 
 def run_deferred_created_pass(ticket_name: str | int, *, fire: bool = True) -> bool:

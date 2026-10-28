@@ -4,13 +4,14 @@ import json
 from typing import Any
 
 import frappe
+from frappe import _
 from frappe.core.doctype.docfield.docfield import DocField
 from frappe.model.document import Document
-from frappe.utils import get_url_to_list
+from frappe.utils import cint, get_url_to_list
 from helpdesk.utils import agent_only
 
 from frappe_helpdesk_extended.common import names
-from frappe_helpdesk_extended.common.permissions import is_manager
+from frappe_helpdesk_extended.common.permissions import is_agent, is_manager
 
 UI_DOCTYPES = (
     names.TRIGGER,
@@ -24,6 +25,20 @@ UI_DOCTYPES = (
     "HD View",
     "HD Team",
 )
+
+# Doctypes whose history and form meta the agent UI shows.
+HISTORY_DOCTYPES = frozenset(
+    {
+        names.SETTINGS,
+        names.TRIGGER,
+        names.AUTOMATION,
+        names.MACRO,
+        names.TRIAGE_INTENT,
+        names.TRIAGE_SUB_INTENT,
+        names.TRIAGE_SENTIMENT,
+    }
+)
+MAX_AGENT_PAGE_LENGTH = 100
 
 SETTINGS_FLAGS = ("automations_enabled", "ai_enabled", "block_macros_while_pending")
 
@@ -62,6 +77,7 @@ def get_ui_context() -> dict:
 @frappe.read_only()
 @agent_only
 def get_agents(search: str = "", page_length: int = 100, page: int = 1) -> list[dict]:
+    """Active agents matching `search` by name or email, one page at a time."""
     or_filters = None
     if search:
         or_filters = [
@@ -69,7 +85,8 @@ def get_agents(search: str = "", page_length: int = 100, page: int = 1) -> list[
             ["name", "like", f"%{search}%"],
         ]
 
-    page_length, page = int(page_length), max(1, int(page))
+    page_length = min(max(1, cint(page_length)), MAX_AGENT_PAGE_LENGTH)
+    page = max(1, cint(page))
     agents = frappe.get_list(
         "HD Agent",
         fields=["name", "agent_name", "user_image"],
@@ -141,6 +158,7 @@ def get_doc_history(
     When the request carries `start`, `page_length` or `order_by`, the result is paginated and returned as
     `{"data": [...], "total": n}` instead.
     """
+    _ensure_history_doctype(doctype)
     docname = str(docname)
     frappe.has_permission(doctype, "read", docname, throw=True)
     if order_by not in ("creation desc", "creation asc"):
@@ -338,6 +356,7 @@ def get_doc_with_meta(doctype: str, docname: str | int | None = None) -> dict[st
 
     Without `docname` this describes a new document, or the single record of a single doctype.
     """
+    _ensure_history_doctype(doctype)
     if docname:
         frappe.has_permission(doctype, "read", docname, throw=True)
         doc = frappe.get_doc(doctype, docname)
@@ -368,6 +387,7 @@ def get_doc_with_meta(doctype: str, docname: str | int | None = None) -> dict[st
 @frappe.read_only()
 def get_link_titles(doctype: str, names: list[str] | str) -> dict[str, str]:
     """Map each name to its title, permission-checked; names without a readable title are left out."""
+    _ensure_agent()
     if isinstance(names, str):
         names = frappe.parse_json(names)
     names = [str(name) for name in names or [] if name]
@@ -378,3 +398,14 @@ def get_link_titles(doctype: str, names: list[str] | str) -> dict[str, str]:
         return {}
     rows = frappe.get_list(doctype, {"name": ["in", names]}, ["name", title_field], limit=len(names))
     return {row["name"]: row[title_field] for row in rows if row.get(title_field)}
+
+
+def _ensure_history_doctype(doctype: str) -> None:
+    _ensure_agent()
+    if doctype not in HISTORY_DOCTYPES:
+        frappe.throw(_("{0} is not available here.").format(doctype), frappe.PermissionError)
+
+
+def _ensure_agent() -> None:
+    if not is_agent():
+        frappe.throw(_("Only agents can do this."), frappe.PermissionError)

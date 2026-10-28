@@ -6,11 +6,12 @@ from frappe.model.document import Document
 from frappe.utils import cint
 
 from frappe_helpdesk_extended.common.names import TRIGGER
-from frappe_helpdesk_extended.rules.validation import validate_actions
+from frappe_helpdesk_extended.rules.validation import validate_actions, validate_conditions
 
 
 class HDXTrigger(Document):
     def validate(self) -> None:
+        validate_conditions(self, "trigger")
         validate_actions(self)
 
     def before_insert(self) -> None:

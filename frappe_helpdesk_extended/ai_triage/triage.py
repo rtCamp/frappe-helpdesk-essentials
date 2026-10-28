@@ -145,8 +145,13 @@ def enqueue_triage(ticket_name: str | int) -> None:
     )
 
 
+# Keeps one ticket's prompt, and its cost, bounded; the opening of a ticket carries what triage needs.
+TICKET_TEXT_LIMIT = 20000
+
+
 def ticket_text(ticket: Document) -> str:
-    return f"Subject: {ticket.subject}\n\n{frappe.utils.strip_html(ticket.description or '')}"
+    text = f"Subject: {ticket.subject}\n\n{frappe.utils.strip_html(ticket.description or '')}"
+    return text[:TICKET_TEXT_LIMIT]
 
 
 def run_triage(ticket_name: str | int) -> None:
@@ -222,7 +227,9 @@ def _settle(ticket_name: str) -> None:
     """
     if triage_status(ticket_name) in ("Completed", "Failed"):
         try:
-            rules_bridge.run_deferred_created_pass(ticket_name, fire=not has_lock_deadline_passed(ticket_name))
+            fire = not has_lock_deadline_passed(ticket_name)
+            if rules_bridge.run_deferred_created_pass(ticket_name, fire=fire) and not fire:
+                log_dropped_created_pass(ticket_name, "its triage finished after the timeout")
         except Exception:
             frappe.log_error(
                 title=f"AI triage: held trigger pass for ticket {ticket_name} failed",
@@ -253,10 +260,15 @@ def _record(ticket_name: str, values: dict, run: dict) -> None:
         update_modified=False,
     )
     _log(ticket_name, {**values, **run, "error": ""})
-    if not rules_bridge.is_created_pass_pending(ticket_name):
-        rules_bridge.run_updated_pass(ticket_name, before_doc=before)
-    # Background job: persist the result before the trigger pass is released.
+    # Background job: the result is kept even if the trigger pass below fails.
     frappe.db.commit()  # nosemgrep
+    if not rules_bridge.is_created_pass_pending(ticket_name):
+        try:
+            rules_bridge.run_updated_pass(ticket_name, before_doc=before)
+        except Exception:
+            frappe.log_error(title=f"AI triage: trigger pass after triage of ticket {ticket_name} failed")
+        # Background job: persist what the trigger pass wrote.
+        frappe.db.commit()  # nosemgrep
 
 
 def _record_failure(ticket_name: str, error: str) -> None:
@@ -308,3 +320,15 @@ def get_lock_seconds_remaining(ticket_name: str | int) -> int | None:
     if not deadline:
         return None
     return max(0, round((deadline - now_datetime()).total_seconds()))
+
+
+def log_dropped_created_pass(ticket_name: str, reason: str) -> None:
+    """Record in the Error Log that a held "created" trigger pass was released without running."""
+    frappe.log_error(
+        title=f"AI triage: created triggers skipped for ticket {ticket_name}",
+        message=(
+            f'The ticket\'s "created" triggers were held for AI triage and released without running, because '
+            f"{reason} (lock_timeout_minutes = {lock_timeout_minutes()}). Raise the timeout in HDX Settings if "
+            "triage often takes longer."
+        ),
+    )

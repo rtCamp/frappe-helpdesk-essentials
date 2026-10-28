@@ -98,7 +98,9 @@ def add_tag(tag):
     return action("Ticket", "_add_tags", tag)
 
 
-def make_trigger(meet_all=None, meet_any=None, actions=(), category=None, label="trigger", **fields):
+def make_trigger(
+    meet_all=None, meet_any=None, actions=(), category=None, label="trigger", skip_validation=False, **fields
+):
     category = category or frappe.get_doc(
         {"doctype": names.TRIGGER_CATEGORY, "category_name": f"{PREFIX}{label}"}
     ).insert(ignore_permissions=True)
@@ -112,7 +114,10 @@ def make_trigger(meet_all=None, meet_any=None, actions=(), category=None, label=
             "actions": list(actions),
             **fields,
         }
-    ).insert(ignore_permissions=True)
+    )
+    # A rule saved before save-time validation existed, to test the run-time guards.
+    trigger.flags.ignore_validate = skip_validation
+    trigger.insert(ignore_permissions=True)
     reset_rule_state()
     return trigger
 

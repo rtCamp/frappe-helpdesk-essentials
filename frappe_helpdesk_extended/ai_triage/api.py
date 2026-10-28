@@ -2,12 +2,16 @@
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 
 from frappe_helpdesk_extended.ai_triage import settings
 from frappe_helpdesk_extended.ai_triage.gate import is_agent_freeze_active, validate_ticket_not_awaiting_triage
 from frappe_helpdesk_extended.ai_triage.triage import enqueue_triage, get_lock_seconds_remaining, mark_pending
 from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.common.permissions import is_agent
+
+# Each re-triage is a paid model call.
+RETRIAGE_LIMIT_PER_MINUTE = 30
 
 
 @frappe.whitelist(methods=["GET"])
@@ -43,6 +47,7 @@ def get_ticket_triage(ticket: str | int) -> dict | None:
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=RETRIAGE_LIMIT_PER_MINUTE, seconds=60)
 def retriage_ticket(ticket: str | int) -> dict:
     """Mark the ticket's triage Pending and queue a new job."""
     if not ticket:
@@ -78,6 +83,7 @@ def _options(doctype: str) -> list[dict]:
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def get_intent_options() -> list[dict]:
+    """Enabled intents as picker options, labelled by title."""
     return _options(names.TRIAGE_INTENT)
 
 
@@ -85,4 +91,5 @@ def get_intent_options() -> list[dict]:
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def get_sub_intent_options() -> list[dict]:
+    """Enabled sub-intents as picker options, labelled by title."""
     return _options(names.TRIAGE_SUB_INTENT)

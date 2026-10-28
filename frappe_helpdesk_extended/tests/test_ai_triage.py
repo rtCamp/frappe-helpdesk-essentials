@@ -79,6 +79,11 @@ def clear_ai_caches():
     triage.clear_catalogue_cache()
 
 
+def skipped_pass_logs(ticket):
+    # Error Logs outlive the test's rollback and ticket names are reused, so tests compare counts.
+    return frappe.db.count("Error Log", {"method": f"AI triage: created triggers skipped for ticket {ticket.name}"})
+
+
 def created_minutes_ago(ticket, minutes):
     frappe.db.set_value("HD Ticket", ticket.name, "creation", add_to_date(now_datetime(), minutes=-minutes))
 
@@ -254,6 +259,10 @@ class TestClassification(TriageTestCase):
         self.assertEqual(self.triage_values(ticket).status, "Pending")
         self.enqueue.assert_called_once()
 
+    def test_the_ticket_text_sent_to_the_model_is_capped(self):
+        ticket = make_ticket(description="x" * (triage.TICKET_TEXT_LIMIT * 2))
+        self.assertEqual(len(triage.ticket_text(ticket)), triage.TICKET_TEXT_LIMIT)
+
     def test_intent_options_show_titles_and_store_names(self):
         self.assertIn({"label": INTENT_TITLE, "value": "billing_key"}, get_intent_options())
 
@@ -425,10 +434,26 @@ class TestHeldCreatedPass(TriageTestCase):
     def test_sweep_releases_passes_past_the_timeout(self):
         late, fresh = make_ticket("late"), make_ticket("fresh")
         created_minutes_ago(late, 10)
+        logs_before = skipped_pass_logs(late)
         gate.release_expired_passes()
         self.assertFalse(rules_bridge.is_created_pass_pending(late.name))
         self.assertTrue(rules_bridge.is_created_pass_pending(fresh.name))
         self.assertNotIn("billing-by-ai", tags(late.name))
+        self.assertEqual(skipped_pass_logs(late), logs_before + 1)
+
+    def test_a_pass_released_after_the_timeout_is_logged(self):
+        ticket = make_ticket()
+        created_minutes_ago(ticket, 10)
+        logs_before = skipped_pass_logs(ticket)
+        self.run_job(ticket)
+        self.assertEqual(skipped_pass_logs(ticket), logs_before + 1)
+
+    def test_a_zero_timeout_does_not_hold_the_created_pass(self):
+        self.enable_ai(require_triage_before_triggers=1, lock_timeout_minutes=0)
+        make_trigger([["Ticket", "_ticket_event", "is", "created"]], actions=[add_tag("created")], label="any")
+        ticket = make_ticket()
+        self.assertFalse(rules_bridge.is_created_pass_pending(ticket.name))
+        self.assertIn("created", tags(ticket.name))
 
 
 class TestFreeze(TriageTestCase):
@@ -539,12 +564,15 @@ class TestRulesMacrosViews(TriageTestCase):
         self.assertIn(self.ticket.name, matches)
 
     def test_rule_actions_set_ai_fields_but_not_the_jobs_own(self):
+        with self.assertRaises(frappe.ValidationError):
+            make_trigger([ON_UPDATED], actions=[action("Ticket", names.TRIAGE_STATUS, "Failed")], label="bad")
         make_trigger(
             [ON_UPDATED],
             actions=[
                 action("Ticket", names.TRIAGE_PRIORITY, "urgent"),
                 action("Ticket", names.TRIAGE_STATUS, "Failed"),
             ],
+            skip_validation=True,
         )
         process_triggers(frappe.get_doc("HD Ticket", self.ticket.name), event="updated")
         values = self.triage_values(self.ticket)

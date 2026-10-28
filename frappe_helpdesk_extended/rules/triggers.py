@@ -158,6 +158,9 @@ def _load_enabled_triggers() -> list[frappe._dict]:
 
     for trigger in triggers:
         trigger.actions = actions_by_parent.get(trigger.name, [])
+        # Parsed once per request instead of on every match.
+        trigger.meet_all = parse_json(trigger.meet_all)
+        trigger.meet_any = parse_json(trigger.meet_any)
 
     frappe.local.hdx_trigger_list = triggers
     return triggers
@@ -203,6 +206,9 @@ def process_triggers(
 
     processing.add(str(doc.name))
     frappe.flags.hdx_in_rules = True
+    # A failed run undoes its own writes; the save that started it goes on.
+    savepoint = f"hdx_triggers_{frappe.generate_hash(length=8)}"
+    frappe.db.savepoint(savepoint)
     try:
         triggers = _load_enabled_triggers()
 
@@ -243,12 +249,14 @@ def process_triggers(
                 after_commit=True,
             )
     except Exception:
+        frappe.db.rollback(save_point=savepoint)
         trigger_logger.error(
             "Ticket %s | event=%s | error during trigger processing: %s",
             doc.name,
             event,
             frappe.get_traceback(),
         )
+        frappe.log_error(title=f"Triggers: run failed on ticket {doc.name} ({event})")
     finally:
         processing.discard(str(doc.name))
         if not processing:

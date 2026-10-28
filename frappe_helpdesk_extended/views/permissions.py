@@ -13,7 +13,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from frappe_helpdesk_extended.common import names
-from frappe_helpdesk_extended.common.permissions import is_agent, is_manager, user_teams
+from frappe_helpdesk_extended.common.permissions import READ_PTYPES, is_agent, is_manager, user_teams
 
 GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
 
@@ -47,7 +47,7 @@ def has_permission(doc: Document, ptype: str | None = None, user: str | None = N
     user = user or frappe.session.user
     if _stock_rules_apply(doc, user) or is_manager(user):
         return True
-    if ptype == "read":
+    if ptype in READ_PTYPES:
         return can_read(doc, user)
     return scope(doc) == PERSONAL and doc.get("user") in (user, None, "")
 

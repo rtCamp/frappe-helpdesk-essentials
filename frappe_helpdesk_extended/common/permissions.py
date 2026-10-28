@@ -34,3 +34,7 @@ def team_member_subquery(user: str) -> QueryBuilder:
 
 def user_teams(user: str) -> set[str]:
     return {row[0] for row in team_member_subquery(user).run()}
+
+
+# Permission types that only read a record; a hook that grants read grants these too.
+READ_PTYPES = (None, "read", "select", "report", "export", "print")

@@ -73,7 +73,9 @@ desk/              the agent UI build: stock Helpdesk's source with desk/src_ove
 
 `HDX Settings`: `automations_enabled` (hourly automations on or off), and the AI triage section: switch,
 provider (OpenAI-compatible or Azure OpenAI), endpoint, API key, model (Azure: deployment name), API
-version, prompt, and the triage wait for new tickets. With AI triage off, nothing of it runs.
+version, prompt, and the triage wait for new tickets. With AI triage off, nothing of it runs. The provider
+fields (provider, endpoint, API key, model, API version, timeout, extra headers) are at permission level 1, which
+only System Managers get: they decide where ticket text and the key are sent. Agent Managers edit the rest.
 
 ## Views
 
@@ -91,12 +93,19 @@ version, prompt, and the triage wait for new tickets. With AI triage off, nothin
 - **Pages:** the sidebar's Automation section has Triggers (grouped by category, reorder, move, merge),
   Automations and Macros, each with an editor page and history. The ticket page has **Apply Macro**
   (button, or `/` outside an editor); the ticket list's selection menu applies a macro to many tickets in
-  background jobs (`hdx:bulk_macro_chunk_complete` reports progress).
+  background jobs (`hdx:bulk_macro_chunk_complete` reports progress), at most 1,000 tickets and 10 bulk runs
+  per IP address per minute.
 - **Who may do what:** agents read triggers and automations; System and Agent Managers create and edit
   them. Every agent reads Global macros, Team macros of their teams and their own Personal macros;
   agents create and edit only Personal macros, managers any.
 - **Hourly automations** run from `scheduler_events.hourly_long` while `HDX Settings.automations_enabled`
-  is on.
+  is on. Each ticket runs in its own savepoint, so a failure undoes only that ticket's writes and is logged.
+  Automations have no current user: templates get no `current_user`, and `(current_user)` assignees and
+  "Current User" notifications are skipped.
+- **Failures and validation:** a trigger run that fails is rolled back, the ticket's own save goes on, and the
+  failure is in the Error Log. Saving a rule refuses condition JSON that does not parse, unknown condition or
+  action categories, protected fields (section 2) and ticket fields that do not exist; the engine still skips
+  such rows at run time for rules saved before these checks.
 - **A macro applies all at once.** On the ticket page, a macro with a response puts it in the reply or comment
   editor and *stages* its field changes (a bar under the Reply / Comment buttons, with **Apply now** and
   discard). Send or Comment then calls `rules.macros.submit_ticket_changes`, which applies the changes and
@@ -138,9 +147,13 @@ ticket's AI fields stay in place, and rules, macros and views can still use them
   **Re Triage** in the actions menu; `hdx:triage_complete` refreshes open pages.
 - **Rules wait for triage** with `require_triage_before_triggers`: the ticket's "created" trigger pass is held
   until triage settles, so conditions on the AI fields can match on creation. Meanwhile agents cannot save the ticket,
-  reply, comment or apply macros, for at most `lock_timeout_minutes` after creation. A pass released after that
-  timeout is claimed but not run, and a daily sweep releases passes whose job was lost, so the ticket is not kept
-  out of hourly automations. `block_macros_while_pending` also blocks macros while a re-triage is pending.
+  reply, comment or apply macros, for at most `lock_timeout_minutes` after creation; 0 means no wait, and the
+  pass runs at creation as it would without AI triage. A pass released after that timeout is claimed but not run
+  and recorded in the Error Log, and a daily sweep releases (and logs) passes whose job was lost, so the ticket is
+  not kept out of hourly automations. `block_macros_while_pending` also blocks macros while a re-triage is
+  pending.
+- **Limits:** re-triage is limited to 30 calls per IP address per minute, and the text sent to the model (subject
+  and description) to 20,000 characters.
 - **Rules, macros and views** use the fields as any other ticket field: `["Ticket", "hdx_intent", ...]`
   conditions and actions, macro rows with `field = "hdx_sentiment"`, list filters and columns. There is no
   separate "AI Triage" category.
@@ -271,8 +284,8 @@ nested list. The strings `"and"` / `"or"` sit between items; a group's conjuncti
 | `like` / `not like` | case-insensitive substring match (`%` is not a wildcard) |
 | `in` / `not in` | value is a comma-separated list (or JSON list); exact, case-sensitive membership |
 | `is` | value `"set"` or `"not set"` |
-| `<` `>` `<=` `>=` | numeric compare; on `status`, compares `HD Ticket Status.order` |
-| `between` | value `[from, to]` or `"from,to"` |
+| `<` `>` `<=` `>=` | numbers as numbers, Date/Datetime fields and ISO dates as dates; values that are neither never match; on `status`, compares `HD Ticket Status.order` |
+| `between` | value `[from, to]` or `"from,to"`, inclusive, ordered as `<` is |
 | `changed`, `not_changed` | value `""`; triggers only; false on a `created` event |
 | `changed_from`, `changed_to`, `not_changed_from`, `not_changed_to` | value is the old / new value; triggers only; not for Check fields |
 
@@ -382,16 +395,19 @@ Action rows: `{"category", "sub_category", "value", "subject", "message"}`, run 
 | `Notify By` | `user_email` (also when empty) | recipient (1.7) | subject (Jinja; default `Update on Ticket <name>`), message (Jinja) | email + Communication |
 | `Notify By` | `team_email` | `_assigned_team` or a team | same | email to all team members |
 
-Fields actions may not set: `customer`, `_assign` (use `_assignee`), `hdx_solved_on`, `hdx_direct_closed_on`,
-`hdx_status_changed_on`, `hdx_created_pass_pending`, `hdx_triage_status` and the three triage confidences. The
-other AI triage fields are set like any ticket field (`["Ticket", "hdx_sentiment", "Negative"]`).
+Fields actions may not set (refused when the rule is saved): `customer`, `_assign` (use `_assignee`),
+`hdx_solved_on`, `hdx_direct_closed_on`, `hdx_status_changed_on`, `hdx_created_pass_pending`, `hdx_triage_status`
+and the three triage confidences. The other AI triage fields are set like any ticket field
+(`["Ticket", "hdx_sentiment", "Negative"]`).
+
+A template that fails to render produces nothing: the email, reply or comment is skipped and the error logged.
 
 Triggers: category order, then trigger order; each trigger fires at most once per save; up to 20 passes, stopping
 after the first pass in which nothing fired.
 
 ### 2.1 Jinja (subject, message, macro response)
 
-Sandboxed (no Frappe globals); undefined values render as empty. Variables: `ticket` (every HD Ticket field,
+Sandboxed: no Frappe globals, no includes, Frappe's filters only; undefined values render as empty. Variables: `ticket` (every HD Ticket field,
 including earlier changes in the same run), `customer` (the HD Customer, all fields), `requester` and
 `current_user` (User: `first_name`, `last_name`, `middle_name`, `full_name`, `username`, `email`, `mobile_no`,
 `phone`, `gender`, `language`, `time_zone`, `name`).

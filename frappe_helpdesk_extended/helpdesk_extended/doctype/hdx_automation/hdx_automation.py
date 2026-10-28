@@ -3,11 +3,12 @@
 
 from frappe.model.document import Document
 
-from frappe_helpdesk_extended.rules.validation import validate_actions
+from frappe_helpdesk_extended.rules.validation import validate_actions, validate_conditions
 
 
 class HDXAutomation(Document):
     def validate(self) -> None:
+        validate_conditions(self, "automation")
         validate_actions(self)
 
     @staticmethod

@@ -84,42 +84,49 @@
    "depends_on": "eval:doc.ai_enabled",
    "fieldname": "ai_provider_section",
    "fieldtype": "Section Break",
-   "label": "Provider"
+   "label": "Provider",
+   "permlevel": 1
   },
   {
    "default": "OpenAI-compatible",
    "fieldname": "provider",
    "fieldtype": "Select",
    "label": "Provider",
-   "options": "OpenAI-compatible\nAzure OpenAI"
+   "options": "OpenAI-compatible\nAzure OpenAI",
+   "permlevel": 1
   },
   {
    "description": "Base URL, e.g. https://api.openai.com/v1, https://generativelanguage.googleapis.com/v1beta/openai (Gemini) or https://<resource>.openai.azure.com",
    "fieldname": "endpoint",
    "fieldtype": "Data",
-   "label": "Endpoint"
+   "label": "Endpoint",
+   "permlevel": 1
   },
   {
    "fieldname": "api_key",
    "fieldtype": "Password",
-   "label": "API Key"
+   "label": "API Key",
+   "permlevel": 1
   },
   {
    "fieldname": "ai_provider_column_break",
-   "fieldtype": "Column Break"
+   "fieldtype": "Column Break",
+   "permlevel": 1
   },
   {
    "description": "For Azure OpenAI, the deployment name",
    "fieldname": "model",
    "fieldtype": "Data",
-   "label": "Model"
+   "label": "Model",
+   "permlevel": 1
   },
   {
    "default": "2024-12-01-preview",
    "depends_on": "eval:doc.provider==\"Azure OpenAI\"",
    "fieldname": "api_version",
    "fieldtype": "Data",
-   "label": "API Version"
+   "label": "API Version",
+   "permlevel": 1
   },
   {
    "default": "45",
@@ -127,13 +134,15 @@
    "fieldname": "request_timeout",
    "fieldtype": "Int",
    "label": "Request Timeout (Seconds)",
-   "non_negative": 1
+   "non_negative": 1,
+   "permlevel": 1
   },
   {
    "description": "Extra request headers, one \"Name: value\" per line. Write {api_key} to insert the API Key; when any header does, the default Authorization (or Azure api-key) header is not sent. Example for Azure API Management: Ocp-Apim-Subscription-Key: {api_key}",
    "fieldname": "extra_headers",
    "fieldtype": "Small Text",
-   "label": "Extra Headers"
+   "label": "Extra Headers",
+   "permlevel": 1
   },
   {
    "depends_on": "eval:doc.ai_enabled",
@@ -151,7 +160,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-08 12:00:00.000000",
+ "modified": "2026-10-28 15:29:23.165499",
  "modified_by": "Administrator",
  "module": "Helpdesk Extended",
  "name": "HDX Settings",
@@ -171,6 +180,12 @@
    "read": 1,
    "role": "Agent Manager",
    "write": 1
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "role": "System Manager",
+   "permlevel": 1
   }
  ],
  "row_format": "Dynamic",

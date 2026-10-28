@@ -7,8 +7,18 @@ from typing import Any, Self
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils.jinja import _get_jenv
+from frappe.utils.jinja import set_filters
+from frappe.utils.safe_exec import UNSAFE_ATTRIBUTES
 from jinja2 import ChainableUndefined, Environment
+from jinja2.sandbox import SandboxedEnvironment
+
+# As Frappe's own sandbox: string formatting stays available to templates.
+_BLOCKED_ATTRIBUTES = UNSAFE_ATTRIBUTES - {"format", "format_map"}
+
+
+class _RestrictedEnvironment(SandboxedEnvironment):
+    def is_safe_attribute(self, obj: Any, attr: str, value: Any) -> bool:
+        return attr not in _BLOCKED_ATTRIBUTES and super().is_safe_attribute(obj, attr, value)
 
 
 class _SilentUndefined(ChainableUndefined):
@@ -52,18 +62,15 @@ def safe_fields(doctype: str) -> list[str]:
 def _get_restricted_jenv() -> Environment:
     """A sandboxed Jinja environment for user-authored templates, cached per request.
 
-    It overlays Frappe's ``_get_jenv()`` to keep its ``FrappeSandboxedEnvironment``, ``UNSAFE_ATTRIBUTES``
-    blocklist and built-in filters, but leaves out ``get_safe_globals()`` (which exposes ``frappe.get_doc``,
-    ``frappe.call``, ``frappe.sendmail``, ``frappe.qb`` and more) and ``get_jinja_hooks()`` (hook methods
-    import frappe internally and can escape the sandbox).
+    It has Frappe's attribute blocklist and filters, but none of ``get_safe_globals()`` (``frappe.get_doc``,
+    ``frappe.call``, ``frappe.sendmail``, ``frappe.qb`` and more), no Jinja hooks, and no template loader, so a
+    template can neither call into Frappe nor include files.
     """
     if jenv := getattr(frappe.local, "hdx_restricted_jenv", None):
         return jenv
 
-    jenv = _get_jenv().overlay()
-    # The base env uses DebugUndefined, which is too strict for user content that may reference the
-    # globals stripped above.
-    jenv.undefined = _SilentUndefined
+    jenv = _RestrictedEnvironment(undefined=_SilentUndefined, cache_size=32)
+    set_filters(jenv)
 
     frappe.local.hdx_restricted_jenv = jenv
     return jenv

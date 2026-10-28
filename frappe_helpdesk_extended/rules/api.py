@@ -4,12 +4,14 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from frappe_helpdesk_extended.common.names import TRIGGER, TRIGGER_CATEGORY
 
 
 @frappe.whitelist(methods=["POST"])
 def delete_category(category: str) -> None:
+    """Delete a trigger category and every trigger in it."""
     frappe.has_permission(TRIGGER_CATEGORY, "delete", throw=True)
     frappe.has_permission(TRIGGER, "delete", throw=True)
     if not frappe.db.exists(TRIGGER_CATEGORY, category):
@@ -22,9 +24,13 @@ def delete_category(category: str) -> None:
 
 @frappe.whitelist(methods=["POST"])
 def move_to_category(category: str, triggers: list[str]) -> None:
+    """Move triggers to the end of another category, in the order given."""
     frappe.has_permission(TRIGGER, "write", throw=True)
+    if isinstance(triggers, str):
+        triggers = json.loads(triggers)
     if not frappe.db.exists(TRIGGER_CATEGORY, category):
         frappe.throw(_("Category {0} does not exist").format(category))
+    _ensure_triggers_exist(triggers)
 
     last_trigger = frappe.get_all(
         TRIGGER,
@@ -33,7 +39,7 @@ def move_to_category(category: str, triggers: list[str]) -> None:
         order_by="trigger_order DESC",
         limit=1,
     )
-    next_order = int(last_trigger[0].trigger_order or 0) + 1 if last_trigger else 1
+    next_order = cint(last_trigger[0].trigger_order) + 1 if last_trigger else 1
 
     for name in triggers:
         frappe.db.set_value(
@@ -47,7 +53,9 @@ def move_to_category(category: str, triggers: list[str]) -> None:
 
 @frappe.whitelist(methods=["POST"])
 def merge_category(source: str, target: str) -> None:
+    """Move every trigger of `source` into `target`, renumber them, and delete `source`."""
     frappe.has_permission(TRIGGER_CATEGORY, "delete", throw=True)
+    frappe.has_permission(TRIGGER, "write", throw=True)
     if source == target:
         frappe.throw(_("Source and target category cannot be the same"))
     if not frappe.db.exists(TRIGGER_CATEGORY, source):
@@ -81,6 +89,19 @@ def reorder_triggers(data: list[dict]) -> None:
     if isinstance(data, str):
         data = json.loads(data)
 
+    _ensure_categories_exist(
+        [category.get("id") for category in data if category.get("id")]
+        + [
+            trigger.get("category")
+            for category in data
+            for trigger in category.get("triggers", [])
+            if trigger.get("category")
+        ]
+    )
+    _ensure_triggers_exist(
+        [trigger.get("name") for category in data for trigger in category.get("triggers", []) if trigger.get("name")]
+    )
+
     for category in data:
         category_id = category.get("id")
         category_order = category.get("order")
@@ -89,7 +110,7 @@ def reorder_triggers(data: list[dict]) -> None:
                 TRIGGER_CATEGORY,
                 category_id,
                 "category_order",
-                int(category_order),
+                cint(category_order),
                 update_modified=False,
             )
         for trigger in category.get("triggers", []):
@@ -97,7 +118,7 @@ def reorder_triggers(data: list[dict]) -> None:
             trigger_order = trigger.get("order")
             trigger_category = trigger.get("category")
             if trigger_name and trigger_order is not None:
-                update_fields = {"trigger_order": int(trigger_order)}
+                update_fields = {"trigger_order": cint(trigger_order)}
                 if trigger_category:
                     update_fields["trigger_category"] = trigger_category
                 frappe.db.set_value(
@@ -152,3 +173,21 @@ def get_triggers_ordered() -> list[dict]:
         )
 
     return result
+
+
+def _ensure_triggers_exist(trigger_names: list[str]) -> None:
+    if not trigger_names:
+        return
+    missing = set(trigger_names) - set(frappe.get_all(TRIGGER, {"name": ("in", trigger_names)}, pluck="name"))
+    if missing:
+        frappe.throw(_("Trigger {0} does not exist").format(", ".join(sorted(missing))))
+
+
+def _ensure_categories_exist(category_names: list[str]) -> None:
+    if not category_names:
+        return
+    missing = set(category_names) - set(
+        frappe.get_all(TRIGGER_CATEGORY, {"name": ("in", category_names)}, pluck="name")
+    )
+    if missing:
+        frappe.throw(_("Category {0} does not exist").format(", ".join(sorted(missing))))

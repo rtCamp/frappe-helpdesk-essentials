@@ -1,12 +1,14 @@
 """Macros: preview and apply a macro's field changes and response on a ticket, one or in bulk."""
 
 import gc
+from typing import Any
 
 import frappe
 from frappe import _
 from frappe.desk.form.assign_to import _add as assign_add
 from frappe.desk.form.assign_to import clear as assign_clear
 from frappe.model.document import Document
+from frappe.rate_limiter import rate_limit
 from frappe.utils import strip_html_tags
 from helpdesk.utils import is_agent
 
@@ -94,6 +96,30 @@ def parse_user_values(value: str | list[str] | tuple[str, ...] | None) -> list[s
     )
 
 
+def validate_special_value(field: str, value: Any) -> None:
+    """Check the value of a special action (tags, assignee, follower) names something that exists."""
+    label = SPECIAL_FIELD_LABELS.get(field, field)
+
+    if field in ("_add_tags", "_remove_tags", "_set_tags"):
+        if not value or not str(value).strip():
+            frappe.throw(_("{0} requires at least one tag.").format(frappe.bold(label)))
+
+    elif field == "_assignee":
+        # `@me` is whoever applies the macro, so it is checked when the macro is applied, not here.
+        tokens = split_user_values(value)
+        if not tokens:
+            frappe.throw(_("{0} requires at least one user.").format(frappe.bold(label)))
+        missing = [user for user in tokens if user != ME_SENTINEL and not frappe.db.exists("User", user)]
+        if missing:
+            frappe.throw(_("{0}: user {1} does not exist.").format(frappe.bold(label), frappe.bold(", ".join(missing))))
+
+    elif field == "_add_follower":
+        if not value or not str(value).strip():
+            frappe.throw(_("{0} requires a user.").format(frappe.bold(label)))
+        if not frappe.db.exists("User", str(value).strip()):
+            frappe.throw(_("{0}: user {1} does not exist.").format(frappe.bold(label), frappe.bold(value)))
+
+
 def _validate_field_updates(field_updates: list[dict] | None) -> None:
     """Check an agent's ``field_updates`` payload.
 
@@ -128,7 +154,9 @@ def _validate_field_updates(field_updates: list[dict] | None) -> None:
             )
         field_name = update["field"].strip().lower()
 
-        if field_name not in SPECIAL_MACRO_FIELDS:
+        if field_name in SPECIAL_MACRO_FIELDS:
+            validate_special_value(field_name, update["value"])
+        else:
             if not ticket_meta.has_field(field_name):
                 frappe.throw(
                     _("Field {0} does not exist on HD Ticket.").format(frappe.bold(update["field"])),
@@ -496,9 +524,11 @@ def _as_dict(value: str | dict | None, name: str) -> dict | None:
 
 
 BULK_MACRO_CHUNK_SIZE = 100
+BULK_MACRO_MAX_TICKETS = 1000
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=10, seconds=60)
 def apply_macro_bulk(macro_name: str, ticket_ids: str | list[str | int], bulk_id: str | None = None) -> dict:
     """Queue the macro for the tickets as background jobs of BULK_MACRO_CHUNK_SIZE tickets each."""
     if not is_agent():
@@ -510,6 +540,11 @@ def apply_macro_bulk(macro_name: str, ticket_ids: str | list[str | int], bulk_id
     if not isinstance(ticket_ids, list):
         frappe.throw(
             _("ticket_ids must be a list of ticket IDs."),
+            frappe.ValidationError,
+        )
+    if len(ticket_ids) > BULK_MACRO_MAX_TICKETS:
+        frappe.throw(
+            _("A macro can be applied to at most {0} tickets at a time.").format(BULK_MACRO_MAX_TICKETS),
             frappe.ValidationError,
         )
 

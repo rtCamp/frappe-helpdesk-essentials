@@ -4,10 +4,11 @@ import frappe
 
 from frappe_helpdesk_extended.common import api, names
 
-from .utils import PREFIX, RulesTestCase, as_user, macro_action, make_agent, make_macro
+from .utils import PREFIX, RulesTestCase, as_user, macro_action, make_agent, make_macro, make_ticket, make_user
 
 AGENT = f"{PREFIX}api.agent@example.com"
 MANAGER = f"{PREFIX}api.manager@example.com"
+CUSTOMER = f"{PREFIX}api.customer@example.com"
 
 
 class TestUIContext(RulesTestCase):
@@ -57,3 +58,33 @@ class TestAgentsAndHistory(RulesTestCase):
         contents = " ".join(entry["content"] for entry in history)
         self.assertIn("changed Description", contents)
         self.assertIn("added action: Add Tags = x", contents)
+
+    def test_history_and_meta_are_for_agents_and_the_apps_own_doctypes(self):
+        make_agent(AGENT)
+        make_user(CUSTOMER, ["HD Customer"], user_type="Website User")
+        ticket = make_ticket(raised_by=CUSTOMER)
+        for user in (CUSTOMER, AGENT):
+            with self.subTest(user=user), as_user(user):
+                with self.assertRaises(frappe.PermissionError):
+                    api.get_doc_history("HD Ticket", ticket.name)
+                with self.assertRaises(frappe.PermissionError):
+                    api.get_doc_with_meta("HD Ticket", ticket.name)
+        make_agent(MANAGER, roles=("Agent", "Agent Manager"))
+        with as_user(MANAGER):
+            self.assertIn("tabs", api.get_doc_with_meta(names.SETTINGS))
+
+
+class TestSettingsPermissions(RulesTestCase):
+    def test_agent_managers_cannot_change_the_ai_provider(self):
+        import frappe.client
+
+        make_agent(MANAGER, roles=("Agent", "Agent Manager"))
+        frappe.db.set_single_value(
+            names.SETTINGS, {"endpoint": "https://llm.example.invalid/v1", "automations_enabled": 1}
+        )
+        with as_user(MANAGER):
+            frappe.client.set_value(
+                names.SETTINGS, names.SETTINGS, {"endpoint": "https://elsewhere.example", "automations_enabled": 0}
+            )
+        self.assertEqual(frappe.db.get_single_value(names.SETTINGS, "endpoint"), "https://llm.example.invalid/v1")
+        self.assertEqual(frappe.db.get_single_value(names.SETTINGS, "automations_enabled"), 0)

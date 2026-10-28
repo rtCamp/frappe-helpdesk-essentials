@@ -11,7 +11,7 @@ from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.rules import automation
 from frappe_helpdesk_extended.rules.automation import _build_condition
 
-from .utils import RulesTestCase, action, add_tag, make_agent, make_automation, make_ticket, tags
+from .utils import RulesTestCase, action, add_tag, as_user, assignees, make_agent, make_automation, make_ticket, tags
 
 AGENT = "hdx.auto.agent@example.com"
 EVERY_TICKET = [["Ticket", "_hours_since_created", ">=", "0"]]
@@ -101,3 +101,48 @@ class TestAutomations(RulesTestCase):
             automation.execute()
         self.assertGreaterEqual(commit.call_count, 2)
         self.assertTrue(all("ran" in tags(ticket.name) for ticket in tickets))
+
+    def test_a_failing_ticket_keeps_none_of_its_writes(self):
+        ticket = make_ticket(priority="Low")
+        make_automation(EVERY_TICKET, actions=[add_tag("ran")])
+
+        def write_then_fail(doc, pending):
+            frappe.db.set_value("HD Ticket", doc.name, "priority", "High")
+            raise RuntimeError("boom")
+
+        with patch("frappe_helpdesk_extended.rules.automation.flush_pending", side_effect=write_then_fail):
+            automation.execute()
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Low")
+
+    def test_hours_equal_is_the_one_hour_window_in_memory(self):
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "creation", hours_ago(2.5), update_modified=False)
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        self.assertTrue(automation._eval_leaf(doc, ["Ticket", "_hours_since_created", "==", "2"]))
+        self.assertFalse(automation._eval_leaf(doc, ["Ticket", "_hours_since_created", "==", "5"]))
+
+    def test_hours_since_created_counts_from_creation(self):
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "opening_date", add_to_date(now_datetime(), days=-10).date())
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        self.assertFalse(automation._eval_leaf(doc, ["Ticket", "_hours_since_created", ">", "48"]))
+
+    def test_automation_templates_have_no_current_user(self):
+        ticket = make_ticket()
+        make_automation(
+            EVERY_TICKET,
+            actions=[action("Ticket", "_add_comment", message="Seen by {{ current_user.full_name }}.")],
+        )
+        automation.execute()
+        contents = frappe.get_all("HD Ticket Comment", {"reference_ticket": ticket.name}, pluck="content")
+        self.assertTrue(contents)
+        self.assertFalse([content for content in contents if "Administrator" in content])
+
+    def test_current_user_assignee_is_skipped(self):
+        # Run as an agent, so the old behaviour (assigning whoever runs the scheduler) would show.
+        make_agent(AGENT)
+        ticket = make_ticket()
+        make_automation(EVERY_TICKET, actions=[action("Ticket", "_assignee", "(current_user)")])
+        with as_user(AGENT):
+            automation.execute()
+        self.assertEqual(assignees(ticket.name), [])

@@ -28,8 +28,12 @@ def is_auto_triage_armed() -> bool:
 
 
 def is_gate_armed() -> bool:
-    """True when a new ticket's "created" trigger pass waits for its triage."""
-    return bool(is_auto_triage_armed() and _settings().require_triage_before_triggers)
+    """True when a new ticket's "created" trigger pass waits for its triage.
+
+    A lock timeout of 0 means no wait, so the pass runs at creation as it would without AI triage.
+    """
+    settings = _settings()
+    return bool(is_auto_triage_armed() and settings.require_triage_before_triggers and lock_timeout_minutes() > 0)
 
 
 def lock_timeout_minutes() -> int:

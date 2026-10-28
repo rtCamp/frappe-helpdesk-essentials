@@ -17,7 +17,7 @@ from frappe.utils import get_datetime, getdate, strip_html_tags
 from frappe.utils.jinja import validate_template
 
 from frappe_helpdesk_extended.common import names
-from frappe_helpdesk_extended.common.permissions import is_agent, is_manager, user_teams
+from frappe_helpdesk_extended.common.permissions import READ_PTYPES, is_agent, is_manager, user_teams
 
 GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
 
@@ -221,30 +221,9 @@ class HDXMacro(Document):
                     )
 
     def _validate_special_action(self, action: Document) -> None:
-        from frappe_helpdesk_extended.rules.macros import ME_SENTINEL, SPECIAL_FIELD_LABELS, split_user_values
+        from frappe_helpdesk_extended.rules.macros import validate_special_value
 
-        label = SPECIAL_FIELD_LABELS.get(action.field, action.field)
-
-        if action.field in ("_add_tags", "_remove_tags", "_set_tags"):
-            if not action.value or not action.value.strip():
-                frappe.throw(_("{0} requires at least one tag.").format(frappe.bold(label)))
-
-        elif action.field == "_assignee":
-            # `@me` is whoever applies the macro, so it is not checked against the author here.
-            tokens = split_user_values(action.value)
-            if not tokens:
-                frappe.throw(_("{0} requires at least one user.").format(frappe.bold(label)))
-            missing = [user for user in tokens if user != ME_SENTINEL and not frappe.db.exists("User", user)]
-            if missing:
-                frappe.throw(
-                    _("{0}: user {1} does not exist.").format(frappe.bold(label), frappe.bold(", ".join(missing)))
-                )
-
-        elif action.field == "_add_follower":
-            if not action.value or not action.value.strip():
-                frappe.throw(_("{0} requires a user.").format(frappe.bold(label)))
-            if not frappe.db.exists("User", action.value.strip()):
-                frappe.throw(_("{0}: user {1} does not exist.").format(frappe.bold(label), frappe.bold(action.value)))
+        validate_special_value(action.field, action.value)
 
     def _validate_response(self) -> None:
         if self.has_response:
@@ -287,7 +266,7 @@ def has_permission(doc: Document, ptype: str | None = None, user: str | None = N
     if ptype == "create":
         # A shared scope on a new macro is refused by validate with a clear message.
         return True
-    if ptype == "read":
+    if ptype in READ_PTYPES:
         return scope == GLOBAL or bool(teams & user_teams(user))
     return False
 

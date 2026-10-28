@@ -16,10 +16,11 @@ from frappe.model.document import Document
 from helpdesk.utils import is_agent
 
 from frappe_helpdesk_extended.ai_triage import settings
+from frappe_helpdesk_extended.ai_triage.settings import lock_timeout_minutes
 from frappe_helpdesk_extended.ai_triage.triage import (
     enqueue_triage,
-    get_lock_deadline,
     has_lock_deadline_passed,
+    log_dropped_created_pass,
 )
 from frappe_helpdesk_extended.common import names, rules_bridge
 from frappe_helpdesk_extended.common.local import local
@@ -127,11 +128,13 @@ def release_expired_passes() -> None:
         "HD Ticket", {names.CREATED_PASS_PENDING: 1}, ["name", "creation"], order_by="creation asc"
     )
     released = 0
+    timeout_minutes = lock_timeout_minutes()
+    now = frappe.utils.now_datetime()
     for row in pending:
-        deadline = get_lock_deadline(row.name)
-        if deadline and frappe.utils.now_datetime() > deadline:
-            if rules_bridge.run_deferred_created_pass(row.name, fire=False):
-                released += 1
+        deadline = frappe.utils.add_to_date(row.creation, minutes=timeout_minutes)
+        if now > deadline and rules_bridge.run_deferred_created_pass(row.name, fire=False):
+            log_dropped_created_pass(row.name, "its triage job did not finish")
+            released += 1
     if released:
         # Scheduler job: persist the released passes before logging.
         frappe.db.commit()  # nosemgrep

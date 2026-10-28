@@ -12,12 +12,15 @@ from frappe_helpdesk_extended.common.rules_bridge import (
     is_created_pass_pending,
     run_deferred_created_pass,
 )
+from frappe_helpdesk_extended.rules import api as rules_api
 from frappe_helpdesk_extended.rules.engine import (
+    apply_ctx,
     compare,
     create_communication,
     eval_comment_condition,
     eval_communication_condition,
 )
+from frappe_helpdesk_extended.rules.jinja import restricted_render_template
 from frappe_helpdesk_extended.rules.triggers import process_triggers
 
 from .utils import (
@@ -80,6 +83,23 @@ class TestCompare(UnitTestCase):
     def test_between(self):
         self.assertTrue(compare("2026-01-15", "between", ["2026-01-01", "2026-01-31"]))
         self.assertFalse(compare("2026-02-15", "between", "2026-01-01,2026-01-31"))
+
+    def test_between_orders_numbers_as_numbers(self):
+        self.assertTrue(compare("9", "between", "1,10"))
+        self.assertFalse(compare("11", "between", "1,10"))
+
+    def test_dates_order_as_dates(self):
+        self.assertTrue(compare("2026-01-05", "<", "2026-02-01", doctype="HD Ticket", fieldname="opening_date"))
+        self.assertFalse(compare("2026-03-05", "<", "2026-02-01", doctype="HD Ticket", fieldname="opening_date"))
+        self.assertTrue(compare("2026-03-05", ">=", "2026-02-01"))
+
+    def test_values_that_cannot_be_ordered_never_match(self):
+        self.assertFalse(compare("abc", "<=", "def"))
+        self.assertFalse(compare("", ">=", "0"))
+
+    def test_like_treats_percent_as_a_character(self):
+        self.assertTrue(compare("50% off", "like", "50%"))
+        self.assertFalse(compare("500 off", "like", "50%"))
 
     def test_change_operators_need_a_before_value(self):
         self.assertTrue(compare("Open", "changed", None, before_actual="Replied"))
@@ -253,9 +273,15 @@ class TestConditionKeys(RulesTestCase):
         self.assertTrue(self.fires_on(ticket, meet_any=[is_high, "or", is_low]))
         self.assertTrue(self.fires_on(ticket, [["Ticket", "status", "==", "Open"], "and", [is_low, "or", is_high]]))
 
-    def test_unknown_category_never_matches(self):
+    def test_unknown_category_is_refused_on_save_and_never_matches(self):
+        with self.assertRaises(frappe.ValidationError):
+            make_trigger([["Nonexistent", "x", "==", "y"]], actions=[add_tag("unknown")], label="unknown")
         ticket = make_ticket()
-        self.assertFalse(self.fires_on(ticket, [["Nonexistent", "x", "==", "y"]]))
+        make_trigger(
+            [["Nonexistent", "x", "==", "y"]], actions=[add_tag("unknown")], label="legacy", skip_validation=True
+        )
+        process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+        self.assertNotIn("unknown", tags(ticket.name))
 
 
 class TestActions(RulesTestCase):
@@ -282,9 +308,24 @@ class TestActions(RulesTestCase):
         self.assertTrue(row[names.DIRECT_CLOSED_ON])
         self.assertEqual(row[names.DIRECT_CLOSED_ON], row[names.SOLVED_ON])
 
-    def test_protected_fields_are_not_written(self):
-        ticket = self.fire(action("Ticket", names.SOLVED_ON, "2020-01-01 00:00:00"), action("Ticket", "_assign", "[]"))
+    def test_protected_fields_are_refused_on_save_and_not_written(self):
+        for protected in (names.SOLVED_ON, "_assign"):
+            with self.subTest(field=protected), self.assertRaises(frappe.ValidationError):
+                make_trigger([ON_UPDATED], actions=[action("Ticket", protected, "x")], label=f"bad {protected}")
+        ticket = make_ticket()
+        make_trigger(
+            [ON_UPDATED],
+            actions=[action("Ticket", names.SOLVED_ON, "2020-01-01 00:00:00"), action("Ticket", "_assign", "[]")],
+            label="legacy protected",
+            skip_validation=True,
+        )
+        process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
         self.assertFalse(frappe.db.get_value("HD Ticket", ticket.name, names.SOLVED_ON))
+
+    def test_unknown_field_and_action_category_are_refused_on_save(self):
+        for bad_action in (action("Ticket", "no_such_field", "x"), action("AI Triage", "sentiment", "Negative")):
+            with self.subTest(action=bad_action), self.assertRaises(frappe.ValidationError):
+                make_trigger([ON_UPDATED], actions=[bad_action], label="bad action")
 
     def test_tags_add_and_remove(self):
         ticket = make_ticket()
@@ -395,3 +436,44 @@ class TestStatusTimestamps(RulesTestCase):
         set_status(ticket, "Resolved")
         set_status(ticket, "Closed")
         self.assertFalse(frappe.db.get_value("HD Ticket", ticket.name, names.DIRECT_CLOSED_ON))
+
+
+class TestRunFailures(RulesTestCase):
+    def test_a_failed_run_is_logged_and_its_writes_undone(self):
+        ticket = make_ticket(priority="Low")
+        make_trigger([ON_UPDATED], actions=[add_tag("x")], label="failing")
+
+        def write_then_fail(doc, pending):
+            frappe.db.set_value("HD Ticket", doc.name, "priority", "High")
+            raise RuntimeError("boom")
+
+        error_log = {"method": f"Triggers: run failed on ticket {ticket.name} (updated)"}
+        logs_before = frappe.db.count("Error Log", error_log)
+        with patch("frappe_helpdesk_extended.rules.triggers.flush_pending", side_effect=write_then_fail):
+            process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Low")
+        self.assertEqual(frappe.db.count("Error Log", error_log), logs_before + 1)
+
+
+class TestTemplates(RulesTestCase):
+    def test_a_template_that_fails_renders_nothing(self):
+        ticket = make_ticket()
+        self.assertEqual(apply_ctx("Hello {{ ticket.subject", ticket), "")
+
+    def test_templates_cannot_reach_frappe_or_include_files(self):
+        self.assertEqual(restricted_render_template("{{ frappe.get_doc('User', 'Administrator') }}x", {}), "x")
+        with self.assertRaises(Exception):
+            restricted_render_template('{% include "templates/emails/account_deletion_notification.html" %}', {})
+
+
+class TestTriggerListEndpoints(RulesTestCase):
+    def test_unknown_triggers_and_categories_are_refused(self):
+        trigger = make_trigger([ON_UPDATED], actions=[add_tag("x")], label="listed")
+        with self.assertRaises(frappe.ValidationError):
+            rules_api.move_to_category(trigger.trigger_category, ["no-such-trigger"])
+        with self.assertRaises(frappe.ValidationError):
+            rules_api.reorder_triggers([{"id": "no-such-category", "order": 1, "triggers": []}])
+        with self.assertRaises(frappe.ValidationError):
+            rules_api.reorder_triggers(
+                [{"id": trigger.trigger_category, "order": 1, "triggers": [{"name": "no-such-trigger", "order": 1}]}]
+            )

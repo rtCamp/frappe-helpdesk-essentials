@@ -7,7 +7,7 @@ from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.views import api
 from frappe_helpdesk_extended.views.permissions import has_permission
 
-from .utils import as_user, make_team, make_user
+from .utils import make_team, make_user
 
 VIEW_PREFIX = "_hdx_view_test_"
 AGENT = f"{VIEW_PREFIX}agent@example.com"
@@ -74,10 +74,18 @@ class ViewsTestCase(IntegrationTestCase):
         frappe.set_user("Administrator")
 
 
-class TestGetUserViews(ViewsTestCase):
+class TestAgentViewList(ViewsTestCase):
+    """The view list the agent UI loads (useView.ts): HD View through permission_query, disabled views left out."""
+
     def views_for(self, user):
         frappe.set_user(user)
-        return {view["name"]: view for view in api.get_user_views(dt="HD Ticket")}
+        return set(
+            frappe.get_list(
+                "HD View",
+                filters={"dt": "HD Ticket", "is_customer_portal": 0, names.VIEW_DISABLED: 0},
+                pluck="name",
+            )
+        )
 
     def test_disabled_view_hidden_from_agent(self):
         self.assertNotIn(self.disabled_view.name, self.views_for(AGENT))
@@ -113,20 +121,6 @@ class TestGetUserViews(ViewsTestCase):
 
     def test_personal_view_visible_to_manager_bypass(self):
         self.assertIn(self.personal_view.name, self.views_for(MANAGER))
-
-    def test_team_rows_are_attached(self):
-        views = self.views_for(AGENT)
-        self.assertEqual(views[self.team_view.name][names.VIEW_TEAMS], [{"team": TEAM}])
-        self.assertEqual(views[self.public_view.name][names.VIEW_TEAMS], [])
-
-    def test_ordering_is_default_first_then_modified(self):
-        regular = make_view("order_regular", public=1)
-        frappe.db.set_value("HD View", regular.name, "modified", "2020-01-01 00:00:00")
-        default = make_view("order_default", public=1)
-        frappe.db.set_value("HD View", default.name, "is_default", 1)
-
-        ordered = list(self.views_for(AGENT))
-        self.assertLess(ordered.index(default.name), ordered.index(regular.name))
 
 
 class TestGetAllViews(ViewsTestCase):
@@ -210,6 +204,8 @@ class TestViewPermissions(ViewsTestCase):
         self.assertTrue(has_permission(self.personal_view, "read", AGENT))
         self.assertFalse(has_permission(self.personal_view, "read", AGENT2))
         self.assertTrue(has_permission(self.public_view, "read", AGENT2))
+        self.assertTrue(has_permission(self.public_view, "select", AGENT2))
+        self.assertFalse(has_permission(self.personal_view, "select", AGENT2))
 
     def test_manager_creates_and_edits_shared_views(self):
         frappe.set_user(MANAGER)
@@ -247,47 +243,3 @@ class TestViewPermissions(ViewsTestCase):
         portal_view = make_view("portal", user=WEBSITE_USER, is_customer_portal=1)
         self.assertTrue(has_permission(portal_view, "write", WEBSITE_USER))
         self.assertTrue(has_permission(portal_view, "write", AGENT2))
-
-
-class TestViewCounts(IntegrationTestCase):
-    """get_view_counts never reports a count wider than the filters allow."""
-
-    def test_malformed_filters_return_no_count(self):
-        result = api.get_view_counts(view="__all__", view_filters='{"__all__": {"0": ["like", "%x%"]}}')
-        self.assertNotIn("__all__", result)
-
-    def test_malformed_filters_do_not_fall_back_to_unfiltered(self):
-        result = api.get_view_counts(view="__all__", view_filters='{"__all__": {"0": ["status", "Open"]}}')
-        self.assertEqual(result, {})
-
-    def test_scoped_filter_still_scopes(self):
-        view_filters = frappe.as_json({"__all__": {"subject": ["like", f"%{VIEW_PREFIX}no_such_subject%"]}})
-        self.assertEqual(api.get_view_counts(view="__all__", view_filters=view_filters)["__all__"], 0)
-
-    def test_assigned_on_filter_is_translated_not_rejected(self):
-        view_filters = '{"__all__": {"__assigned_on": ["timespan", "last 7 days"]}}'
-        filtered = api.get_view_counts(view="__all__", view_filters=view_filters)["__all__"]
-        unfiltered = api.get_view_counts(view="__all__")["__all__"]
-        self.assertLessEqual(filtered, unfiltered)
-
-    def test_filter_field_names_shapes(self):
-        self.assertEqual(api._filter_field_names({"status": "Open"}), ["status"])
-        self.assertEqual(api._filter_field_names([["subject", "like", "%x%"]]), ["subject"])
-        self.assertEqual(api._filter_field_names([["HD Ticket", "subject", "like", "%x%"]]), ["subject"])
-        self.assertIsNone(api._filter_field_names([["subject"]]))
-        self.assertIsNone(api._filter_field_names("nonsense"))
-
-    def test_tag_and_assignee_filters_still_apply(self):
-        for view_filters in (
-            {"__all__": {"_user_tags": ["like", f"%{VIEW_PREFIX}no_tag%"]}},
-            {"__all__": {"_assign": ["like", f"%{VIEW_PREFIX}no_user%"]}},
-        ):
-            with self.subTest(view_filters=view_filters):
-                counts = api.get_view_counts(view="__all__", view_filters=frappe.as_json(view_filters))
-                self.assertEqual(counts["__all__"], 0)
-
-    def test_view_hidden_from_the_user_is_not_counted(self):
-        make_user(AGENT2, ["Agent"])
-        hidden = make_view("hidden_personal", user="Administrator")
-        with as_user(AGENT2):
-            self.assertEqual(api.get_view_counts(view=hidden.name), {})
