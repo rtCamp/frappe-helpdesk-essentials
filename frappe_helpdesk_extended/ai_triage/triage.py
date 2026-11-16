@@ -311,13 +311,13 @@ def _record(ticket_name: str, values: dict, run: dict) -> None:
     The "updated" pass is skipped while the held "created" pass is owed; `_settle` releases that one.
     """
     before = frappe.get_doc("HD Ticket", ticket_name)
-    # Not a ticket save: no SLA, assignment or notification logic. "modified" does change, so a copy of the
-    # ticket loaded before this is refused as stale rather than saved over the result. The trigger pass below
-    # compares against the ticket as it was before.
+    # Not a ticket save: no SLA, assignment or notification logic, and no "modified" conflict for an agent with
+    # the ticket open. The trigger pass below compares against the ticket as it was before.
     frappe.db.set_value(
         "HD Ticket",
         ticket_name,
         {names.TRIAGE_TICKET_FIELDS[key]: value for key, value in values.items()},
+        update_modified=False,
     )
     _log(ticket_name, {**values, **run, "error": ""})
     # Background job: the result is kept even if the trigger pass below fails.
@@ -341,7 +341,7 @@ def _record_failure(ticket_name: str, error: str) -> None:
         if not frappe.db.exists("HD Ticket", ticket_name):
             return
         before = frappe.get_doc("HD Ticket", ticket_name)
-        frappe.db.set_value("HD Ticket", ticket_name, names.TRIAGE_STATUS, "Failed")
+        frappe.db.set_value("HD Ticket", ticket_name, names.TRIAGE_STATUS, "Failed", update_modified=False)
         _log(ticket_name, {"status": "Failed", "error": error})
     except Exception as e:
         logger.error(f"Could not record triage status for ticket {ticket_name}: {e}")

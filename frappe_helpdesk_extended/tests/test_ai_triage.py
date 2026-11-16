@@ -261,17 +261,6 @@ class TestClassification(TriageTestCase):
         self.run_job(ticket)
         self.assertEqual(self.triage_values(ticket).status, "Failed")
 
-    def test_a_copy_loaded_before_triage_cannot_be_saved_over_it(self):
-        self.enable_ai()
-        ticket = make_ticket()
-        frappe.db.set_value("HD Ticket", ticket.name, "modified", add_to_date(now_datetime(), seconds=-5))
-        stale = frappe.get_doc("HD Ticket", ticket.name)
-        self.run_job(ticket)
-        stale.priority = "High"
-        with self.assertRaises(frappe.TimestampMismatchError):
-            stale.save(ignore_permissions=True)
-        self.assertEqual(self.triage_values(ticket).intent, self.intent.name)
-
     def test_no_sub_reason_means_no_sub_intent(self):
         self.enable_ai()
         ticket = make_ticket()

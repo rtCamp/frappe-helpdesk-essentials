@@ -162,8 +162,8 @@ ticket's AI fields stay in place, and rules, macros and views can still use them
 - **Intents and sub-intents** are named by their title, or by an explicit key (inserted with
   `flags.name_set`); the model always sees titles, which are mapped back to names.
 - **New tickets** (`auto_triage_on_create`) get `hdx_triage_status` = Pending and one job on the `long`
-  queue (deduplicated per ticket). The job writes the fields (this changes `modified`, so a copy of the ticket
-  loaded before is refused as stale instead of overwriting them) and runs the ticket's
+  queue (deduplicated per ticket). The job writes the fields without changing `modified`, so an agent with the ticket
+  open is not refused their save, and runs the ticket's
   "updated" triggers once, with the values from before the run as the old values, so `changed_to` conditions
   match. Closed tickets are not triaged. A ticket queued before AI triage was switched off is settled, not left pending. The ticket page shows the result in a sidebar panel, editable, with
   **Re-triage** in the actions menu; `hdx:triage_complete` refreshes open pages.
