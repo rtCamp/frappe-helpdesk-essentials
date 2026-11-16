@@ -8,6 +8,7 @@ connection, 429 or 5xx is retried once.
 """
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -23,6 +24,8 @@ RETRY_STATUSES = {429, 500, 502, 503, 504}
 RETRY_WAIT_SECONDS = 2
 MAX_RETRY_WAIT_SECONDS = 10
 ERROR_TEXT_LIMIT = 500
+# An answer is a few hundred bytes; anything near this is not one, and storing it would fail the job.
+MAX_RESPONSE_BYTES = 1_000_000
 
 
 def parse_extra_headers(raw: str | None, api_key: str) -> dict[str, str]:
@@ -90,7 +93,10 @@ class ChatCompletionsProvider:
         """Send the request; a timeout, lost connection, 429 or 5xx gets one more try."""
         for attempt in (1, 2):
             try:
-                response = requests.post(self.url(), json=payload, headers=self.headers(), timeout=self.timeout)
+                response = requests.post(
+                    self.url(), json=payload, headers=self.headers(), timeout=self.timeout, stream=True
+                )
+                body = _read_limited(response)
             except requests.Timeout, requests.ConnectionError:
                 if attempt == 2:
                     raise
@@ -101,21 +107,35 @@ class ChatCompletionsProvider:
                 continue
             if not response.ok:
                 # The provider's message says what it rejected, such as a schema feature, the model or the key.
-                raise requests.HTTPError(
-                    f"{response.status_code} from the AI provider: {response.text[:ERROR_TEXT_LIMIT]}",
-                    response=response,
-                )
-            return response.json()
+                text = body[:ERROR_TEXT_LIMIT].decode(errors="replace")
+                raise requests.HTTPError(f"{response.status_code} from the AI provider: {text}", response=response)
+            return json.loads(body)
         raise RuntimeError("unreachable")
+
+    def redact(self, text: str) -> str:
+        """The text without the API key, the extra header values or URL query strings, which can carry a key.
+
+        Error text is stored on the triage log, which every agent can read.
+        """
+        for secret in (self.api_key, *self.extra_headers.values()):
+            if secret and len(secret) >= 4:
+                text = text.replace(secret, "***")
+        return re.sub(r"(https?://[^\s'\"?]*)\?[^\s'\"]+", r"\1?***", text)
 
     def classify(self, system_prompt: str, ticket_text: str, schema: dict) -> ProviderResult:
         if not self.endpoint:
             raise ValueError("The AI provider endpoint is not set in HDX Settings.")
         raw = self.post(self.body(system_prompt, ticket_text, schema))
-        content = raw.get("choices", [{}])[0].get("message", {}).get("content") or "{}"
+        choices = raw.get("choices") if isinstance(raw, dict) else None
+        content = ((choices or [{}])[0].get("message") or {}).get("content")
+        if not content:
+            raise ValueError("The AI provider returned no answer.")
+        classification = json.loads(content)
+        if not isinstance(classification, dict):
+            raise ValueError("The AI provider's answer is not a JSON object.")
         usage = raw.get("usage") or {}
         return ProviderResult(
-            classification=json.loads(content),
+            classification=classification,
             model=raw.get("model") or self.model,
             tokens_in=usage.get("prompt_tokens") or 0,
             tokens_out=usage.get("completion_tokens") or 0,
@@ -145,6 +165,16 @@ class AzureOpenAI(ChatCompletionsProvider):
 
     def auth_headers(self) -> dict:
         return {"api-key": self.api_key}
+
+
+def _read_limited(response: requests.Response) -> bytes:
+    body = b""
+    for chunk in response.iter_content(chunk_size=65536):
+        body += chunk
+        if len(body) > MAX_RESPONSE_BYTES:
+            response.close()
+            raise ValueError(f"The AI provider's answer is larger than {MAX_RESPONSE_BYTES // 1000} KB.")
+    return body
 
 
 def _retry_wait(response: requests.Response) -> float:

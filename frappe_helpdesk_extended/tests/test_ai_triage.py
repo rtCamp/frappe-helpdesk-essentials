@@ -28,6 +28,7 @@ from .utils import (
     macro_action,
     make_agent,
     make_macro,
+    make_team,
     make_ticket,
     make_trigger,
     make_user,
@@ -141,6 +142,7 @@ class TriageTestCase(RulesTestCase):
     def run_job(self, ticket, result=None, error=None):
         """Run the triage job as a new request, with a provider that returns `result` or raises `error`."""
         provider = MagicMock()
+        provider.redact.side_effect = lambda text: text
         if error:
             provider.classify.side_effect = error
         else:
@@ -211,6 +213,56 @@ class TestClassification(TriageTestCase):
         self.assertIsNone(values.intent)
         self.assertIsNone(values.sub_intent)
         self.assertIsNone(values.sentiment)
+
+    def test_odd_values_are_cleaned_instead_of_failing_the_triage(self):
+        self.enable_ai()
+        ticket = make_ticket()
+        self.run_job(
+            ticket,
+            classification(
+                intent=INTENT_TITLE.upper(),
+                priority="Critical",
+                language="x" * 500,
+                summary="y" * 5000,
+                confidence={"intent": 7, "sentiment": "high", "language": 0.5},
+            ),
+        )
+        values = self.triage_values(ticket)
+        self.assertEqual(values.status, "Completed")
+        self.assertEqual(values.intent, self.intent.name)
+        self.assertFalse(values.priority)
+        self.assertLessEqual(len(values.language), triage.LANGUAGE_LIMIT)
+        self.assertEqual(len(values.summary), triage.SUMMARY_LIMIT)
+        self.assertEqual(
+            (values.confidence_intent, values.confidence_sentiment, values.confidence_language), (0, 0, 0.5)
+        )
+        frappe.get_doc("HD Ticket", ticket.name).save(ignore_permissions=True)
+
+    def test_an_answer_with_nothing_usable_fails(self):
+        self.enable_ai()
+        ticket = make_ticket()
+        self.run_job(ticket, classification(intent="Made up", sub_intent=None, sentiment="weird", summary=""))
+        self.assertEqual(self.triage_values(ticket).status, "Failed")
+
+    def test_a_ticket_queued_before_ai_was_switched_off_is_settled(self):
+        self.enable_ai()
+        ticket = make_ticket()
+        triage.mark_pending(ticket.name)
+        frappe.db.set_single_value(names.SETTINGS, "ai_enabled", 0)
+        clear_ai_caches()
+        self.run_job(ticket)
+        self.assertEqual(self.triage_values(ticket).status, "Failed")
+
+    def test_a_copy_loaded_before_triage_cannot_be_saved_over_it(self):
+        self.enable_ai()
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "modified", add_to_date(now_datetime(), seconds=-5))
+        stale = frappe.get_doc("HD Ticket", ticket.name)
+        self.run_job(ticket)
+        stale.priority = "High"
+        with self.assertRaises(frappe.TimestampMismatchError):
+            stale.save(ignore_permissions=True)
+        self.assertEqual(self.triage_values(ticket).intent, self.intent.name)
 
     def test_no_sub_reason_means_no_sub_intent(self):
         self.enable_ai()
@@ -304,17 +356,19 @@ class TestProviders(TriageTestCase):
         return providers.get_provider(frappe.get_cached_doc(names.SETTINGS))
 
     def error_reply(self, status, text="", retry_after=None):
-        reply = MagicMock(status_code=status, ok=False, text=text)
+        reply = MagicMock(status_code=status, ok=False)
+        reply.iter_content.return_value = [text.encode()]
         reply.headers = {"Retry-After": retry_after} if retry_after else {}
         return reply
 
-    def ok_reply(self):
-        reply = MagicMock()
-        reply.json.return_value = {
+    def ok_reply(self, body=None):
+        reply = MagicMock(status_code=200, ok=True)
+        body = body or {
             "model": "m",
             "usage": {"prompt_tokens": 3, "completion_tokens": 4},
             "choices": [{"message": {"content": json.dumps({"intent": "x"})}}],
         }
+        reply.iter_content.return_value = [json.dumps(body).encode()]
         return reply
 
     def request_kwargs(self, **overrides):
@@ -403,6 +457,45 @@ class TestProviders(TriageTestCase):
         self.assertEqual(post.call_count, 1)
         self.assertIn("unknown field", str(caught.exception))
 
+    def test_an_answer_without_a_classification_fails(self):
+        provider = self.provider()
+        for body in (
+            {"choices": []},
+            {"choices": [{"message": {"content": None}}]},
+            {"choices": [{"message": {"content": "[1]"}}]},
+        ):
+            with self.subTest(body=body), patch(REQUESTS_POST, return_value=self.ok_reply(body)):
+                with self.assertRaises(ValueError):
+                    provider.classify("p", "t", {})
+
+    def test_an_oversized_answer_fails(self):
+        provider = self.provider()
+        reply = self.ok_reply()
+        reply.iter_content.return_value = [b"x" * 65536] * (providers.MAX_RESPONSE_BYTES // 65536 + 2)
+        with patch(REQUESTS_POST, return_value=reply), self.assertRaises(ValueError):
+            provider.classify("p", "t", {})
+
+    def test_provider_settings_are_checked_on_save(self):
+        for field, value in (
+            ("endpoint", "llm.example.invalid/v1"),
+            ("endpoint", "ftp://llm.example.invalid"),
+            ("request_timeout", -1),
+            ("request_timeout", 100000),
+            ("api_version", "2024 preview&x=1"),
+            ("model", "my model"),
+            ("extra_headers", "no colon here"),
+        ):
+            settings = frappe.get_doc(names.SETTINGS)
+            settings.set(field, value)
+            with self.subTest(field=field, value=value), self.assertRaises(frappe.ValidationError):
+                settings.save()
+
+    def test_errors_never_carry_the_key(self):
+        set_encrypted_password(names.SETTINGS, names.SETTINGS, "secret-key-123", "api_key")
+        provider = self.provider(extra_headers="X-Gateway-Token: gateway-token-456")
+        text = "401 bad key secret-key-123 and gateway-token-456 at https://llm.example.invalid/v1?key=secret"
+        self.assertEqual(provider.redact(text), "401 bad key *** and *** at https://llm.example.invalid/v1?***")
+
 
 class TestHeldCreatedPass(TriageTestCase):
     def setUp(self):
@@ -478,6 +571,11 @@ class TestFreeze(TriageTestCase):
         for write in (self.save_ticket, self.add_comment):
             with self.subTest(write=write.__name__), self.assertRaises(frappe.ValidationError), as_user(AGENT):
                 write()
+
+    def test_another_tickets_insert_does_not_lift_the_freeze(self):
+        frappe.local.hdx_triage_inserting = {"some other ticket"}
+        with self.assertRaises(frappe.ValidationError), as_user(AGENT):
+            self.save_ticket()
 
     def test_freeze_lifts_after_the_timeout(self):
         created_minutes_ago(self.ticket, 10)
@@ -670,3 +768,15 @@ class TestTriagePermissions(TriageTestCase):
         self.assertEqual(permission_query(CUSTOMER), "1=0")
         self.assertFalse(has_permission(log, "read", CUSTOMER))
         self.assertTrue(has_permission(log, "read", "Administrator"))
+
+    def test_agents_list_only_the_logs_of_tickets_they_may_see(self):
+        """With tickets restricted to the agent's teams, the log list is restricted the same way."""
+        make_agent(AGENT)
+        make_team(f"{PREFIX}other team", ["Administrator"])
+        frappe.db.set_value("HD Ticket", self.ticket.name, "agent_group", f"{PREFIX}other team")
+        frappe.db.set_single_value("HD Settings", "restrict_tickets_by_agent_group", 1)
+        with as_user(AGENT):
+            self.assertFalse(frappe.has_permission("HD Ticket", "read", self.ticket.name))
+            listed = frappe.get_list(names.TRIAGE_LOG, filters={"ticket": self.ticket.name}, pluck="name")
+        self.assertEqual(listed, [])
+        self.assertTrue(frappe.get_all(names.TRIAGE_LOG, filters={"ticket": self.ticket.name}))

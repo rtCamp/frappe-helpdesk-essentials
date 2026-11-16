@@ -29,10 +29,12 @@ from .utils import (
     RulesTestCase,
     action,
     add_tag,
+    as_user,
     assignees,
     make_agent,
     make_ticket,
     make_trigger,
+    make_user,
     patch_hooks,
     receive_email,
     reset_rule_state,
@@ -53,6 +55,46 @@ def set_status(ticket, status):
     ticket.reload()
     ticket.status = status
     ticket.save(ignore_permissions=True)
+
+
+def pull_email(ticket_name, content="<p>reply</p>", text_content=None):
+    """Store an inbound mail as frappe's mail pull does: insert the Communication, reload it, save it again."""
+    communication = frappe.get_doc(
+        {
+            "doctype": "Communication",
+            "communication_type": "Communication",
+            "communication_medium": "Email",
+            "sent_or_received": "Received",
+            "subject": "Re: mail",
+            "content": content,
+            "text_content": text_content,
+            "sender": REQUESTER,
+            "reference_doctype": "HD Ticket",
+            "reference_name": ticket_name,
+        }
+    )
+    communication.flags.in_receive = True
+    communication.insert(ignore_permissions=True)
+    communication.reload()
+    communication.content = content
+    communication.save()
+    return communication
+
+
+def email_ticket(content="<p>mail</p>", text_content=None):
+    """A ticket created by inbound mail: the ticket with subject and sender only, then its Communication."""
+    ticket = frappe.new_doc("HD Ticket")
+    ticket.subject = f"{PREFIX}mail"
+    ticket.raised_by = REQUESTER
+    ticket.flags.ignore_mandatory = True
+    ticket.insert(ignore_permissions=True)
+    pull_email(ticket.name, content=content, text_content=text_content)
+    return ticket
+
+
+def end_transaction():
+    """What a commit does to rule state, without committing the test's data."""
+    frappe.db.after_commit.run()
 
 
 class TestCompare(UnitTestCase):
@@ -141,6 +183,165 @@ class TestLeafConditionsWithIntLinkValues(UnitTestCase):
         self.assertTrue(eval_comment_condition(self.ticket, "added", comment=comment))
 
 
+class TestStockFlows(RulesTestCase):
+    """Helpdesk and frappe write a ticket more than once for one change; every write must reach the rules."""
+
+    def test_inbound_mail_survives_a_trigger_that_writes(self):
+        """The mail pull saves the Communication twice, and each save saves the same cached ticket."""
+        make_trigger(
+            [ON_UPDATED, "and", ["Ticket", "_communication", "is", "received"]],
+            actions=[action("Ticket", "priority", "High"), add_tag("replied")],
+        )
+        ticket = make_ticket(priority="Low")
+        pull_email(ticket.name)
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "High")
+        self.assertIn("replied", tags(ticket.name))
+
+    def test_portal_reply_reaches_reply_conditions(self):
+        """Helpdesk saves the reopened status first and inserts the reply after; the second write is the reply."""
+        make_trigger(
+            [ON_UPDATED, "and", ["Ticket", "_communication_text", "like", "refund"]],
+            actions=[add_tag("refund")],
+        )
+        ticket = make_ticket()
+        frappe.get_doc("HD Ticket", ticket.name).create_communication_via_contact("<p>I want a refund</p>")
+        self.assertIn("refund", tags(ticket.name))
+
+    def test_each_mail_in_one_pull_runs_triggers(self):
+        """A mail pull handles every mail in one job and commits after each."""
+        make_trigger(
+            [ON_UPDATED, "and", ["Ticket", "_communication_text", "like", "lawyer"]],
+            actions=[add_tag("legal")],
+        )
+        ticket = make_ticket()
+        pull_email(ticket.name, content="<p>first</p>")
+        end_transaction()
+        pull_email(ticket.name, content="<p>my lawyer</p>")
+        self.assertIn("legal", tags(ticket.name))
+
+    def test_a_reply_after_the_creating_mail_in_one_pull_is_an_update(self):
+        make_trigger(
+            [ON_UPDATED, "and", ["Ticket", "_communication", "is", "received"]],
+            actions=[add_tag("replied")],
+        )
+        ticket = email_ticket()
+        end_transaction()
+        pull_email(ticket.name)
+        self.assertIn("replied", tags(ticket.name))
+
+    def test_two_tags_in_one_request_each_reach_the_rules(self):
+        make_trigger([ON_UPDATED, "and", ["Ticket", "_tags", "in", "vip"]], actions=[add_tag("escalated")])
+        ticket = make_ticket()
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        doc.add_tag("first")
+        doc.add_tag("vip")
+        self.assertIn("escalated", tags(ticket.name))
+
+    def test_a_new_ticket_gets_only_its_created_pass(self):
+        """Helpdesk saves a new ticket again when its first Communication arrives; that is not an update."""
+        make_trigger([ON_UPDATED], actions=[add_tag("updated")], label="on updated")
+        make_trigger(
+            [["Ticket", "subject", "is", "set"]],
+            actions=[action("Ticket", "_add_comment", message="<p>once</p>")],
+            label="any event",
+        )
+        ticket = email_ticket()
+        self.assertNotIn("updated", tags(ticket.name))
+        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+
+    def test_created_pass_sees_the_creating_mail(self):
+        make_trigger(
+            [ON_CREATED, "and", ["Ticket", "_communication_text", "like", "refund"]],
+            actions=[add_tag("by-text")],
+            label="text",
+        )
+        make_trigger(
+            [ON_CREATED, "and", ["Ticket", "description", "like", "refund"]],
+            actions=[add_tag("by-description")],
+            label="description",
+        )
+        make_trigger(
+            [ON_CREATED, "and", ["Ticket", "_communication", "is", "received"]],
+            actions=[add_tag("received")],
+            label="received",
+        )
+        ticket = email_ticket(content="<p>I want a refund</p>")
+        self.assertTrue({"by-text", "by-description", "received"} <= tags(ticket.name))
+
+    def test_a_ticket_without_a_first_email_gets_its_created_pass_at_commit(self):
+        """A split ticket, or one inserted without a description, has no Communication when it is inserted."""
+        make_trigger([ON_CREATED], actions=[action("Ticket", "_add_comment", message="<p>created</p>")])
+        ticket = frappe.new_doc("HD Ticket")
+        ticket.subject = f"{PREFIX}split"
+        ticket.raised_by = REQUESTER
+        ticket.flags.ignore_mandatory = True
+        ticket.insert(ignore_permissions=True)
+        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 0)
+        frappe.db.before_commit.run()
+        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+
+    def test_a_ticket_that_had_its_created_pass_gets_no_second_one_at_commit(self):
+        make_trigger([ON_CREATED], actions=[action("Ticket", "_add_comment", message="<p>created</p>")])
+        ticket = email_ticket()
+        frappe.db.before_commit.run()
+        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+
+    def test_plain_text_mail_text_is_matched(self):
+        """A plain-text mail's content is filled in after insert; the created pass reads its text_content."""
+        make_trigger(
+            [ON_CREATED, "and", ["Ticket", "_communication_text", "like", "refund"]],
+            actions=[add_tag("by-text")],
+        )
+        ticket = email_ticket(content=None, text_content="I want a refund")
+        self.assertIn("by-text", tags(ticket.name))
+
+
+class TestRuleEmails(RulesTestCase):
+    def test_an_autoreply_is_not_an_agent_reply(self):
+        make_trigger([ON_CREATED], actions=[action("Ticket", "_autoreply", message="<p>Thanks</p>")])
+        with patch("frappe_helpdesk_extended.rules.engine.frappe.sendmail"):
+            ticket = make_ticket()
+        sent = frappe.get_all(
+            "Communication",
+            filters={"reference_doctype": "HD Ticket", "reference_name": ticket.name, "sent_or_received": "Sent"},
+            pluck="communication_type",
+        )
+        self.assertEqual(sent, ["Automated Message"])
+        ticket.reload()
+        self.assertFalse(ticket.first_responded_on)
+        self.assertFalse(ticket.last_agent_response)
+
+    def test_an_internal_notification_stays_off_the_customer_thread(self):
+        make_agent(AGENT)
+        make_trigger(
+            [ON_CREATED],
+            actions=[action("Notify By", "user_email", AGENT, subject="New ticket", message="<p>Look</p>")],
+        )
+        with patch("frappe_helpdesk_extended.rules.engine.frappe.sendmail") as sendmail:
+            ticket = make_ticket()
+        self.assertEqual(sendmail.call_count, 1)
+        self.assertEqual(sendmail.call_args.kwargs["recipients"], [AGENT])
+        self.assertFalse(
+            frappe.db.exists(
+                "Communication",
+                {"reference_doctype": "HD Ticket", "reference_name": ticket.name, "sent_or_received": "Sent"},
+            )
+        )
+
+    def test_rule_emails_come_from_the_support_address(self):
+        make_agent(AGENT)
+        make_trigger(
+            [ON_UPDATED],
+            actions=[action("Notify By", "user_email", "Requester", subject="Update", message="<p>Hi</p>")],
+        )
+        ticket = make_ticket()
+        with patch("frappe_helpdesk_extended.rules.engine.frappe.sendmail") as sendmail, as_user(AGENT):
+            doc = frappe.get_doc("HD Ticket", ticket.name)
+            doc.priority = "High"
+            doc.save(ignore_permissions=True)
+        self.assertNotEqual(sendmail.call_args.kwargs["sender"], AGENT)
+
+
 class TestTriggerEvents(RulesTestCase):
     def test_first_communication_runs_the_created_pass(self):
         """Helpdesk inserts a new ticket's first Communication itself, and that starts the created pass."""
@@ -153,6 +354,22 @@ class TestTriggerEvents(RulesTestCase):
         ticket = make_ticket()
         frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "")
         receive_email(ticket)
+        self.assertNotIn("created", tags(ticket.name))
+
+    def test_split_notice_does_not_rerun_the_created_pass(self):
+        """A split moves the ticket's only email away; the notice then posted is not the ticket's creation."""
+        make_trigger([ON_CREATED], actions=[add_tag("created")])
+        ticket = make_ticket()
+        other = make_ticket("other")
+        frappe.db.set_value(
+            "Communication",
+            {"reference_doctype": "HD Ticket", "reference_name": ticket.name},
+            "reference_name",
+            other.name,
+            update_modified=False,
+        )
+        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "")
+        receive_email(ticket, sent_or_received="Sent", sender="Administrator")
         self.assertNotIn("created", tags(ticket.name))
 
     def test_save_runs_the_updated_pass_with_change_operators(self):
@@ -190,6 +407,16 @@ class TestTriggerEvents(RulesTestCase):
             {"doctype": "HD Ticket Comment", "reference_ticket": ticket.name, "content": "<p>VIP customer</p>"}
         ).insert(ignore_permissions=True)
         self.assertIn("vip-note", tags(ticket.name))
+
+    def test_comment_on_an_assigned_ticket_is_not_an_assignee_change(self):
+        make_agent(AGENT)
+        ticket = make_ticket()
+        assign({"doctype": "HD Ticket", "name": ticket.name, "assign_to": [AGENT]})
+        make_trigger([["Ticket", "_assignee", "changed", ""]], actions=[add_tag("reassigned")])
+        frappe.get_doc(
+            {"doctype": "HD Ticket Comment", "reference_ticket": ticket.name, "content": "<p>note</p>"}
+        ).insert(ignore_permissions=True)
+        self.assertNotIn("reassigned", tags(ticket.name))
 
     def test_manual_assignment_runs_a_pass_that_sees_the_change(self):
         make_agent(AGENT)
@@ -345,6 +572,22 @@ class TestActions(RulesTestCase):
             frappe.db.exists("ToDo", {"reference_name": ticket.name, "allocated_to": AGENT, "status": "Open"})
         )
 
+    def test_an_assignee_who_cannot_be_assigned_leaves_the_assignees(self):
+        make_agent(AGENT)
+        ticket = make_ticket()
+        assign({"doctype": "HD Ticket", "name": ticket.name, "assign_to": [AGENT]})
+        reset_rule_state()
+        self.fire(action("Ticket", "_assignee", "ghost@example.com"), ticket=ticket)
+        self.assertEqual(assignees(ticket.name), [AGENT])
+
+    def test_assigning_the_current_assignee_again_changes_nothing(self):
+        make_agent(AGENT)
+        ticket = make_ticket()
+        assign({"doctype": "HD Ticket", "name": ticket.name, "assign_to": [AGENT]})
+        reset_rule_state()
+        self.fire(action("Ticket", "_assignee", AGENT), ticket=ticket)
+        self.assertEqual(frappe.db.count("ToDo", {"reference_name": ticket.name, "allocated_to": AGENT}), 1)
+
     def test_unassign(self):
         make_agent(AGENT)
         ticket = make_ticket()
@@ -379,7 +622,7 @@ class TestActions(RulesTestCase):
         receive_email(ticket, content="<p>portal reply</p>")
 
         with patch("frappe_helpdesk_extended.rules.engine.frappe.sendmail") as sendmail:
-            create_communication("Update", "<p>Hello</p>", ticket, [REQUESTER], deferred=False)
+            create_communication("Update", "<p>Hello</p>", ticket, [REQUESTER])
 
         sendmail_kwargs = sendmail.call_args.kwargs
         self.assertEqual(sendmail_kwargs["in_reply_to"], threadable.name)
@@ -419,6 +662,21 @@ class TestRuleHooks(RulesTestCase):
         self.assertFalse(is_created_pass_pending(ticket.name))
 
 
+class TestAppKeptFields(RulesTestCase):
+    def test_a_save_cannot_set_the_apps_own_fields(self):
+        customer = make_user("hdx.rules.customer@example.com", ["HD Customer"], user_type="Website User")
+        ticket = make_ticket(raised_by=customer.name)
+        stored = frappe.db.get_value("HD Ticket", ticket.name, [names.CREATED_PASS_PENDING, names.SOLVED_ON])
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        doc.set(names.CREATED_PASS_PENDING, 1)
+        doc.set(names.SOLVED_ON, "2020-01-01 00:00:00")
+        with as_user(customer.name):
+            doc.save(ignore_permissions=True)
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, [names.CREATED_PASS_PENDING, names.SOLVED_ON]), stored
+        )
+
+
 class TestStatusTimestamps(RulesTestCase):
     def test_new_ticket_gets_a_status_change_time(self):
         ticket = make_ticket()
@@ -453,6 +711,104 @@ class TestRunFailures(RulesTestCase):
             process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
         self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Low")
         self.assertEqual(frappe.db.count("Error Log", error_log), logs_before + 1)
+
+    def test_an_invalid_action_value_fails_the_run_not_the_ticket(self):
+        ticket = make_ticket(priority="Low")
+        make_trigger(
+            [ON_UPDATED],
+            actions=[action("Ticket", "priority", "High"), action("Ticket", "status", "No Such Status")],
+            skip_validation=True,
+        )
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        process_triggers(doc, event="updated")
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, ["priority", "status"]), ("Low", "Open"))
+        # The document the run was given is as it was, too.
+        self.assertEqual((doc.priority, doc.status), ("Low", "Open"))
+        doc.save(ignore_permissions=True)
+
+
+class TestRuleValidation(RulesTestCase):
+    """A rule the engine cannot run as written is refused on save, and never matches if it got in anyway."""
+
+    BROKEN_CONDITIONS = (
+        [["Ticket", "priority", "=="]],
+        [["Ticket", "priority", "==", "High", "extra"]],
+        [[]],
+        [42],
+        ["and"],
+        [["Ticket", "no_such_field", "!=", "x"]],
+        [["Ticket", "priority", "~", "x"]],
+        [["Requester", "no_such_field", "==", "gold"]],
+        [["Ticket", "priority", "==", "High"], "xor", ["Ticket", "status", "==", "Open"]],
+    )
+
+    def test_broken_conditions_are_refused(self):
+        for conditions in self.BROKEN_CONDITIONS:
+            with self.subTest(conditions=conditions), self.assertRaises(frappe.ValidationError):
+                make_trigger(conditions, actions=[add_tag("x")], label=f"broken {conditions}")
+
+    def test_broken_conditions_saved_anyway_never_match(self):
+        ticket = make_ticket()
+        for index, conditions in enumerate(self.BROKEN_CONDITIONS):
+            make_trigger(
+                conditions, actions=[add_tag(f"broken-{index}")], label=f"broken {index}", skip_validation=True
+            )
+        make_trigger([ON_UPDATED], actions=[add_tag("good")], label="good")
+        process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+        self.assertIn("good", tags(ticket.name))
+        self.assertFalse({tag for tag in tags(ticket.name) if tag.startswith("broken")})
+
+    def test_conjunctions_ignore_case(self):
+        ticket = make_ticket(priority="Low")
+        make_trigger(
+            [[["Ticket", "priority", "==", "Urgent"], "OR", ["Ticket", "priority", "==", "Low"]]],
+            actions=[add_tag("either")],
+        )
+        process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+        self.assertIn("either", tags(ticket.name))
+
+    def test_values_a_field_cannot_hold_are_refused(self):
+        for field, value in (
+            ("status", "No Such Status"),
+            ("priority", "Ultra"),
+            ("agent_group", "Ghost Team"),
+            ("hdx_ai_priority", "super-urgent"),
+            ("_add_tags", "x" * 141),
+        ):
+            with self.subTest(field=field), self.assertRaises(frappe.ValidationError):
+                make_trigger([ON_UPDATED], actions=[action("Ticket", field, value)], label=f"bad {field}")
+        with self.assertRaises(frappe.ValidationError):
+            make_trigger([ON_UPDATED], actions=[action("Requester", None, "not an email")], label="bad requester")
+
+    def test_stock_bookkeeping_fields_are_refused(self):
+        for field in ("status_category", "first_responded_on", "agreement_status", "resolution_date"):
+            with self.subTest(field=field), self.assertRaises(frappe.ValidationError):
+                make_trigger([ON_UPDATED], actions=[action("Ticket", field, "x")], label=f"stock {field}")
+
+
+class TestRuleWrites(RulesTestCase):
+    """A rule's field writes go through the ticket's save, so Helpdesk's own bookkeeping runs."""
+
+    def test_a_rule_resolving_a_ticket_gets_stock_bookkeeping(self):
+        ticket = make_ticket()
+        make_trigger([ON_UPDATED], actions=[action("Ticket", "status", "Resolved")])
+        process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+        saved = frappe.db.get_value(
+            "HD Ticket", ticket.name, ["status", "status_category", "resolution_date"], as_dict=True
+        )
+        self.assertEqual((saved.status, saved.status_category), ("Resolved", "Resolved"))
+        self.assertTrue(saved.resolution_date)
+
+    def test_a_rule_runs_on_a_customers_closed_ticket(self):
+        """Helpdesk refuses a customer's save of a closed portal ticket; the rule's own write is not the customer's."""
+        customer = make_user("hdx.rules.customer@example.com", ["HD Customer"], user_type="Website User")
+        ticket = make_ticket(raised_by=customer.name, via_customer_portal=1)
+        frappe.db.set_value("HD Ticket", ticket.name, {"status": "Closed", "status_category": "Resolved"})
+        make_trigger([ON_UPDATED], actions=[action("Ticket", "priority", "Urgent")])
+        with as_user(customer.name):
+            process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+            self.assertEqual(frappe.session.user, customer.name)
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Urgent")
 
 
 class TestTemplates(RulesTestCase):

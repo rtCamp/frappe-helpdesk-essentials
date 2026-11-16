@@ -151,15 +151,12 @@ doc_events = {
     # Pending status, queues the job and freezes agent writes while a held "created" pass waits for triage; its
     # handlers return at once while AI triage is off.
     "HD Ticket": {
-        "before_insert": "frappe_helpdesk_extended.ai_triage.gate.ticket_before_insert",
         "before_validate": [
+            "frappe_helpdesk_extended.rules.triggers.ticket_before_validate",
             "frappe_helpdesk_extended.rules.status.before_validate",
             "frappe_helpdesk_extended.ai_triage.gate.ticket_before_validate",
         ],
-        "after_insert": [
-            "frappe_helpdesk_extended.rules.triggers.ticket_after_insert",
-            "frappe_helpdesk_extended.ai_triage.gate.ticket_after_insert",
-        ],
+        "after_insert": "frappe_helpdesk_extended.ai_triage.gate.ticket_after_insert",
         "on_update": "frappe_helpdesk_extended.rules.triggers.ticket_on_update",
         # The last save step: drops the AI fields a customer may not read from the returned ticket.
         "on_change": "frappe_helpdesk_extended.ai_triage.visibility.ticket_on_change",

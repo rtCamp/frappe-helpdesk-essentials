@@ -39,8 +39,18 @@ def status_change_values(new_status: str | None, solved_on: datetime | str | Non
     return values
 
 
+# Kept by the app, never by whoever saves the ticket: read_only is not enforced on the server, and a customer
+# setting the pending flag on their own ticket would keep it out of automations.
+APP_KEPT_FIELDS = (names.STATUS_CHANGED_ON, names.SOLVED_ON, names.DIRECT_CLOSED_ON, names.CREATED_PASS_PENDING)
+
+
 def before_validate(doc: Document, method: str | None = None) -> None:
-    """HD Ticket before_validate: stamp the status-change timestamps when the status is new or changed."""
+    """HD Ticket before_validate: keep the app's own fields as stored, and stamp the status-change timestamps
+    when the status is new or changed."""
+    before = None if doc.is_new() else doc.get_doc_before_save()
+    if before:
+        for fieldname in APP_KEPT_FIELDS:
+            doc.set(fieldname, before.get(fieldname))
     if not (doc.is_new() or doc.has_value_changed("status")):
         return
     values = status_change_values(doc.status, doc.get(names.SOLVED_ON), frappe.utils.now_datetime())

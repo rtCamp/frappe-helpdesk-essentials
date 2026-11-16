@@ -13,7 +13,7 @@ import frappe
 from frappe import parse_json
 from frappe.model.document import Document
 from frappe.query_builder import Criterion, DocType
-from frappe.utils import add_to_date, get_datetime, now_datetime
+from frappe.utils import add_to_date, cint, get_datetime, now_datetime
 from pypika.queries import Table
 
 from frappe_helpdesk_extended.common import names
@@ -30,6 +30,7 @@ from frappe_helpdesk_extended.rules.triggers import (
     eval_requester_leaf,
     eval_status_order_condition,
 )
+from frappe_helpdesk_extended.rules.validation import is_ticket_condition_field
 
 BATCH_SIZE = 20
 AUTOMATION_SAVEPOINT = "hdx_automation_ticket"
@@ -44,9 +45,26 @@ _HOURS_FIELD_MAP = {
 
 
 def _parse_status_hours_field(field: str) -> str | None:
-    """The status name in ``_hours_since_status_<status>``, or None."""
+    """The HD Ticket Status named in ``_hours_since_status_<status>``, or None.
+
+    The editor puts the status in the key as a slug, with every character other than a letter, digit or
+    underscore made an underscore ("On Hold" becomes ``On_Hold``); the status it stands for is the one with that
+    slug. A key holding the name itself also works.
+    """
     match = re.match(r"_hours_since_status_(.+)", field, re.IGNORECASE)
-    return match.group(1) if match else None
+    if not match:
+        return None
+    wanted = match.group(1)
+    statuses = frappe.get_all("HD Ticket Status", pluck="name")
+    for status in statuses:
+        if status == wanted or status_slug(status) == wanted:
+            return status
+    return next((status for status in statuses if status_slug(status).lower() == wanted.lower()), wanted)
+
+
+def status_slug(status: str) -> str:
+    """As the condition editor writes it (fetchStatusFields.ts)."""
+    return re.sub(r"[^a-zA-Z0-9_]", "_", status)
 
 
 def _is_sentinel(value: Any) -> bool:
@@ -96,7 +114,11 @@ def _build_condition(cond: list, Ticket: Table) -> Criterion | None:
         return time_criterion
 
     if operator == "==" and isinstance(value, str) and field and not field.startswith("_"):
-        if frappe.get_meta("HD Ticket").has_field(field) or field in ("name", "creation", "modified"):
+        df = frappe.get_meta("HD Ticket").get_field(field)
+        if df and df.fieldtype == "Check":
+            # The editor stores Yes / No; the column holds 1 / 0, and 'Yes' = 1 would be false in SQL.
+            return getattr(Ticket, field) == (1 if value.strip().lower() in ("yes", "1") else 0)
+        if df or field in ("name", "creation", "modified"):
             return getattr(Ticket, field) == value
     return None
 
@@ -147,7 +169,6 @@ def run_automation(automation: Document) -> None:
     all_built = [(cond, _build_condition(cond, Ticket)) for cond in meet_all]
     any_built = [(cond, _build_condition(cond, Ticket)) for cond in meet_any]
     meet_all_query = [criterion for _cond, criterion in all_built if criterion is not None]
-    meet_all_mem = [cond for cond, criterion in all_built if criterion is None]
     meet_any_query = [criterion for _cond, criterion in any_built if criterion is not None]
     meet_any_mem = [cond for cond, criterion in any_built if criterion is None]
 
@@ -161,10 +182,7 @@ def run_automation(automation: Document) -> None:
     if meet_any_query and not meet_any_mem:
         sql_criteria.append(Criterion.any(meet_any_query))
 
-    ticket_names = [
-        row.name
-        for row in frappe.qb.from_(Ticket).select(Ticket.name).where(Criterion.all(sql_criteria)).run(as_dict=True)
-    ]
+    ticket_names = _candidates(Ticket, sql_criteria)
     if not ticket_names:
         return
 
@@ -175,11 +193,11 @@ def run_automation(automation: Document) -> None:
             # One savepoint per ticket: a failure undoes only that ticket's writes, not the batch's.
             frappe.db.savepoint(AUTOMATION_SAVEPOINT)
             try:
-                ticket = frappe.get_doc("HD Ticket", ticket_name)
-                match = all(_eval_leaf(ticket, cond) for cond in meet_all_mem)
-                if match and meet_any_mem:
-                    match = any(_eval_leaf(ticket, cond) for cond in meet_any)
-                if match:
+                # The candidate query read a snapshot; an agent may have changed the ticket since. The locked
+                # read is current and holds off other writers until the batch commits, so every condition is
+                # checked again on it.
+                ticket = frappe.get_doc("HD Ticket", ticket_name, for_update=True)
+                if _still_a_candidate(ticket) and _matches(ticket, meet_all, meet_any):
                     pending: dict = {}
                     apply_actions(ticket, automation, ordered_actions, True, pending=pending)
                     flush_pending(ticket, pending)
@@ -193,15 +211,30 @@ def run_automation(automation: Document) -> None:
         frappe.db.commit()  # nosemgrep
 
 
+def _candidates(Ticket: Table, sql_criteria: list) -> list[str]:
+    rows = frappe.qb.from_(Ticket).select(Ticket.name).where(Criterion.all(sql_criteria)).run(as_dict=True)
+    return [row.name for row in rows]
+
+
+def _still_a_candidate(ticket: Document) -> bool:
+    return ticket.status != CLOSED and not cint(ticket.get(names.CREATED_PASS_PENDING))
+
+
+def _matches(ticket: Document, meet_all: list, meet_any: list) -> bool:
+    if not all(_eval_leaf(ticket, cond) for cond in meet_all):
+        return False
+    return not meet_any or any(_eval_leaf(ticket, cond) for cond in meet_any)
+
+
 def _eval_leaf(ticket: Document, condition: list) -> bool:
-    """Evaluate a single [category, field, operator, value] condition leaf (malformed leaves pass)."""
+    """Evaluate a single [category, field, operator, value] condition leaf; a malformed one matches nothing."""
     if not isinstance(condition, list) or len(condition) != 4:
-        return True
+        return False
 
     category, field, operator, expected = condition
 
     if not field or not operator:
-        return True
+        return False
 
     if category == "Requester":
         return eval_requester_leaf(ticket, field, operator, expected)
@@ -262,6 +295,9 @@ def _eval_leaf(ticket: Document, condition: list) -> bool:
     if field == "status" and operator in ("<", ">", "<=", ">="):
         return eval_status_order_condition(ticket, operator, expected)
 
+    if not is_ticket_condition_field(field, "automation"):
+        return False
+
     actual = ticket.get(field)
     actual_str = str(actual) if actual is not None else ""
-    return compare(actual_str, operator, expected)
+    return compare(actual_str, operator, expected, doctype="HD Ticket", fieldname=field)

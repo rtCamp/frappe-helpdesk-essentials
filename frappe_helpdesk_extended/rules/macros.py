@@ -612,10 +612,14 @@ def _process_macro_chunk(
         frappe.set_user(user)  # nosemgrep: frappe-semgrep.rules.security.frappe-setuser
 
     failed_ticket_ids = []
+    applied: list[str] = []
     try:
         macro = frappe.get_doc(names.MACRO, macro_name)
 
         for idx, ticket_id in enumerate(ticket_ids):
+            if bulk_id and frappe.cache.exists(_bulk_done_key(bulk_id, ticket_id)):
+                # This chunk already ran (a retried or restarted job): the ticket has the macro.
+                continue
             savepoint = f"hdx_macro_bulk_{frappe.generate_hash(length=8)}"
             frappe.db.savepoint(savepoint)
             try:
@@ -623,6 +627,7 @@ def _process_macro_chunk(
                 ticket.check_permission("write")
                 _apply_macro_to_ticket(macro=macro, ticket=ticket, source="macro_bulk")
                 frappe.db.release_savepoint(savepoint)
+                applied.append(ticket_id)
             except Exception:
                 frappe.db.rollback(save_point=savepoint)
                 failed_ticket_ids.append(ticket_id)
@@ -633,8 +638,10 @@ def _process_macro_chunk(
 
             if idx and idx % 50 == 0:
                 frappe.db.commit()  # nosemgrep
+                _mark_bulk_done(bulk_id, applied)
 
         frappe.db.commit()  # nosemgrep
+        _mark_bulk_done(bulk_id, applied)
     except Exception:
         # A failure outside the per-ticket loop, such as loading the macro, fails the whole chunk.
         frappe.log_error(
@@ -660,6 +667,21 @@ def _process_macro_chunk(
         )
 
     gc.collect()
+
+
+BULK_DONE_SECONDS = 24 * 60 * 60
+
+
+def _bulk_done_key(bulk_id: str, ticket_id: str) -> str:
+    return f"hdx_bulk_macro_done:{bulk_id}:{ticket_id}"
+
+
+def _mark_bulk_done(bulk_id: str | None, applied: list[str]) -> None:
+    """Remember the tickets whose change is committed, so a chunk that runs again skips them."""
+    if bulk_id:
+        for ticket_id in applied:
+            frappe.cache.set_value(_bulk_done_key(bulk_id, ticket_id), 1, expires_in_sec=BULK_DONE_SECONDS)
+    applied.clear()
 
 
 @frappe.whitelist(methods=["GET", "POST"])

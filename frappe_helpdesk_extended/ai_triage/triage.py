@@ -45,8 +45,17 @@ def get_active_sentiments() -> list[str]:
 
 
 def clear_catalogue_cache() -> None:
-    for cached_function in (get_active_intents, get_active_sub_intents, get_active_sentiments):
+    cached_functions = (get_active_intents, get_active_sub_intents, get_active_sentiments)
+    for cached_function in cached_functions:
         cached_function.clear_cache()
+    # frappe's clear_cache removes the Redis keys but leaves this process's copies in frappe.local.cache, so
+    # the rest of the request (a test, a bulk import) would still read the old catalogue.
+    markers = [f"{function.__module__}.{function.__qualname__}::" for function in cached_functions]
+    local_cache = getattr(frappe.local, "cache", None) or {}
+    for key in list(local_cache):
+        text = key.decode(errors="ignore") if isinstance(key, bytes) else str(key)
+        if any(marker in text for marker in markers):
+            local_cache.pop(key, None)
 
 
 def build_triage_schema(intents: list[str], sub_intents: list[str], sentiments: list[str]) -> dict:
@@ -161,10 +170,14 @@ def run_triage(ticket_name: str | int) -> None:
     AI triage off writes nothing and leaves the pass owed.
     """
     ticket_name = str(ticket_name)
+    settings = None
     try:
         settings = get_triage_settings()
         if not settings:
             logger.info(f"AI triage is off; ticket {ticket_name} skipped")
+            if triage_status(ticket_name) == "Pending":
+                # Queued before AI triage was switched off: settle it, so it is not left pending for good.
+                _record_failure(ticket_name, "AI triage was switched off before this ticket was triaged.")
             return
 
         intents = get_active_intents()
@@ -185,21 +198,9 @@ def run_triage(ticket_name: str | int) -> None:
         result = get_provider(settings).classify(
             settings.prompt_template or DEFAULT_PROMPT, ticket_text(ticket), schema
         )
-        classification = result.classification
-        confidence = classification.get("confidence") or {}
-        sentiment = classification.get("sentiment")
-
         result_values = {
             "status": "Completed",
-            "intent": intents.get(classification.get("intent") or ""),
-            "sub_intent": sub_intents.get(classification.get("sub_intent") or ""),
-            "sentiment": sentiment if sentiment in sentiments else None,
-            "language": normalize_language(classification.get("language") or ""),
-            "priority": classification.get("priority") or "",
-            "summary": classification.get("summary") or "",
-            "confidence_intent": confidence.get("intent") or 0,
-            "confidence_sentiment": confidence.get("sentiment") or 0,
-            "confidence_language": confidence.get("language") or 0,
+            **clean_classification(result.classification, intents, sub_intents, sentiments),
         }
         run = {
             "raw_response": json.dumps(result.raw),
@@ -210,13 +211,74 @@ def run_triage(ticket_name: str | int) -> None:
         _record(ticket_name, result_values, run)
         logger.info(f"Ticket {ticket_name} triaged: intent={result_values['intent']}")
     except Exception as e:
-        frappe.db.rollback()
-        logger.error(f"Triage of ticket {ticket_name} failed: {e}")
-        _record_failure(ticket_name, str(e))
+        try:
+            frappe.db.rollback()
+        except Exception:
+            # The connection itself failed (an answer too big for the database, say); without a new one the
+            # failure below could not be recorded and the ticket would stay pending.
+            frappe.db.connect()
+        error = _redacted(str(e), settings)
+        logger.error(f"Triage of ticket {ticket_name} failed: {error}")
+        _record_failure(ticket_name, error)
         # Background job: persist the failure after the rollback above.
         frappe.db.commit()  # nosemgrep
     finally:
         _settle(ticket_name)
+
+
+LANGUAGE_LIMIT = 140  # A Data field
+SUMMARY_LIMIT = 1000  # A one-line summary; more is not one, and a Small Text column has a limit
+
+
+def clean_classification(
+    classification: dict, intents: dict[str, str], sub_intents: dict[str, str], sentiments: list[str]
+) -> dict:
+    """The model's answer as ticket values: labels that are not configured, a priority the field does not
+    offer and confidences that are not numbers between 0 and 1 are left out, and text is cut to what the
+    fields hold, so one odd value does not fail the whole triage.
+
+    Raises ValueError when nothing usable is left.
+    """
+
+    def label(value: object, choices: dict[str, str]) -> str | None:
+        lowered = {title.lower(): name for title, name in choices.items()}
+        return lowered.get(str(value or "").strip().lower())
+
+    def confidence(value: object) -> float:
+        try:
+            number = float(value)
+        except TypeError, ValueError:
+            return 0
+        return number if 0 <= number <= 1 else 0
+
+    priority_options = frappe.get_meta("HD Ticket").get_options(names.TRIAGE_PRIORITY).split("\n")
+    priority = str(classification.get("priority") or "").strip().lower()
+    confidences = classification.get("confidence")
+    confidences = confidences if isinstance(confidences, dict) else {}
+    values = {
+        "intent": label(classification.get("intent"), intents),
+        "sub_intent": label(classification.get("sub_intent"), sub_intents),
+        "sentiment": label(classification.get("sentiment"), {name: name for name in sentiments}),
+        "language": normalize_language(str(classification.get("language") or ""))[:LANGUAGE_LIMIT],
+        "priority": priority if priority in priority_options else "",
+        "summary": str(classification.get("summary") or "")[:SUMMARY_LIMIT],
+        "confidence_intent": confidence(confidences.get("intent")),
+        "confidence_sentiment": confidence(confidences.get("sentiment")),
+        "confidence_language": confidence(confidences.get("language")),
+    }
+    if not (values["intent"] or values["sentiment"] or values["summary"]):
+        raise ValueError("The AI provider's answer has no intent, sentiment or summary.")
+    return values
+
+
+def _redacted(text: str, settings: object) -> str:
+    """Error text without the provider's secrets; the triage log is readable by every agent."""
+    if not settings:
+        return text
+    try:
+        return get_provider(settings).redact(text)
+    except Exception:
+        return "The AI provider request failed."
 
 
 def _settle(ticket_name: str) -> None:
@@ -251,13 +313,13 @@ def _record(ticket_name: str, values: dict, run: dict) -> None:
     The "updated" pass is skipped while the held "created" pass is owed; `_settle` releases that one.
     """
     before = frappe.get_doc("HD Ticket", ticket_name)
-    # Not a ticket save: no SLA, assignment or notification logic, and no "modified" conflict for an agent with
-    # the ticket open. The trigger pass below compares against the ticket as it was before.
+    # Not a ticket save: no SLA, assignment or notification logic. "modified" does change, so a copy of the
+    # ticket loaded before this is refused as stale rather than saved over the result. The trigger pass below
+    # compares against the ticket as it was before.
     frappe.db.set_value(
         "HD Ticket",
         ticket_name,
         {names.TRIAGE_TICKET_FIELDS[key]: value for key, value in values.items()},
-        update_modified=False,
     )
     _log(ticket_name, {**values, **run, "error": ""})
     # Background job: the result is kept even if the trigger pass below fails.
@@ -281,7 +343,7 @@ def _record_failure(ticket_name: str, error: str) -> None:
         if not frappe.db.exists("HD Ticket", ticket_name):
             return
         before = frappe.get_doc("HD Ticket", ticket_name)
-        frappe.db.set_value("HD Ticket", ticket_name, names.TRIAGE_STATUS, "Failed", update_modified=False)
+        frappe.db.set_value("HD Ticket", ticket_name, names.TRIAGE_STATUS, "Failed")
         _log(ticket_name, {"status": "Failed", "error": error})
     except Exception as e:
         logger.error(f"Could not record triage status for ticket {ticket_name}: {e}")

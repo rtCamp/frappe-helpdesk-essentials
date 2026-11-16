@@ -44,12 +44,23 @@ def can_read(doc: Document, user: str) -> bool:
 
 
 def has_permission(doc: Document, ptype: str | None = None, user: str | None = None, **kwargs: Any) -> bool:
+    """Judged on the view as saved: a write that also changes the view's scope, owner or portal flag must not
+    grant itself access."""
     user = user or frappe.session.user
-    if _stock_rules_apply(doc, user) or is_manager(user):
+    if is_manager(user):
+        return True
+    stored = doc if ptype in READ_PTYPES else _stored(doc)
+    if _stock_rules_apply(stored, user):
         return True
     if ptype in READ_PTYPES:
-        return can_read(doc, user)
-    return scope(doc) == PERSONAL and doc.get("user") in (user, None, "")
+        return can_read(stored, user)
+    return scope(stored) == PERSONAL and stored.get("user") in (user, None, "")
+
+
+def _stored(doc: Document) -> Document:
+    if doc.is_new() or not doc.name or not frappe.db.exists("HD View", doc.name):
+        return doc
+    return frappe.get_doc("HD View", doc.name)
 
 
 def permission_query(user: str | None = None, doctype: str | None = None) -> str:
@@ -80,9 +91,19 @@ def validate(doc: Document, method: str | None = None) -> None:
             frappe.throw(_("Pick at least one team for a team-restricted view."))
 
     user = frappe.session.user
-    if _stock_rules_apply(doc, user) or is_manager(user) or scope(doc) == PERSONAL:
+    if is_manager(user):
         return
     before = None if doc.is_new() else doc.get_doc_before_save()
+    if before and not _stock_rules_apply(before, user) and doc.get("is_customer_portal"):
+        frappe.throw(_("Only Agent Managers can move a view to the customer portal."), frappe.PermissionError)
+    if _stock_rules_apply(doc, user):
+        return
+    if scope(doc) == PERSONAL:
+        if doc.get("user") not in (user, None, ""):
+            frappe.throw(_("A personal view belongs to the agent who creates it."), frappe.PermissionError)
+        if before and (scope(before) != PERSONAL or before.get("user") not in (user, None, "")):
+            frappe.throw(_("Only Agent Managers can take over a view."), frappe.PermissionError)
+        return
     if before and scope(before) == scope(doc) and doc_teams(before) == doc_teams(doc):
         return
     frappe.throw(

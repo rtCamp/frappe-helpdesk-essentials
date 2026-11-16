@@ -7,7 +7,8 @@ flushed once by the caller (``flush_pending``).
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import frappe
@@ -19,7 +20,16 @@ from frappe.desk.form.assign_to import _add as assign_add
 from frappe.desk.form.assign_to import clear as assign_clear
 from frappe.email.email_body import get_message_id
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_datetime, get_string_between, now_datetime, split_emails, strip_html_tags
+from frappe.utils import (
+    cint,
+    flt,
+    get_datetime,
+    get_string_between,
+    now,
+    now_datetime,
+    split_emails,
+    strip_html_tags,
+)
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_default_email_content
 
 from frappe_helpdesk_extended.common import names
@@ -30,10 +40,14 @@ from frappe_helpdesk_extended.rules.jinja import (
     safe_user_dict,
 )
 from frappe_helpdesk_extended.rules.status import status_change_values
+from frappe_helpdesk_extended.rules.tags import apply_tag_changes, ensure_tag_master, tags_csv
 
 # Key in a ticket's pending writes that carries the new assignee (None = unassign); flush_pending applies it
 # through assign_to rather than as a field.
 ASSIGNEE_KEY = "__assignee__"
+# Tag actions are collected as changes: {lowercased tag: tag} added, and lowercased tags removed.
+TAGS_ADDED_KEY = "__tags_added__"
+TAGS_REMOVED_KEY = "__tags_removed__"
 
 TICKET_MUTATION_DENYLIST = {
     # Maintained by the app on status changes; a direct write would bypass that logic.
@@ -44,8 +58,22 @@ TICKET_MUTATION_DENYLIST = {
     names.CREATED_PASS_PENDING,
     # Assignment goes through the `_assignee` action and assign_to.
     "_assign",
-    # Locked once set; rule writes bypass document hooks, so deny here.
+    # Helpdesk validates the customer against the contact on save; a rule cannot keep the two consistent.
     "customer",
+    # Helpdesk's SLA and response bookkeeping, derived on save from the status and the conversation.
+    "status_category",
+    "sla",
+    "agreement_status",
+    "response_by",
+    "resolution_by",
+    "first_responded_on",
+    "first_response_time",
+    "resolution_date",
+    "resolution_time",
+    "on_hold_since",
+    "total_hold_time",
+    "last_agent_response",
+    "last_customer_response",
     # Written only by the AI triage job; the other AI fields (intent, sentiment) stay settable.
     *names.TRIAGE_READ_ONLY_FIELDS,
 }
@@ -94,7 +122,7 @@ def evaluate_conditions(
         results = []
         for element in node:
             if isinstance(element, str):
-                conjunction = element
+                conjunction = element.strip().lower()
             elif is_leaf(element):
                 results.append(
                     leaf_evaluator(
@@ -107,10 +135,11 @@ def evaluate_conditions(
                     )
                 )
             elif isinstance(element, list):
-                results.append(group_results.get(id(element), True))
-        group_results[id(node)] = (any(results) if conjunction == "or" else all(results)) if results else True
+                results.append(group_results.get(id(element), False))
+        # A group without conditions matches nothing; save-time validation refuses one.
+        group_results[id(node)] = (any(results) if conjunction == "or" else all(results)) if results else False
 
-    return group_results.get(id(tree), True)
+    return group_results.get(id(tree), False)
 
 
 def compare(
@@ -179,20 +208,9 @@ def compare(
         (actual_low, low), (actual_high, high) = bounds
         return low <= actual_low and actual_high <= high
     elif operator == "==":
-        if field_type == "Check":
-            if expected == "Yes" and cint(actual) == 1:
-                return True
-            elif expected == "No" and cint(actual) == 0:
-                return True
-            return False
-        if field_type == "Float":
-            try:
-                return flt(actual) == flt(expected)
-            except ValueError, TypeError:
-                return False
-        return actual.lower() == str(expected).lower()
+        return _equals(actual, expected, field_type)
     elif operator == "!=":
-        return actual.lower() != str(expected).lower()
+        return not _equals(actual, expected, field_type)
     elif operator in ("<", ">", "<=", ">="):
         pair = _comparable(actual, expected, field_type)
         if pair is None:
@@ -208,6 +226,25 @@ def compare(
             return actual_value >= expected_value
 
     return False
+
+
+NUMERIC_FIELDTYPES = ("Int", "Float", "Currency", "Percent", "Duration", "Rating")
+
+
+def _equals(actual: str, expected: Any, field_type: str | None) -> bool:
+    """Case-insensitive equality; a Check field takes Yes / No (as the editor stores it) or 1 / 0, and number
+    fields compare as numbers, so "0.50" equals 0.5."""
+    if field_type == "Check":
+        wanted = str(expected).strip().lower()
+        if wanted not in ("yes", "no", "1", "0"):
+            return False
+        return cint(actual) == (1 if wanted in ("yes", "1") else 0)
+    if field_type in NUMERIC_FIELDTYPES and str(actual).strip() and str(expected).strip():
+        try:
+            return flt(actual) == flt(expected)
+        except ValueError, TypeError:
+            return False
+    return actual.lower() == str(expected).lower()
 
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -333,11 +370,24 @@ def compute_assignee(ticket: Document, value: str) -> str | None:
 
 
 def apply_assignee(ticket: Document, value: str | None) -> None:
-    """Replace the ticket's assignees with ``value``, or unassign everyone, through Helpdesk's assign_to."""
+    """Replace the ticket's assignees with ``value``, or unassign everyone, through Frappe's assign_to.
+
+    A user who cannot be assigned (no such user, or a disabled one) leaves the assignees as they are, and a
+    ticket already assigned to just ``value`` is left alone, so a rule that runs again does not reassign it.
+    """
+    if value and not frappe.db.get_value("User", value, "enabled"):
+        frappe.log_error(
+            title="Trigger / Automation: assignee is not an enabled user",
+            message=f"Ticket {ticket.name} was not reassigned: '{value}' is not an enabled user.",
+        )
+        return
+    current = json.loads(frappe.db.get_value("HD Ticket", ticket.name, "_assign") or "[]")
+    if current == ([value] if value else []):
+        return
     try:
         # Rule actions are configured by managers and run whoever saved the ticket.
         assign_clear("HD Ticket", ticket.name, ignore_permissions=True)
-        if value and value != "-":
+        if value:
             assign_add({"doctype": "HD Ticket", "name": ticket.name, "assign_to": [value]}, ignore_permissions=True)
     except Exception:
         frappe.log_error(
@@ -359,8 +409,6 @@ def apply_actions(
     The in-memory ticket is updated at once so later triggers in the same run see each change. Field writes
     collect in ``pending``, keyed by ``(doctype, name)``, for the caller to flush.
     """
-    from frappe_helpdesk_extended.rules.tags import ensure_tag_master, tags_csv
-
     ticket_key = ("HD Ticket", ticket.name)
 
     for action in ordered_actions:
@@ -368,21 +416,12 @@ def apply_actions(
         sub_category = action.sub_category
         value = action.value
 
-        if category == "Ticket" and sub_category == "_add_tags":
+        if category == "Ticket" and sub_category in ("_add_tags", "_remove_tags"):
             tag_list = [tag.strip() for tag in (value or "").split(",") if tag.strip()]
-            for tag in tag_list:
+            adding = sub_category == "_add_tags"
+            for tag in tag_list if adding else ():
                 ensure_tag_master(tag)
-            current = {tag.strip() for tag in (ticket.get("_user_tags") or "").split(",") if tag.strip()}
-            new_tags = tags_csv(current | set(tag_list))
-            ticket.set("_user_tags", new_tags)
-            pending.setdefault(ticket_key, {})["_user_tags"] = new_tags
-
-        elif category == "Ticket" and sub_category == "_remove_tags":
-            removal = {tag.strip().lower() for tag in (value or "").split(",") if tag.strip()}
-            current = {tag.strip() for tag in (ticket.get("_user_tags") or "").split(",") if tag.strip()}
-            new_tags = tags_csv(tag for tag in current if tag.lower() not in removal)
-            ticket.set("_user_tags", new_tags)
-            pending.setdefault(ticket_key, {})["_user_tags"] = new_tags
+            _note_tag_change(ticket, pending.setdefault(ticket_key, {}), tag_list, adding)
 
         elif category == "Ticket" and sub_category == "_assignee":
             if is_automation and (value or "").strip().lower() == "(current_user)":
@@ -405,7 +444,6 @@ def apply_actions(
                 continue
 
             subject = f"Re: {ticket.subject}"
-            sender_email, email_account = get_notification_sender(True)
             recipients = [ticket.raised_by]
             if recipients[0] == "Administrator":
                 admin_email = frappe.get_value("User", "Administrator", "email")
@@ -416,8 +454,7 @@ def apply_actions(
                 content,
                 ticket,
                 recipients,
-                sender_email=sender_email,
-                email_account=email_account,
+                to_requester=True,
                 error_string="Automation" if is_automation else "Trigger",
             )
 
@@ -468,15 +505,45 @@ def apply_actions(
             _logger.warning(f"Rule {rule.name}: unknown action category {category!r}; skipped")
 
 
+def _note_tag_change(ticket: Document, updates: dict, tags: list[str], adding: bool) -> None:
+    """Collect a tag action as a change for flush_pending to apply, and show it on the in-memory ticket.
+
+    Only the change is written, against the tags stored at flush time, so a tag someone else wrote since this
+    ticket was loaded is not removed.
+    """
+    added, removed = updates.setdefault(TAGS_ADDED_KEY, {}), updates.setdefault(TAGS_REMOVED_KEY, set())
+    current = {tag.strip() for tag in (ticket.get("_user_tags") or "").split(",") if tag.strip()}
+    for tag in tags:
+        if adding:
+            added[tag.lower()] = tag
+            removed.discard(tag.lower())
+        else:
+            added.pop(tag.lower(), None)
+            removed.add(tag.lower())
+    lowered = {tag.lower() for tag in current}
+    shown = {tag for tag in current if tag.lower() not in removed}
+    shown |= {tag for key, tag in added.items() if key not in lowered}
+    ticket.set("_user_tags", tags_csv(shown))
+
+
 def flush_pending(ticket: Document, pending: dict) -> None:
     """Write a run's collected changes.
 
-    Fields are written with ``frappe.db.set_value`` so no document hook re-enters the ticket's save path
-    during a rule run. The assignee goes through assign_to so ToDo and `_assign` stay consistent.
+    The ticket's fields are written by saving the ticket, so Helpdesk validates them and keeps what it derives
+    from them (status category, resolution date, SLA hold time, activity, version history); an invalid value
+    fails the run instead of the ticket's next save. The save runs as the system user (``as_rule_actor``). It
+    starts no trigger pass during a trigger run (one is in flight); an automation's write does start one, as an
+    agent's change would. Other records (a requester's
+    customer or contact) are written with ``frappe.db.set_value``. The assignee goes through assign_to so ToDo
+    and `_assign` stay consistent; tags through ``apply_tag_changes``.
+
+    The ticket document passed in is brought up to date with what was written. The run may be part of that
+    document's save, and the caller may save it again: frappe saves an inbound mail's Communication twice, and
+    each save saves the ticket it cached. With older values that second save would fail as stale (and the mail
+    be lost) or write them back.
     """
     if not pending:
         return
-    from frappe_helpdesk_extended.rules.tags import sync_tag_links
 
     previous_flag = frappe.flags.get("hdx_rules_flushing")
     frappe.flags.hdx_rules_flushing = True
@@ -485,12 +552,55 @@ def flush_pending(ticket: Document, pending: dict) -> None:
             fields = dict(fields)
             if doctype == "HD Ticket" and ASSIGNEE_KEY in fields:
                 apply_assignee(ticket, fields.pop(ASSIGNEE_KEY))
-            if fields:
-                frappe.db.set_value(doctype, name, fields, update_modified=True)
-            if "_user_tags" in fields:
-                sync_tag_links(doctype, name, (fields["_user_tags"] or "").split(","))
+            tags_changed = apply_tag_changes(
+                doctype,
+                name,
+                add=fields.pop(TAGS_ADDED_KEY, {}).values(),
+                remove=fields.pop(TAGS_REMOVED_KEY, ()),
+            )
+            is_ticket = (doctype, str(name)) == (ticket.doctype, str(ticket.name))
+            if is_ticket and fields:
+                _save_ticket(ticket, fields)
+            elif fields or tags_changed:
+                fields.update(modified=now(), modified_by=frappe.session.user)
+                frappe.db.set_value(doctype, name, fields, update_modified=False)
+                if is_ticket:
+                    ticket.modified, ticket.modified_by = fields["modified"], fields["modified_by"]
     finally:
         frappe.flags.hdx_rules_flushing = previous_flag
+
+
+def _save_ticket(ticket: Document, fields: dict) -> None:
+    saved = frappe.get_doc("HD Ticket", ticket.name)
+    saved.update(fields)
+    saved.flags.ignore_permissions = True
+    with as_rule_actor():
+        saved.save()
+    for fieldname, value in saved.as_dict(no_child_table_fields=True).items():
+        if not isinstance(value, list):
+            ticket.set(fieldname, value)
+    for fieldname in ("_assign", "_user_tags"):
+        ticket.set(fieldname, saved.get(fieldname))
+
+
+@contextmanager
+def as_rule_actor() -> Iterator[None]:
+    """Act as the system user for a rule's own write.
+
+    A rule's actions belong to the rule, not to whoever's change ran it, and Helpdesk refuses some saves by a
+    customer (a closed or rated portal ticket) that a rule must still make. Only the session user is swapped
+    (frappe.set_user would also reset the request's form data and session), and the per-request permission
+    object kept for the session user is restored with it.
+    """
+    session, user_perms = frappe.local.session, frappe.local.user_perms
+    user = session.user
+    session.user = "Administrator"
+    frappe.local.user_perms = None
+    try:
+        yield
+    finally:
+        session.user = user
+        frappe.local.user_perms = user_perms
 
 
 def create_communication(
@@ -499,55 +609,45 @@ def create_communication(
     ticket: Document,
     recipients: list[str],
     ccs: list[str] | None = None,
-    sender_email: str | None = None,
-    email_account: str | None = None,
-    deferred: bool = True,
+    to_requester: bool | None = None,
     error_string: str | None = None,
 ) -> None:
-    """Record the email as a Communication on the ticket and queue it, threaded onto the conversation.
+    """Queue a rule's email from the support address, threaded onto the conversation.
 
-    ``error_string`` names the source in error log titles. A deferred Communication is inserted after the
-    request, which is why it carries its Message-Id from the start.
+    An email to the requester (``to_requester``, worked out from the addresses when not given) is also
+    recorded on the ticket as an "Automated Message" Communication, which
+    Helpdesk does not take for an agent's reply (no first response, no status change). An email to agents or
+    teams only is not recorded there, as the customer sees every Communication on the ticket. Both are written
+    in the rule run's transaction, so a run that rolls back leaves neither behind.
+
+    ``error_string`` names the source in error log titles.
     """
     if not strip_html_tags(message or "").strip():
         return
 
     error_source = error_string or "Trigger"
     ccs = ccs or []
-    comm = frappe.new_doc("Communication")
-    comm.communication_type = "Communication"
-    comm.communication_medium = "Email"
-    comm.sent_or_received = "Sent"
-    comm.subject = subject
-    comm.content = message
-    comm.reference_doctype = "HD Ticket"
-    comm.reference_name = ticket.name
-    comm.email_status = "Open"
-    comm.status = "Linked"
-    comm.recipients = ", ".join(recipients)
-    comm.cc = ", ".join(ccs)
-    if sender_email:
-        comm.sender = sender_email
-    if email_account:
-        comm.email_account = email_account
-    # As Helpdesk's reply_via_agent does: thread onto the newest communication with a Message-Id (a portal
-    # reply has none), and give this email its own id so the customer's reply threads onto it.
-    comm.in_reply_to = _last_threadable_communication(ticket.name)
+    sender_email, email_account = get_notification_sender()
     message_id = get_string_between("<", get_message_id(), ">")
-    try:
-        if deferred:
-            # The deferred row is written later and cannot be updated after the send, so it carries the id now.
-            comm.message_id = message_id
-            comm.deferred_insert()
-        else:
+    in_reply_to = _last_threadable_communication(ticket.name)
+    if to_requester is None:
+        to_requester = bool(ticket.raised_by) and ticket.raised_by.lower() in {
+            address.lower() for address in [*recipients, *ccs]
+        }
+
+    comm = None
+    if to_requester:
+        comm = _rule_communication(ticket, subject, message, recipients, ccs, sender_email, email_account)
+        comm.in_reply_to = in_reply_to
+        try:
             # A rule's email goes out whoever triggered it, a customer included.
             comm.insert(ignore_permissions=True)
-    except Exception:
-        frappe.log_error(
-            title=_("{0}: failed to send notification for ticket {1}").format(error_source, ticket.name),
-            message=frappe.get_traceback(),
-        )
-        return
+        except Exception:
+            frappe.log_error(
+                title=_("{0}: failed to send notification for ticket {1}").format(error_source, ticket.name),
+                message=frappe.get_traceback(),
+            )
+            return
 
     message = ticket.parse_content(message)
     rendered_template: str | None = None
@@ -563,7 +663,7 @@ def create_communication(
         rendered_template = message
     try:
         frappe.sendmail(
-            communication=comm.name,
+            communication=comm.name if comm else None,
             expose_recipients="header",
             message=rendered_template,
             as_markdown=True,
@@ -574,7 +674,7 @@ def create_communication(
             reply_to=sender_email,
             sender=sender_email,
             subject=subject,
-            in_reply_to=comm.in_reply_to,
+            in_reply_to=in_reply_to,
             message_id=message_id,
         )
     except Exception:
@@ -583,13 +683,45 @@ def create_communication(
             message=frappe.get_traceback(),
         )
         return
-    if not deferred:
+    if comm:
         # Saved only once a mail carrying it is queued, so an unsent email never becomes a reply's parent.
         comm.db_set("message_id", message_id)
 
 
+def _rule_communication(
+    ticket: Document,
+    subject: str,
+    message: str,
+    recipients: list[str],
+    ccs: list[str],
+    sender_email: str | None,
+    email_account: str | None,
+) -> Document:
+    comm = frappe.new_doc("Communication")
+    comm.communication_type = "Automated Message"
+    comm.communication_medium = "Email"
+    comm.sent_or_received = "Sent"
+    comm.subject = subject
+    comm.content = message
+    comm.reference_doctype = "HD Ticket"
+    comm.reference_name = ticket.name
+    comm.email_status = "Open"
+    comm.status = "Linked"
+    comm.recipients = ", ".join(recipients)
+    comm.cc = ", ".join(ccs)
+    if sender_email:
+        comm.sender = sender_email
+    if email_account:
+        comm.email_account = email_account
+    return comm
+
+
 def _last_threadable_communication(ticket_name: str | int) -> str | None:
-    """The newest communication on the ticket with a Message-Id; frappe builds In-Reply-To from it."""
+    """The newest communication on the ticket with a Message-Id; frappe builds In-Reply-To from it.
+
+    As Helpdesk's reply_via_agent does: a portal reply has no Message-Id, and each rule email gets its own, so
+    the customer's reply threads onto it.
+    """
     return frappe.db.get_value(
         "Communication",
         {"reference_doctype": "HD Ticket", "reference_name": str(ticket_name), "message_id": ["is", "set"]},
@@ -598,20 +730,11 @@ def _last_threadable_communication(ticket_name: str | int) -> str | None:
     )
 
 
-def get_notification_sender(return_system_default: bool = False) -> tuple[str | None, str | None]:
-    """``(sender_email, email_account)`` for rule emails.
+def get_notification_sender() -> tuple[str | None, str | None]:
+    """``(sender_email, email_account)`` for rule emails: the default outgoing Email Account.
 
-    An active agent sends as themselves unless ``return_system_default`` is set; otherwise the default
-    outgoing Email Account is used.
+    Never the agent whose save ran the rule: a customer's reply to that address would not reach the ticket.
     """
-    user = frappe.session.user
-    is_agent = frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
-
-    if is_agent and not return_system_default:
-        email = user_email(user)
-        if email:
-            return email, None
-
     result = frappe.db.get_value(
         "Email Account",
         {"default_outgoing": 1, "enable_outgoing": 1},
@@ -641,10 +764,8 @@ def _send_notification(ticket: Document, action: Document | frappe._dict, is_aut
     if not recipients:
         return
 
-    sender_email, email_account = get_notification_sender()
-
     create_communication(
-        subject, message, ticket, recipients, ccs=ccs, sender_email=sender_email, email_account=email_account
+        subject, message, ticket, recipients, ccs=ccs, error_string="Automation" if is_automation else "Trigger"
     )
 
 

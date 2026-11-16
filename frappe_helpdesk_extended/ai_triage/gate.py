@@ -41,13 +41,13 @@ def is_agent_freeze_active(ticket_name: str | int) -> bool:
     return not has_lock_deadline_passed(ticket_name)
 
 
-def _freeze_bypassed(doc: Document | None = None) -> bool:
+def _freeze_bypassed(ticket_name: str | int, doc: Document | None = None) -> bool:
     """Whether this write skips the freeze.
 
-    Exempt are the rules engine's own writes, the ticket's insert, the ticket save caused by a customer's
-    incoming reply, and merges.
+    Exempt are the rules engine's own writes, writes made while the ticket itself is being inserted, the ticket
+    save caused by a customer's incoming reply, and merges.
     """
-    if frappe.flags.get("hdx_in_rules") or local("hdx_triage_inserting", set):
+    if frappe.flags.get("hdx_in_rules") or str(ticket_name) in local("hdx_triage_inserting", set):
         return True
     if doc is None:
         return False
@@ -62,20 +62,14 @@ def validate_ticket_not_awaiting_triage(
     ticket_name: str | int, doc: Document | None = None, message: str | None = None
 ) -> None:
     """Refuse an agent's change while the ticket is frozen. Customers and system writes always pass."""
-    if _freeze_bypassed(doc) or not is_agent_freeze_active(ticket_name) or not is_agent():
+    if _freeze_bypassed(ticket_name, doc) or not is_agent_freeze_active(ticket_name) or not is_agent():
         return
     frappe.throw(_(message or FREEZE_MESSAGE), title=_(FREEZE_TITLE), exc=frappe.ValidationError)
 
 
-def ticket_before_insert(doc: Document, method: str | None = None) -> None:
-    """Mark the insert request, so writes made while Helpdesk finishes the insert are not frozen."""
-    if settings.is_enabled():
-        local("hdx_triage_inserting", set).add(id(doc))
-
-
 def ticket_after_insert(doc: Document, method: str | None = None) -> None:
     """Mark the ticket's triage Pending and queue its job (auto-triage on)."""
-    local("hdx_triage_inserting", set).discard(id(doc))
+    local("hdx_triage_inserting", set).discard(str(doc.name))
     if not settings.is_auto_triage_armed():
         return
     # Set on the in-memory document too, so a later save of it in this request keeps Pending.
@@ -84,7 +78,12 @@ def ticket_after_insert(doc: Document, method: str | None = None) -> None:
 
 
 def ticket_before_validate(doc: Document, method: str | None = None) -> None:
-    if doc.is_new() or not settings.is_enabled():
+    if not settings.is_enabled():
+        return
+    if doc.is_new():
+        # Writes Helpdesk makes while it finishes this ticket's insert (its first Communication) are not
+        # frozen. The name is set by now; until after_insert only this ticket is exempt.
+        local("hdx_triage_inserting", set).add(str(doc.name))
         return
     validate_ticket_not_awaiting_triage(doc.name, doc=doc)
 

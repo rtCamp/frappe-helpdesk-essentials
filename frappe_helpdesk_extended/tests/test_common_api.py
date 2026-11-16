@@ -73,6 +73,20 @@ class TestAgentsAndHistory(RulesTestCase):
         with as_user(MANAGER):
             self.assertIn("tabs", api.get_doc_with_meta(names.SETTINGS))
 
+    def test_history_leaves_out_fields_the_user_cannot_read(self):
+        """An Agent Manager cannot read the AI provider settings, so their history is left out too."""
+        settings = frappe.get_doc(names.SETTINGS)
+        settings.endpoint = "https://internal-gateway.example.invalid/v1"
+        settings.extra_headers = "X-Subscription-Key: gateway-secret"
+        settings.automations_enabled = 0 if settings.automations_enabled else 1
+        settings.save(ignore_version=False)
+        make_agent(MANAGER, roles=("Agent", "Agent Manager"))
+        with as_user(MANAGER):
+            contents = " ".join(entry["content"] for entry in api.get_doc_history(names.SETTINGS, names.SETTINGS))
+        self.assertNotIn("internal-gateway", contents)
+        self.assertNotIn("gateway-secret", contents)
+        self.assertIn("Automations", contents)
+
 
 class TestSettingsPermissions(RulesTestCase):
     def test_agent_managers_cannot_change_the_ai_provider(self):

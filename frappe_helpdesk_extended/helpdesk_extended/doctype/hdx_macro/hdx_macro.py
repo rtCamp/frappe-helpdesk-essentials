@@ -126,14 +126,16 @@ class HDXMacro(Document):
 
     def _validate_scope_permission(self) -> None:
         """Only managers give a macro a shared scope (Global or Team) or change a shared macro's teams."""
+        before = None if self.is_new() else self.get_doc_before_save()
         if is_manager() or self.available_for == PERSONAL:
-            if not self.is_new() and self.available_for == PERSONAL and self.owner != frappe.session.user:
-                # A Personal macro has one owner: whoever makes it Personal owns it from now on, or it would be
-                # invisible to them. `owner` is set only once, so on_update writes it after the save.
+            made_personal = before and before.available_for != PERSONAL and self.available_for == PERSONAL
+            if made_personal and self.owner != frappe.session.user:
+                # A Personal macro has one owner: whoever makes a shared macro Personal owns it from now on, or it
+                # would be invisible to them. Editing someone's Personal macro does not. `owner` is set only once,
+                # so on_update writes it after the save.
                 self.flags.hdx_new_macro_owner = frappe.session.user
             return
 
-        before = None if self.is_new() else self.get_doc_before_save()
         if before and before.available_for == self.available_for and doc_teams(before) == doc_teams(self):
             return
         frappe.throw(

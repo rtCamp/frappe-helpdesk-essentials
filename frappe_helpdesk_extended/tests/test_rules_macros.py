@@ -22,6 +22,7 @@ from .utils import (
     make_ticket,
     make_trigger,
     patch_hooks,
+    reset_rule_state,
     tags,
 )
 
@@ -206,13 +207,25 @@ class TestMacroApply(RulesTestCase):
         macro = make_macro([macro_action("priority", "High")])
         with patch("frappe.db.commit"), patch("frappe.publish_realtime") as publish:
             macros._process_macro_chunk(
-                macro.name, [open_ticket.name, closed_ticket.name], user="Administrator", bulk_id="b1"
+                macro.name, [open_ticket.name, closed_ticket.name], user="Administrator", bulk_id=frappe.generate_hash()
             )
         self.assertEqual(frappe.db.get_value("HD Ticket", open_ticket.name, "priority"), "High")
         event, payload = publish.call_args.args[:2]
         self.assertEqual(event, "hdx:bulk_macro_chunk_complete")
         self.assertEqual((payload["success_count"], payload["failed_count"]), (1, 1))
         self.assertEqual(payload["failed_ticket_ids"], [closed_ticket.name])
+
+    def test_a_bulk_chunk_that_runs_again_skips_what_it_did(self):
+        ticket = make_ticket()
+        macro = make_macro(
+            [macro_action("priority", "High")], has_response=1, response_type="Comment", response="<p>once</p>"
+        )
+        bulk_id = frappe.generate_hash()
+        with patch("frappe.db.commit"), patch("frappe.publish_realtime"):
+            for _ in range(2):
+                macros._process_macro_chunk(macro.name, [ticket.name], user="Administrator", bulk_id=bulk_id)
+                reset_rule_state()
+        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
 
 
 class TestMacroPermissions(RulesTestCase):
@@ -266,6 +279,14 @@ class TestMacroPermissions(RulesTestCase):
             macro.available_for = "Personal"
             macro.save()
         self.assertEqual(frappe.db.get_value(names.MACRO, macro.name, "owner"), MANAGER)
+
+    def test_a_manager_editing_a_personal_macro_does_not_take_it(self):
+        with as_user(MANAGER):
+            macro = frappe.get_doc(names.MACRO, self.personal_macro.name)
+            macro.description = "tidied by a manager"
+            macro.save()
+        self.assertEqual(frappe.db.get_value(names.MACRO, macro.name, "owner"), AGENT2)
+        self.assertIn(macro.name, self.visible(AGENT2))
 
     def test_customers_get_nothing(self):
         self.assertFalse(has_permission(self.global_macro, "read", "Guest"))

@@ -39,6 +39,53 @@ class TestAutomations(RulesTestCase):
         self.assertIn("stale", tags(stale.name))
         self.assertNotIn("stale", tags(fresh.name))
 
+    def test_a_ticket_changed_after_the_candidate_query_is_checked_again(self):
+        """The candidate query reads a snapshot; an agent's later change must not be overwritten."""
+        ticket = make_ticket()
+        make_automation(
+            [*EVERY_TICKET, ["Ticket", "status", "==", "Open"]], actions=[action("Ticket", "status", "Resolved")]
+        )
+        frappe.db.set_value("HD Ticket", ticket.name, "status", "Replied")
+        with patch.object(automation, "_candidates", return_value=[ticket.name]):
+            automation.execute()
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "status"), "Replied")
+
+    def test_a_malformed_condition_matches_nothing(self):
+        ticket = make_ticket()
+        make_automation(
+            [*EVERY_TICKET, ["Ticket", "priority", "=="]], actions=[add_tag("malformed")], skip_validation=True
+        )
+        automation.execute()
+        self.assertNotIn("malformed", tags(ticket.name))
+
+    def test_check_field_conditions(self):
+        portal, other = make_ticket("portal"), make_ticket("other")
+        frappe.db.set_value("HD Ticket", portal.name, "via_customer_portal", 1)
+        frappe.db.set_value("HD Ticket", other.name, "via_customer_portal", 0)
+        make_automation([*EVERY_TICKET, ["Ticket", "via_customer_portal", "==", "Yes"]], actions=[add_tag("portal")])
+        make_automation(
+            [*EVERY_TICKET, ["Ticket", "via_customer_portal", "!=", "Yes"]],
+            actions=[add_tag("not-portal")],
+            label="not",
+        )
+        automation.execute()
+        self.assertIn("portal", tags(portal.name))
+        self.assertNotIn("portal", tags(other.name))
+        self.assertIn("not-portal", tags(other.name))
+        self.assertNotIn("not-portal", tags(portal.name))
+
+    def test_hours_since_a_status_with_a_space_in_its_name(self):
+        """The editor writes the status as a slug: "On Hold" becomes On_Hold."""
+        if not frappe.db.exists("HD Ticket Status", "On Hold"):
+            frappe.get_doc({"doctype": "HD Ticket Status", "label_agent": "On Hold", "category": "Paused"}).insert(
+                ignore_permissions=True
+            )
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, {"status": "On Hold", names.STATUS_CHANGED_ON: hours_ago(5)})
+        make_automation([["Ticket", "_hours_since_status_On_Hold", ">=", "2"]], actions=[add_tag("held")])
+        automation.execute()
+        self.assertIn("held", tags(ticket.name))
+
     def test_assignee_condition_goes_through_todo(self):
         make_agent(AGENT)
         mine, other = make_ticket("mine"), make_ticket("other")

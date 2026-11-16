@@ -16,7 +16,9 @@ REQUEST_STATE = (
     "hdx_triage_inserting",
     "hdx_triage_inbound",
     "hdx_trigger_list",
-    "hdx_processed_triggers",
+    "hdx_fired_triggers",
+    "hdx_created_runs",
+    "hdx_state_reset_queued",
     "hdx_rules_processing",
     "hdx_inserted_tickets",
     "hdx_rule_communications",
@@ -115,15 +117,15 @@ def make_trigger(
             **fields,
         }
     )
-    # A rule saved before save-time validation existed, to test the run-time guards.
+    # Skips save-time validation, so a test can reach the run-time guards.
     trigger.flags.ignore_validate = skip_validation
     trigger.insert(ignore_permissions=True)
     reset_rule_state()
     return trigger
 
 
-def make_automation(meet_all=None, meet_any=None, actions=(), label="automation"):
-    return frappe.get_doc(
+def make_automation(meet_all=None, meet_any=None, actions=(), label="automation", skip_validation=False):
+    automation = frappe.get_doc(
         {
             "doctype": names.AUTOMATION,
             "automation_name": f"{PREFIX}{label}",
@@ -131,7 +133,9 @@ def make_automation(meet_all=None, meet_any=None, actions=(), label="automation"
             "meet_any": json.dumps(meet_any or []),
             "actions": list(actions),
         }
-    ).insert(ignore_permissions=True)
+    )
+    automation.flags.ignore_validate = skip_validation
+    return automation.insert(ignore_permissions=True)
 
 
 def macro_action(field, value):

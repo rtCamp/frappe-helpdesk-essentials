@@ -7,7 +7,7 @@ import frappe
 from frappe_helpdesk_extended.rules import macros, tags
 from frappe_helpdesk_extended.rules.triggers import process_triggers
 
-from .utils import RulesTestCase, action, macro_action, make_macro, make_ticket, make_trigger
+from .utils import RulesTestCase, action, macro_action, make_macro, make_ticket, make_trigger, reset_rule_state
 from .utils import tags as user_tags
 
 
@@ -47,14 +47,14 @@ class TestTagLinks(RulesTestCase):
 
     def test_rule_actions_sync_tag_links(self):
         ticket = make_ticket()
-        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "keep,drop")
-        tags.sync_tag_links("HD Ticket", ticket.name, {"keep", "drop"})
+        tags.add_tags("HD Ticket", ticket.name, "keep,drop", _skip_triggers=True)
         make_trigger(
             [["Ticket", "_ticket_event", "is", "updated"]],
             actions=[action("Ticket", "_add_tags", "new"), action("Ticket", "_remove_tags", "drop")],
         )
         process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
-        self.assertEqual(user_tags(ticket.name), {"keep", "new"})
+        self.assertTrue({"keep", "new"} <= user_tags(ticket.name))
+        self.assertNotIn("drop", user_tags(ticket.name))
         self.assertInStep(ticket.name)
 
     def test_macro_tag_actions_sync_tag_links(self):
@@ -75,6 +75,30 @@ class TestTagLinks(RulesTestCase):
         ticket = make_ticket()
         tags.add_tags("HD Ticket", ticket.name, "same", _skip_triggers=True)
         with patch.object(frappe.db, "delete") as delete, patch("frappe.get_doc") as get_doc:
-            tags.sync_tag_links("HD Ticket", ticket.name, user_tags(ticket.name))
+            self.assertFalse(tags.apply_tag_changes("HD Ticket", ticket.name, add=["same"]))
         delete.assert_not_called()
         get_doc.assert_not_called()
+
+    def test_a_rule_keeps_tags_written_after_the_ticket_was_loaded(self):
+        """A rule's tag action writes only its own change, not the tag list of the ticket it loaded."""
+        make_trigger([["Ticket", "_ticket_event", "is", "updated"]], actions=[action("Ticket", "_add_tags", "new")])
+        ticket = make_ticket()
+        loaded = frappe.get_doc("HD Ticket", ticket.name)
+        tags.add_tags("HD Ticket", ticket.name, "theirs", _skip_triggers=True)
+        process_triggers(loaded, event="updated")
+        self.assertTrue({"theirs", "new"} <= user_tags(ticket.name))
+        self.assertInStep(ticket.name)
+
+    def test_tags_differing_only_by_case_are_one_tag(self):
+        ticket = make_ticket()
+        tags.add_tags("HD Ticket", ticket.name, "vip", _skip_triggers=True)
+        make_trigger([["Ticket", "_ticket_event", "is", "updated"]], actions=[action("Ticket", "_add_tags", "VIP")])
+        for _ in range(2):
+            process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+            reset_rule_state()
+        self.assertEqual({t for t in user_tags(ticket.name) if t.lower() == "vip"}, {"vip"})
+        self.assertEqual(
+            frappe.db.count("Tag Link", {"document_type": "HD Ticket", "document_name": ticket.name, "tag": "vip"}),
+            1,
+        )
+        self.assertInStep(ticket.name)

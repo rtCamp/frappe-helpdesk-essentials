@@ -1,8 +1,9 @@
 """Triggers: rules that run during a ticket's save, and the document events that start them.
 
-A run evaluates every enabled trigger, in category order then trigger order, against the ticket. Triggers
-fire at most once per run; a run repeats (up to 20 passes) while a pass fired something, so a value written
-by one trigger can satisfy another. Writes are flushed once at the end (engine.flush_pending).
+A run evaluates every enabled trigger, in category order then trigger order, against the ticket. A trigger
+fires at most once per ticket and event in a transaction; a run repeats (up to 20 passes) while a pass fired
+something, so a value written by one trigger can satisfy another. Writes are flushed once at the end
+(engine.flush_pending).
 
 Events: the ticket's first Communication starts the "created" pass (unless an app holds it back through
 `hdx_defer_created_pass`); later saves, replies, comments, tag changes and assignment changes start
@@ -10,7 +11,7 @@ Events: the ticket's first Communication starts the "created" pass (unless an ap
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -33,10 +34,36 @@ from frappe_helpdesk_extended.rules.engine import (
     resolve_user_sentinel,
     user_email,
 )
+from frappe_helpdesk_extended.rules.validation import is_ticket_condition_field, requester_field
 
 MAX_PASSES = 20
 
+# Rule state that lasts until the transaction ends rather than the request: a mail pull commits after each
+# mail, and each mail is its own event.
+TRANSACTION_STATE = (
+    "hdx_fired_triggers",
+    "hdx_created_runs",
+    "hdx_inserted_tickets",
+    "hdx_rule_communications",
+    "hdx_trigger_list",
+)
+
 trigger_logger = frappe.logger("hdx-rules", max_size=5_000_000)
+
+
+def transaction_local[T](name: str, factory: Callable[[], T]) -> T:
+    """Like `local`, but forgotten when the transaction commits or rolls back."""
+    if not getattr(frappe.local, "hdx_state_reset_queued", False):
+        frappe.local.hdx_state_reset_queued = True
+        frappe.db.after_commit.add(reset_transaction_state)
+        frappe.db.after_rollback.add(reset_transaction_state)
+    return local(name, factory)
+
+
+def reset_transaction_state() -> None:
+    for name in TRANSACTION_STATE:
+        setattr(frappe.local, name, None)
+    frappe.local.hdx_state_reset_queued = False
 
 
 def is_processing(ticket_name: str | int) -> bool:
@@ -45,7 +72,7 @@ def is_processing(ticket_name: str | int) -> bool:
 
 
 def _was_inserted_in_this_request(ticket_name: str | int) -> bool:
-    return str(ticket_name) in local("hdx_inserted_tickets", set)
+    return str(ticket_name) in transaction_local("hdx_inserted_tickets", set)
 
 
 @contextmanager
@@ -71,7 +98,6 @@ def single_trigger_run(ticket_name: str | int) -> Iterator[None]:
     batch = batches.pop(key)
     if not batch.noted:
         return
-    local("hdx_processed_triggers", set).discard(f"{key}:updated")
     process_triggers(
         frappe.get_doc("HD Ticket", key),
         event="updated",
@@ -166,6 +192,18 @@ def _load_enabled_triggers() -> list[frappe._dict]:
     return triggers
 
 
+def _snapshot(doc: Document) -> frappe._dict:
+    """The ticket as it is now, for a pass with no saved "before" state (a comment, a tag change).
+
+    ``as_dict()`` leaves out the hidden ``_assign`` and ``_user_tags`` columns; without them every assigned
+    ticket would look newly assigned and match "assignee changed".
+    """
+    snapshot = frappe._dict(doc.as_dict())
+    for fieldname in ("_assign", "_user_tags"):
+        snapshot[fieldname] = doc.get(fieldname)
+    return snapshot
+
+
 def process_triggers(
     doc: Document,
     event: str,
@@ -184,16 +222,18 @@ def process_triggers(
         return
 
     if event != "created" and before_doc is None:
-        before_doc = doc.get_doc_before_save() or frappe._dict(doc.as_dict())
+        before_doc = doc.get_doc_before_save() or _snapshot(doc)
 
-    # Request-scoped (ticket, event) dedupe: sequential calls in one request (e.g. a comment and the save
-    # that follows it) would otherwise repeat the same work.
-    processed = local("hdx_processed_triggers", set)
-    key = f"{doc.name}:{event}"
-    if key in processed:
-        trigger_logger.debug("Ticket %s | event=%s | skipped: already processed in this request", doc.name, event)
-        return
-    processed.add(key)
+    # A trigger fires at most once per ticket and event in a transaction. Stock flows write a ticket more than
+    # once for one change (a portal reply saves the status, then inserts the Communication; an inbound mail
+    # saves its Communication twice): each write gets a pass, and only triggers that have not fired yet can
+    # fire, so a condition met by a later write (the reply itself, a second tag) is not lost.
+    already_fired = transaction_local("hdx_fired_triggers", dict).setdefault(f"{doc.name}:{event}", set())
+    if event == "created":
+        created_runs = transaction_local("hdx_created_runs", set)
+        if str(doc.name) in created_runs:
+            return
+        created_runs.add(str(doc.name))
 
     trigger_logger.info(
         "Ticket %s | status=%s | event=%s | communication=%s | comment=%s | started",
@@ -206,6 +246,8 @@ def process_triggers(
 
     processing.add(str(doc.name))
     frappe.flags.hdx_in_rules = True
+    # Actions change the document as they go; a failed run puts it back, as it does the database.
+    as_loaded = {key: value for key, value in _snapshot(doc).items() if not isinstance(value, list)}
     # A failed run undoes its own writes; the save that started it goes on.
     savepoint = f"hdx_triggers_{frappe.generate_hash(length=8)}"
     frappe.db.savepoint(savepoint)
@@ -218,7 +260,7 @@ def process_triggers(
         for _ in range(MAX_PASSES):
             fired_this_pass = False
             for trigger in triggers:
-                if trigger.name in fired:
+                if trigger.name in fired or trigger.name in already_fired:
                     continue
                 if _trigger_matches(
                     doc,
@@ -239,6 +281,7 @@ def process_triggers(
         trigger_logger.info("Ticket %s | event=%s | done — %d trigger(s) fired", doc.name, event, len(fired))
 
         flush_pending(doc, pending)
+        already_fired.update(fired)
 
         if fired:
             frappe.publish_realtime(
@@ -250,6 +293,7 @@ def process_triggers(
             )
     except Exception:
         frappe.db.rollback(save_point=savepoint)
+        doc.update(as_loaded)
         trigger_logger.error(
             "Ticket %s | event=%s | error during trigger processing: %s",
             doc.name,
@@ -382,6 +426,9 @@ def _eval_leaf(
     if field == "_communication_received_on":
         return _eval_received_on_condition(ticket, operator, expected, latest_comm=True, communication=communication)
 
+    if not is_ticket_condition_field(field, "trigger"):
+        return False
+
     actual = ticket.get(field)
     actual_str = str(actual) if actual is not None else ""
 
@@ -449,12 +496,11 @@ def eval_requester_leaf(ticket: Document, field: str, operator: str, expected: A
     False when the ticket has no such record. The changed / not_changed operators never match, as there is no
     earlier state of these records to compare with.
     """
-    from frappe_helpdesk_extended.rules.engine import CONTACT_PREFIX
-
-    if field.startswith(CONTACT_PREFIX):
-        doctype, record, fieldname = "Contact", ticket.get("contact"), field[len(CONTACT_PREFIX) :]
-    else:
-        doctype, record, fieldname = "HD Customer", ticket.get("customer"), field
+    target = requester_field(field)
+    if not target:
+        return False
+    doctype, fieldname = target
+    record = ticket.get("contact" if doctype == "Contact" else "customer")
     if not record:
         return False
 
@@ -500,7 +546,9 @@ def _eval_communication_text_condition(operator: str, expected: Any, communicati
     """Match the text of the Communication that started this run; only like / not like are supported."""
     if not communication or operator not in ("like", "not like"):
         return False
-    return compare(communication.content or "", operator, expected, doctype="Communication", fieldname="content")
+    # A plain-text email's content is filled in after insert; until then its text is in text_content.
+    text = communication.content or communication.get("text_content") or ""
+    return compare(text, operator, expected, doctype="Communication", fieldname="content")
 
 
 def _resolve_user_sentinel_with_ticket(ticket: Document, expected: str) -> str | None:
@@ -578,14 +626,26 @@ def _eval_assignee_condition(
     return False
 
 
-def fire_created_triggers(ticket: Document) -> None:
-    """Run the ``created`` pass, unless an app holds it back (`hdx_defer_created_pass`)."""
+def fire_created_triggers(ticket: Document, communication: Document | None = None) -> None:
+    """Run the ``created`` pass with the ticket's first Communication, unless an app holds it back
+    (`hdx_defer_created_pass`)."""
     if registry.defer_created_pass(ticket):
+        transaction_local("hdx_created_runs", set).add(str(ticket.name))
         frappe.db.set_value("HD Ticket", ticket.name, names.CREATED_PASS_PENDING, 1, update_modified=False)
         trigger_logger.info("Ticket %s | event=created | held back", ticket.name)
         return
 
-    process_triggers(ticket, event="created")
+    process_triggers(ticket, event="created", communication=communication)
+
+
+def _first_communication(ticket_name: str | int) -> Document | None:
+    name = frappe.db.get_value(
+        "Communication",
+        {"reference_doctype": "HD Ticket", "reference_name": str(ticket_name)},
+        "name",
+        order_by="creation asc",
+    )
+    return frappe.get_doc("Communication", name) if name else None
 
 
 def run_deferred_created_pass(ticket_name: str | int, *, fire: bool = True) -> bool:
@@ -599,19 +659,47 @@ def run_deferred_created_pass(ticket_name: str | int, *, fire: bool = True) -> b
         trigger_logger.info("Ticket %s | event=created | claimed but not run", ticket_name)
         return True
     # Not the cached doc: the pass must see the state it was held back for.
-    process_triggers(frappe.get_doc("HD Ticket", str(ticket_name)), event="created")
+    process_triggers(
+        frappe.get_doc("HD Ticket", str(ticket_name)),
+        event="created",
+        communication=_first_communication(ticket_name),
+    )
     return True
 
 
-def ticket_after_insert(doc: Document, method: str | None = None) -> None:
-    """HD Ticket after_insert: note the ticket, so writes during its own insert start no "updated" pass."""
-    local("hdx_inserted_tickets", set).add(str(doc.name))
+def ticket_before_validate(doc: Document, method: str | None = None) -> None:
+    """HD Ticket before_validate on insert: note the ticket, so writes during its own insert start no "updated"
+    pass and its first Communication (inserted by Helpdesk's after_insert, before ours) starts the "created" pass.
+    The name is already set here.
+    """
+    if doc.flags.get("in_insert"):
+        inserted = transaction_local("hdx_inserted_tickets", set)
+        if not inserted:
+            frappe.db.before_commit.add(run_owed_created_passes)
+        inserted.add(str(doc.name))
+
+
+def run_owed_created_passes() -> None:
+    """Before the commit: the "created" pass of a ticket inserted in this transaction that has not had one.
+
+    The pass normally starts with the ticket's first Communication. A ticket without one at insert, such as one
+    made by splitting a ticket (its emails are moved over afterwards) or inserted without a description, gets
+    it here, seeing the ticket as the transaction leaves it.
+    """
+    created = transaction_local("hdx_created_runs", set)
+    for name in sorted(transaction_local("hdx_inserted_tickets", set) - created):
+        if frappe.db.exists("HD Ticket", name):
+            fire_created_triggers(frappe.get_doc("HD Ticket", name), communication=_first_communication(name))
 
 
 def ticket_on_update(doc: Document, method: str | None = None) -> None:
-    """HD Ticket on_update: the "updated" pass, with the Communication whose arrival caused this save."""
+    """HD Ticket on_update: the "updated" pass, with the Communication whose arrival caused this save.
+
+    Not for a ticket inserted in this transaction: Helpdesk saves a new ticket again when its first
+    Communication arrives, and that is part of the "created" pass.
+    """
     communication = _pop_communication(doc.name)
-    if doc.flags.get("in_insert"):
+    if doc.flags.get("in_insert") or _was_inserted_in_this_request(doc.name):
         return
     process_triggers(doc, event="updated", before_doc=doc.get_doc_before_save(), communication=communication)
 
@@ -619,7 +707,7 @@ def ticket_on_update(doc: Document, method: str | None = None) -> None:
 def communication_before_insert(doc: Document, method: str | None = None) -> None:
     """Communication before_insert: remember it for the ticket save Helpdesk makes on its arrival."""
     if doc.reference_doctype == "HD Ticket" and doc.reference_name:
-        local("hdx_rule_communications", dict)[str(doc.reference_name)] = doc
+        transaction_local("hdx_rule_communications", dict)[str(doc.reference_name)] = doc
 
 
 def communication_after_insert(doc: Document, method: str | None = None) -> None:
@@ -628,8 +716,13 @@ def communication_after_insert(doc: Document, method: str | None = None) -> None
     Helpdesk inserts the ticket, then its first Communication. Later Communications reach rules through
     the ticket save Helpdesk makes on their arrival (ticket_on_update), so the status changes it makes
     (e.g. reopen on a customer reply) and the Communication are seen in the same pass.
+
+    Only a ticket inserted in this request counts: a split moves a ticket's emails to the new ticket, and the
+    split notice must not run the original ticket's "created" pass again.
     """
     if doc.reference_doctype != "HD Ticket" or not doc.reference_name:
+        return
+    if not _was_inserted_in_this_request(doc.reference_name):
         return
 
     # Only whether there are one or more than one Communications matters, so stop at two rows.
@@ -643,7 +736,10 @@ def communication_after_insert(doc: Document, method: str | None = None) -> None
         .run()
     )
     if len(rows) == 1:
-        fire_created_triggers(frappe.get_cached_doc("HD Ticket", doc.reference_name))
+        ticket = frappe.get_doc("HD Ticket", doc.reference_name)
+        # An emailed ticket has no description yet; Helpdesk copies it from this Communication on the next save.
+        ticket.description = ticket.description or doc.content or doc.get("text_content")
+        fire_created_triggers(ticket, communication=doc)
 
 
 def communication_on_update(doc: Document, method: str | None = None) -> None:
@@ -653,12 +749,15 @@ def communication_on_update(doc: Document, method: str | None = None) -> None:
 
 
 def _pop_communication(ticket_name: str | int) -> Document | None:
-    return local("hdx_rule_communications", dict).pop(str(ticket_name), None)
+    return transaction_local("hdx_rule_communications", dict).pop(str(ticket_name), None)
 
 
 def comment_after_insert(doc: Document, method: str | None = None) -> None:
-    """HD Ticket Comment after_insert: an "updated" pass that knows the comment."""
-    process_triggers(frappe.get_cached_doc("HD Ticket", doc.reference_ticket), event="updated", comment=doc)
+    """HD Ticket Comment after_insert: an "updated" pass that knows the comment.
+
+    Not the cached ticket: it can be older than the database, and the pass would act on stale values.
+    """
+    process_triggers(frappe.get_doc("HD Ticket", doc.reference_ticket), event="updated", comment=doc)
 
 
 def _skip_ticket(ticket_name: str | int) -> bool:
@@ -701,7 +800,7 @@ def todo_on_update(doc: Document, method: str | None = None) -> None:
         before.discard(doc.allocated_to)
     else:
         before.add(doc.allocated_to)
-    before_doc = frappe._dict(ticket.as_dict())
+    before_doc = _snapshot(ticket)
     before_doc["_assign"] = json.dumps(sorted(before))
     process_triggers(ticket, event="updated", before_doc=before_doc)
 

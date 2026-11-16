@@ -162,6 +162,7 @@ def before_uninstall() -> None:
 def setup() -> None:
     create_custom_fields(CUSTOM_FIELDS, update=True)
     setup_triage_permissions()
+    backfill_status_timestamps()
     for doctype, index_name, columns in INDEXES:
         frappe.db.add_index(doctype, list(columns), index_name)
 
@@ -195,6 +196,22 @@ def _drop_index(doctype: str, index_name: str) -> None:
 TRIAGE_PERMLEVEL = 1
 TRIAGE_ROLES = ("System Manager", "Agent Manager", "Agent")
 TICKET = "HD Ticket"
+
+
+def backfill_status_timestamps() -> None:
+    """Give tickets that predate the app the status timestamps it keeps from then on.
+
+    Without them, "hours since <status>" automations never select a ticket that was already open at install.
+    The status changed at the latest when the ticket was last modified, and a solved ticket was solved then.
+    Only empty values are filled, so running this again (each migrate does) changes nothing.
+    """
+    ticket = frappe.qb.DocType("HD Ticket")
+    frappe.qb.update(ticket).set(getattr(ticket, names.STATUS_CHANGED_ON), ticket.modified).where(
+        getattr(ticket, names.STATUS_CHANGED_ON).isnull()
+    ).run()
+    frappe.qb.update(ticket).set(getattr(ticket, names.SOLVED_ON), ticket.modified).where(
+        getattr(ticket, names.SOLVED_ON).isnull() & (ticket.status_category == "Resolved")
+    ).run()
 
 
 def setup_triage_permissions() -> None:

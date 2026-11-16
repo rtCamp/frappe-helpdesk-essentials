@@ -243,3 +243,44 @@ class TestViewPermissions(ViewsTestCase):
         portal_view = make_view("portal", user=WEBSITE_USER, is_customer_portal=1)
         self.assertTrue(has_permission(portal_view, "write", WEBSITE_USER))
         self.assertTrue(has_permission(portal_view, "write", AGENT2))
+
+
+class TestViewTakeover(ViewsTestCase):
+    """Write access is judged on the view as saved, so a write cannot grant itself access by changing it."""
+
+    def attempt(self, actor, view, **changes):
+        doc = frappe.get_doc("HD View", view.name)
+        doc.update(changes)
+        frappe.set_user(actor)
+        with self.assertRaises(frappe.PermissionError):
+            doc.save()
+        frappe.set_user("Administrator")
+        self.assertEqual(
+            {key: frappe.db.get_value("HD View", view.name, key) for key in changes if key != names.VIEW_TEAMS},
+            {key: view.get(key) for key in changes if key != names.VIEW_TEAMS},
+        )
+
+    def test_another_agents_personal_view(self):
+        view = make_view("theirs", user=AGENT)
+        self.attempt(AGENT2, view, user=AGENT2, label=f"{VIEW_PREFIX}mine now")
+
+    def test_a_global_view_made_personal(self):
+        view = make_view("global", public=1)
+        self.attempt(AGENT, view, public=0, user=AGENT)
+
+    def test_another_teams_view_made_personal(self):
+        view = make_view("team only", **{names.VIEW_TEAM_RESTRICTED: 1, names.VIEW_TEAMS: team_rows(TEAM)})
+        self.attempt(AGENT2, view, **{names.VIEW_TEAM_RESTRICTED: 0, "user": AGENT2})
+
+    def test_a_global_view_moved_to_the_portal(self):
+        view = make_view("global portal", public=1)
+        self.attempt(AGENT, view, is_customer_portal=1, label=f"{VIEW_PREFIX}renamed")
+
+    def test_an_agent_still_edits_their_own_view(self):
+        view = make_view("own", user=AGENT)
+        doc = frappe.get_doc("HD View", view.name)
+        doc.label = f"{VIEW_PREFIX}own renamed"
+        frappe.set_user(AGENT)
+        doc.save()
+        frappe.set_user("Administrator")
+        self.assertEqual(frappe.db.get_value("HD View", view.name, "label"), f"{VIEW_PREFIX}own renamed")

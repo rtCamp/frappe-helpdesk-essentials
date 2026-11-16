@@ -193,6 +193,12 @@ def get_doc_history(
         limit=page_length,
     )
 
+    # Only fields the user may read: a field at a higher permission level (a provider's endpoint or headers on
+    # HDX Settings) must not come back through its history.
+    meta = frappe.get_meta(doctype)
+    readable = set(meta.get_permitted_fieldnames(user=frappe.session.user))
+    levels = set(meta.get_permlevel_access("read", user=frappe.session.user)) if meta.get_permissions() else {0}
+    readable |= {df.fieldname for df in meta.get_table_fields() if df.permlevel in levels}
     history = []
     for version in versions:
         data = json.loads(version.data) if version.data else {}
@@ -200,6 +206,8 @@ def get_doc_history(
 
         for change in data.get("changed", []):
             fieldname, old_value, new_value = change[0], change[1], change[2]
+            if fieldname not in readable:
+                continue
             field_label = _field_label(doctype, fieldname)
             history.append(
                 _history_entry(
@@ -216,6 +224,8 @@ def get_doc_history(
         for key, verb, preposition in (("added", "added", "to"), ("removed", "removed", "from")):
             for row in data.get(key, []):
                 table_name = row[0] if len(row) > 0 else "row"
+                if table_name not in readable:
+                    continue
                 row_data = row[1] if len(row) > 1 and isinstance(row[1], dict) else {}
                 detail = _summarize_row(table_name, row_data)
                 formatted_row = json.dumps(row_data, ensure_ascii=False, default=str) if row_data else ""
@@ -227,6 +237,8 @@ def get_doc_history(
         # Changed child rows are stored as [table_name, row_idx, row_name, {field: [old, new]}].
         for row_changed in data.get("row_changed", []):
             table_name = row_changed[0] if len(row_changed) > 0 else "row"
+            if table_name not in readable:
+                continue
             field_changes = row_changed[3] if len(row_changed) > 3 else {}
             if not isinstance(field_changes, dict):
                 continue
@@ -351,7 +363,7 @@ def _child_table_info(field: DocField, rows: list[Document] | None) -> dict:
 
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
-def get_doc_with_meta(doctype: str, docname: str | int | None = None) -> dict[str, dict[str, list[dict]]]:
+def get_doc_with_meta(doctype: str, docname: str | int | None = None) -> dict:
     """A document's permitted fields with their values and field meta, grouped by tab.
 
     Without `docname` this describes a new document, or the single record of a single doctype.
@@ -380,7 +392,8 @@ def get_doc_with_meta(doctype: str, docname: str | int | None = None) -> dict[st
         ):
             continue
         tabs.setdefault(current_tab, []).append(_field_info(field, doc))
-    return {"tabs": tabs}
+    # The name lets a page that loads documents one after another tell which one a response is for.
+    return {"name": doc.name, "tabs": tabs}
 
 
 @frappe.whitelist(methods=["GET"])
