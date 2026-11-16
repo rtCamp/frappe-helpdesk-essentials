@@ -1,6 +1,8 @@
 // New file (no stock equivalent): a ticket's AI triage fields, refreshed on the
-// hdx:triage_complete socket event, and re-triage.
+// hdx:triage_complete and helpdesk:ticket-update socket events, and re-triage.
 import { globalStore } from "@/stores/globalStore";
+import { __ } from "@/translation";
+import { parseFrappeErrorMsg } from "@/utils/frappeError";
 import { createResource, toast } from "frappe-ui";
 import { computed, onMounted, onBeforeUnmount, watch } from "vue";
 
@@ -25,6 +27,9 @@ export interface TicketTriageData {
   freeze_seconds_remaining?: number | null;
 }
 
+const MIN_REFETCH_SECONDS = 2;
+const PENDING_REFETCH_SECONDS = 15;
+
 // When getTicketId returns "" (AI triage off) nothing is fetched.
 export function useTicketTriage(getTicketId: () => string) {
   const { $socket } = globalStore();
@@ -47,7 +52,7 @@ export function useTicketTriage(getTicketId: () => string) {
     { immediate: true }
   );
 
-  function onTriageComplete(data: { ticket_id: string }) {
+  function onTicketChanged(data: { ticket_id: string }) {
     const id = getTicketId();
     if (id && data.ticket_id == id) {
       fetchTriage(id);
@@ -55,15 +60,19 @@ export function useTicketTriage(getTicketId: () => string) {
   }
 
   onMounted(() => {
-    $socket.on("hdx:triage_complete", onTriageComplete);
+    $socket.on("hdx:triage_complete", onTicketChanged);
+    // Any ticket save (a macro, a trigger, another agent) may change the AI fields.
+    $socket.on("helpdesk:ticket-update", onTicketChanged);
   });
 
   onBeforeUnmount(() => {
-    $socket.off("hdx:triage_complete", onTriageComplete);
+    $socket.off("hdx:triage_complete", onTicketChanged);
+    $socket.off("helpdesk:ticket-update", onTicketChanged);
   });
 
   // The freeze expiring on its own emits no socket event, so refetch when it is
-  // due.
+  // due. While triage is pending, also refetch now and then, in case its socket
+  // event never arrives (a dropped connection).
   let unlockTimer: ReturnType<typeof setTimeout> | null = null;
 
   function clearUnlockTimer() {
@@ -79,7 +88,12 @@ export function useTicketTriage(getTicketId: () => string) {
       clearUnlockTimer();
       const seconds = data?.freeze_seconds_remaining;
       if (data?.awaiting_created_triggers && typeof seconds === "number") {
-        unlockTimer = setTimeout(() => reloadTriage(), seconds * 1000);
+        unlockTimer = setTimeout(
+          () => reloadTriage(),
+          Math.max(seconds, MIN_REFETCH_SECONDS) * 1000
+        );
+      } else if (data?.status === "Pending") {
+        unlockTimer = setTimeout(() => reloadTriage(), PENDING_REFETCH_SECONDS * 1000);
       }
     }
   );
@@ -92,10 +106,11 @@ export function useTicketTriage(getTicketId: () => string) {
     onSuccess: () => {
       const id = getTicketId();
       if (id) fetchTriage(id);
-      toast.success("AI triage enqueued. It may take a moment to complete.");
+      toast.success(__("AI triage started. It may take a moment to complete."));
     },
-    onError: () => {
-      toast.error("Failed to enqueue AI triage. Please try again.");
+    onError: (error: unknown) => {
+      // The server says why: a closed ticket, triage already running, AI triage off, too many requests.
+      toast.error(parseFrappeErrorMsg(error, __("Could not start AI triage. Please try again.")));
     },
   });
 
@@ -105,13 +120,16 @@ export function useTicketTriage(getTicketId: () => string) {
     retriageResource.submit({ ticket: id });
   }
 
-  const triage = computed<TicketTriageData | null>(
-    () => triageResource.data ?? null
-  );
+  // Only the current ticket's triage: a response for the ticket the page showed
+  // before (it finished after the user moved on) is not shown on this one.
+  const triage = computed<TicketTriageData | null>(() => {
+    const data = triageResource.data as TicketTriageData | null;
+    return data && String(data.ticket) === getTicketId() ? data : null;
+  });
 
   // Only the first triage freezes the ticket, so this stays false on re-triage.
   const isAwaitingTriage = computed(() =>
-    Boolean(triageResource.data?.awaiting_created_triggers)
+    Boolean(triage.value?.awaiting_created_triggers)
   );
 
   function reloadTriage() {

@@ -49,7 +49,7 @@
                       :label="__('Save')"
                       variant="solid"
                       size="sm"
-                      :disabled="!isDirty"
+                      :disabled="!isDirty || !isCurrent"
                       @click="() => formViewRef?.submitForm()"
                     />
                   </div>
@@ -149,7 +149,7 @@ import { parseFrappeErrorMsg } from "@/utils/frappeError";
 const props = defineProps<{ intentId: string }>();
 const { perms } = useHdxPermissions();
 const canWrite = computed(
-  () => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false
+  () => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_INTENT) ?? false,
 );
 const currentIntentId = ref(decodeURIComponent(props.intentId));
 const tabIndex = ref(0);
@@ -163,10 +163,19 @@ const docWithMeta = createResource({
   method: "GET",
   params: { doctype: "HDX Triage Intent", docname: currentIntentId.value },
   auto: true,
-  onSuccess() {
+  onSuccess(data: { name?: string }) {
+    // Loads can finish out of order when the user moves between records: a response for another one is
+    // replaced by a fresh load of the current one.
+    if (String(data?.name) !== currentIntentId.value) {
+      docWithMeta.reload();
+      return;
+    }
     isDirty.value = false;
   },
 });
+const isCurrent = computed(
+  () => docWithMeta.data?.name === currentIntentId.value,
+);
 
 const history = createResource({
   url: "frappe_helpdesk_extended.common.api.get_doc_history",
@@ -189,12 +198,12 @@ watch(
     history.reload();
     isDirty.value = false;
     tabIndex.value = 0;
-  }
+  },
 );
 
 // The first tab shows the other fields in a column with description below them.
 const formViewTabs = computed(() => {
-  const tabs = docWithMeta.data?.tabs;
+  const tabs = isCurrent.value ? docWithMeta.data?.tabs : null;
   if (!tabs) return null;
 
   const firstTabKey = Object.keys(tabs)[0];
@@ -204,11 +213,11 @@ const formViewTabs = computed(() => {
     [firstTabKey]: [
       { label: null, fieldname: "_col_break_1", fieldtype: "Column Break" },
       ...(tabs[firstTabKey] || []).filter(
-        (field) => field.fieldname !== "description"
+        (field) => field.fieldname !== "description",
       ),
       { label: null, fieldname: "_sec_break_1", fieldtype: "Section Break" },
       ...(tabs[firstTabKey] || []).filter(
-        (field) => field.fieldname === "description"
+        (field) => field.fieldname === "description",
       ),
     ],
   };

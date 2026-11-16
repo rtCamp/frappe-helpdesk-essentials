@@ -84,7 +84,14 @@
 import { isViewManager } from "@/composables/viewPermissions";
 import { __ } from "@/translation";
 import { isCustomerPortal, isEmoji } from "@/utils";
-import { call, createListResource, Dialog, MultiSelect } from "frappe-ui";
+import {
+  call,
+  createListResource,
+  Dialog,
+  MultiSelect,
+  toast,
+} from "frappe-ui";
+import { parseFrappeErrorMsg } from "@/utils/frappeError";
 import { IconPicker } from "frappe-ui/icons";
 import { computed, ref } from "vue";
 
@@ -126,7 +133,7 @@ const canChooseVisibility = computed(
   () =>
     isViewManager() &&
     !isCustomerPortal.value &&
-    modalInfo.value.action !== "duplicate"
+    modalInfo.value.action !== "duplicate",
 );
 
 const visibilityOptions = [
@@ -146,24 +153,36 @@ const teamList = createListResource({
   auto: true,
 });
 const teamOptions = computed(() =>
-  (teamList.data || []).map((team) => ({ label: team.name, value: team.name }))
+  (teamList.data || []).map((team) => ({ label: team.name, value: team.name })),
 );
 
 // When editing, load the stored visibility and teams first and block saving
 // until then, so an early save cannot reset a shared view to private.
-const visibilityLoaded = ref(!(viewDialogConfig.value.mode === "edit" && view.value.name));
+const visibilityLoaded = ref(
+  !(viewDialogConfig.value.mode === "edit" && view.value.name),
+);
 if (!visibilityLoaded.value) {
-  call("frappe.client.get", { doctype: "HD View", name: view.value.name }).then(
-    (doc) => {
+  call("frappe.client.get", { doctype: "HD View", name: view.value.name })
+    .then((doc) => {
       visibility.value = doc.public
         ? "public"
         : doc.hdx_team_restricted
-        ? "team"
-        : "private";
+          ? "team"
+          : "private";
       teams.value = (doc.hdx_teams || []).map((row) => row.team);
       visibilityLoaded.value = true;
-    }
-  );
+    })
+    .catch((error) => {
+      // Saving stays blocked: without the stored visibility a save could make a shared view private.
+      toast.error(
+        parseFrappeErrorMsg(
+          error,
+          __(
+            "Could not load this view's visibility. Close the dialog and try again.",
+          ),
+        ),
+      );
+    });
 }
 
 const canSubmit = computed(
@@ -174,7 +193,7 @@ const canSubmit = computed(
       canChooseVisibility.value &&
       visibility.value === "team" &&
       !teams.value.length
-    )
+    ),
 );
 
 function submit() {
@@ -200,20 +219,20 @@ const modalInfo = computed(() => {
       viewDialogConfig.value.mode === "edit"
         ? "Edit View"
         : viewDialogConfig.value.mode === "duplicate"
-        ? "Duplicate View"
-        : "Create View",
+          ? "Duplicate View"
+          : "Create View",
     buttonLabel:
       viewDialogConfig.value.mode === "edit"
         ? "Update"
         : viewDialogConfig.value.mode === "duplicate"
-        ? "Duplicate"
-        : "Create",
+          ? "Duplicate"
+          : "Create",
     action:
       viewDialogConfig.value.mode === "edit"
         ? "update"
         : viewDialogConfig.value.mode === "duplicate"
-        ? "duplicate"
-        : "create",
+          ? "duplicate"
+          : "create",
   };
 });
 

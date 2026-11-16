@@ -197,7 +197,7 @@ const props = defineProps<{
 const { userId } = useAuthStore();
 const { perms } = useHdxPermissions();
 const currentMacroId = ref(
-  props.macroId ? decodeURIComponent(props.macroId) : ""
+  props.macroId ? decodeURIComponent(props.macroId) : "",
 );
 const formContentRef = ref();
 const attachments = ref<
@@ -299,6 +299,8 @@ const getMacroData = createResource({
   },
   auto: false,
   onSuccess: (data: MacroDocData) => {
+    // A load that finishes after the user moved on to another macro is ignored.
+    if (data?.name !== currentMacroId.value) return;
     macroData.value = toMacroForm(data);
     initialData.value = JSON.stringify(macroData.value);
     call("frappe.client.get_list", {
@@ -310,8 +312,8 @@ const getMacroData = createResource({
       fields: ["name", "file_name", "file_url"],
     }).then(
       (files: { name: string; file_name: string; file_url: string }[]) => {
-        attachments.value = files || [];
-      }
+        if (data.name === currentMacroId.value) attachments.value = files || [];
+      },
     );
   },
 });
@@ -334,7 +336,7 @@ watch(
       params: { doctype: "HDX Macro", docname: currentMacroId.value },
     });
     history.reload();
-  }
+  },
 );
 
 const history = createResource({
@@ -347,8 +349,8 @@ const history = createResource({
 // Any active agent may be assigned; Helpdesk's assign_to does the assignment.
 const agentOptions = computed(() =>
   ((agentList.data || []) as AgentOption[]).map((agent) =>
-    personOption(agent.full_name, agent.email)
-  )
+    personOption(agent.full_name, agent.email),
+  ),
 );
 
 const { getFields: getTicketFields } = getMeta("HD Ticket");
@@ -365,7 +367,7 @@ const ticketFields = computed(() => {
   return (getTicketFields() as TicketDocField[]).filter(
     (f) =>
       !EXCLUDED_FIELDTYPES.has(f.fieldtype || "") &&
-      !perms.protected_fields.macro.includes(f.fieldname || "")
+      !perms.protected_fields.macro.includes(f.fieldname || ""),
   );
 });
 
@@ -424,7 +426,7 @@ const removeAttachment = async (file: {
 
 const onActionFieldChange = (
   action: { field: string; value: string },
-  value: { value?: string } | null
+  value: { value?: string } | null,
 ) => {
   const nextField = value?.value || "";
   if (action.field !== nextField) {
@@ -467,7 +469,7 @@ watch(
     if (!initialData.value) return;
     isDirty.value = JSON.stringify(newVal) != initialData.value;
   },
-  { deep: true }
+  { deep: true },
 );
 
 watch(
@@ -475,7 +477,7 @@ watch(
   () => {
     if (errors.value.actions) validateData("actions");
     if (errors.value.response) validateData("response");
-  }
+  },
 );
 
 const validateData = (key?: string) => {
@@ -505,14 +507,14 @@ const validateData = (key?: string) => {
       case "actions":
         if (!macroData.value.actions.length && !macroData.value.has_response) {
           errors.value.actions = __(
-            "A macro must have at least one action or a response"
+            "A macro must have at least one action or a response",
           );
         } else if (macroData.value.actions.some((a) => !a.field)) {
           errors.value.actions = __("Please select a field for each action");
         } else if (getDuplicateActionField()) {
           errors.value.actions = __(
             "Duplicate action for field {0}. Each field can only be targeted once.",
-            [getActionFieldLabel(getDuplicateActionField())]
+            [getActionFieldLabel(getDuplicateActionField())],
           );
         } else {
           errors.value.actions = "";

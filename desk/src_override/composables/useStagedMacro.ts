@@ -4,7 +4,7 @@
 // so a refresh keeps both. One ref per ticket, shared by the communication
 // area that stages it and the editors that send it.
 import { StorageSerializers, useStorage } from "@vueuse/core";
-import type { Ref } from "vue";
+import { effectScope, type Ref } from "vue";
 
 type StagedMacro = {
   name: string;
@@ -18,12 +18,13 @@ const stagedByTicket = new Map<string, Ref<StagedMacro | null>>();
 export function useStagedMacro(ticketId: string): Ref<StagedMacro | null> {
   let staged = stagedByTicket.get(ticketId);
   if (!staged) {
-    staged = useStorage<StagedMacro | null>(
-      `hdxStagedMacro${ticketId}`,
-      null,
-      undefined,
-      { serializer: StorageSerializers.object }
-    );
+    // A detached scope: the ref outlives the component that first asked for it, and keeps saving to
+    // localStorage when the ticket page is opened again.
+    staged = effectScope(true).run(() =>
+      useStorage<StagedMacro | null>(`hdxStagedMacro${ticketId}`, null, undefined, {
+        serializer: StorageSerializers.object,
+      })
+    )!;
     stagedByTicket.set(ticketId, staged);
   }
   return staged;

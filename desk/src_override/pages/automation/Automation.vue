@@ -54,7 +54,7 @@
                       :label="__('Save')"
                       variant="solid"
                       :loading="isSaving"
-                      :disabled="!isDirty"
+                      :disabled="!isDirty || loadedId !== currentAutomationId"
                       @click="handleSave"
                     />
                   </div>
@@ -152,7 +152,7 @@
                       <p class="text-sm text-ink-gray-4">
                         {{
                           __(
-                            "Conditions that must be met for the automation to run."
+                            "Conditions that must be met for the automation to run.",
                           )
                         }}
                       </p>
@@ -323,19 +323,22 @@ const { $dialog } = globalStore();
 const { perms } = useHdxPermissions();
 
 const canWrite = computed(
-  () => perms.can_write?.includes("HDX Automation") ?? false
+  () => perms.can_write?.includes("HDX Automation") ?? false,
 );
 const canDelete = computed(
-  () => perms.can_delete?.includes("HDX Automation") ?? false
+  () => perms.can_delete?.includes("HDX Automation") ?? false,
 );
 
 const isDirty = ref(false);
 const isSaving = ref(false);
 const tabIndex = ref(0);
 const currentAutomationId = ref(decodeURIComponent(props.automationId));
+// The automation the form holds. Loads can finish out of order when the user moves between automations, so a
+// response for another automation is ignored, and saving waits until the form holds the current one.
+const loadedId = ref<string | null>(null);
 
 const currentAutomationData = computed(() =>
-  automation.data?.name === currentAutomationId.value ? automation.data : null
+  automation.data?.name === currentAutomationId.value ? automation.data : null,
 );
 
 const sectionOpen = reactive({
@@ -385,11 +388,11 @@ const automation = createResource({
   params: { doctype: "HDX Automation", name: currentAutomationId.value },
   auto: true,
   onSuccess(data: AutomationData) {
-    populateForm(data);
+    if (data?.name === currentAutomationId.value) populateForm(data);
   },
   onError(err: FrappeError) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to load automation")
+      err?.messages?.[0] || err?.message || __("Failed to load automation"),
     );
   },
 });
@@ -405,6 +408,7 @@ watch(
   () => props.automationId,
   (newId) => {
     currentAutomationId.value = decodeURIComponent(newId);
+    loadedId.value = null;
     automation.update({
       params: { doctype: "HDX Automation", name: currentAutomationId.value },
     });
@@ -415,7 +419,7 @@ watch(
     history.reload();
     isDirty.value = false;
     tabIndex.value = 0;
-  }
+  },
 );
 
 function populateForm(data: AutomationData) {
@@ -423,7 +427,14 @@ function populateForm(data: AutomationData) {
   form.disabled = !!data.disabled;
   const parseMeetField = (value: unknown) => {
     if (!value) return [];
-    if (typeof value === "string") return JSON.parse(value);
+    if (typeof value === "string") {
+      try {
+        const parsed = JSON.parse(value);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
     return Array.isArray(value) ? value : [];
   };
   form.meet_all = parseMeetField(data.meet_all);
@@ -431,6 +442,7 @@ function populateForm(data: AutomationData) {
   form.actions = (data.actions || []).map((action: ActionItem) => ({
     ...action,
   }));
+  loadedId.value = data.name ?? null;
   nextTick(() => {
     isDirty.value = false;
   });
@@ -441,7 +453,7 @@ function populateForm(data: AutomationData) {
 watch(
   () => form.actions,
   () => markDirty(),
-  { deep: true }
+  { deep: true },
 );
 
 function markDirty() {
@@ -478,6 +490,7 @@ function validateActions(actions: typeof form.actions): string | null {
 }
 
 async function handleSave() {
+  if (loadedId.value !== currentAutomationId.value) return;
   if (!form.automation_name) {
     toast.error(__("Automation name is required"));
     return;
@@ -516,7 +529,7 @@ async function handleSave() {
   } catch (err: unknown) {
     const error = err as FrappeError;
     toast.error(
-      error?.messages?.[0] || error?.message || __("Failed to save automation")
+      error?.messages?.[0] || error?.message || __("Failed to save automation"),
     );
   } finally {
     isSaving.value = false;
@@ -534,7 +547,8 @@ function handleDiscard() {
         variant: "solid",
         theme: "red",
         onClick({ close }: { close: () => void }) {
-          if (automation.data) populateForm(automation.data);
+          if (automation.data?.name === currentAutomationId.value)
+            populateForm(automation.data);
           close();
         },
       },
@@ -566,7 +580,7 @@ function handleDelete() {
                   __("Failed to delete automation");
                 toast.error(msg);
               },
-            }
+            },
           );
           close();
         },

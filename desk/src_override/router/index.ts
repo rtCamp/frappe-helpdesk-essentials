@@ -395,6 +395,9 @@ router.beforeEach(async (to, _, next) => {
 async function canOpenHdxPage(doctype: string, requiresAI = false): Promise<boolean> {
   const hdx = useHdxPermissions();
   await hdx.init();
+  // When the permissions failed to load, open the page anyway: the server still checks every request, and
+  // a redirect to the ticket list would hide what went wrong.
+  if (hdx.loadFailed.value) return true;
   return hdx.canRead(doctype) && (!requiresAI || hdx.perms.ai_enabled);
 }
 

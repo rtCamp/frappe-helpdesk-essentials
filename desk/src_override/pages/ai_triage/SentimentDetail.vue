@@ -176,7 +176,7 @@ import { parseFrappeErrorMsg } from "@/utils/frappeError";
 const props = defineProps<{ sentimentId: string }>();
 const { perms } = useHdxPermissions();
 const canWrite = computed(
-  () => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_SENTIMENT) ?? false
+  () => perms.can_write?.includes(HDX_DOCTYPES.TRIAGE_SENTIMENT) ?? false,
 );
 const currentSentimentId = ref(decodeURIComponent(props.sentimentId));
 const tabIndex = ref(0);
@@ -192,6 +192,8 @@ const sentiment = createResource({
   params: { doctype: "HDX Triage Sentiment", name: currentSentimentId.value },
   auto: true,
   onSuccess(data) {
+    // A load that finishes after the user moved on to another sentiment is ignored.
+    if (data?.name !== currentSentimentId.value) return;
     editData.value = {
       name: data.name,
       icon: data.icon || "",
@@ -230,7 +232,7 @@ watch(
     history.reload();
     isDirty.value = false;
     tabIndex.value = 0;
-  }
+  },
 );
 
 const tabs = computed(() => [

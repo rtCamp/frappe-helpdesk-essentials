@@ -90,7 +90,14 @@
               </div>
             </div>
           </div>
-          <div v-if="!macrosResource.loading && !macros.length" class="mt-2">
+          <div
+            v-if="
+              macrosResource.list?.fetched &&
+              !macrosResource.loading &&
+              !macros.length
+            "
+            class="mt-2"
+          >
             <div class="flex h-56 flex-col items-center justify-center">
               <div class="text-p-sm text-ink-gray-4">
                 {{ __("No macros found") }}
@@ -112,9 +119,11 @@ import {
   Dropdown,
   Input,
   LoadingIndicator,
+  toast,
 } from "frappe-ui";
 import { computed, nextTick, ref, watch, type Component } from "vue";
 import { __ } from "@/translation";
+import { parseFrappeErrorMsg } from "@/utils/frappeError";
 import UserIcon from "~icons/lucide/user";
 import UsersIcon from "~icons/lucide/users";
 import GlobeIcon from "~icons/lucide/globe";
@@ -131,7 +140,7 @@ const props = withDefaults(
   {
     ticketId: "",
     mode: "preview",
-  }
+  },
 );
 
 const show = defineModel<boolean>();
@@ -241,7 +250,7 @@ const onMacroSelect = async (macro: MacroListItem) => {
     emit("preview", { macro, preview });
     show.value = false;
   } catch (error) {
-    console.error(error);
+    toast.error(parseFrappeErrorMsg(error, __("Could not load the macro")));
   } finally {
     loadingMacro.value = "";
   }
@@ -270,7 +279,7 @@ watch(
       });
     }
   },
-  { immediate: true }
+  { immediate: true },
 );
 
 watch([search, activeFilter], () => {

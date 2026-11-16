@@ -127,8 +127,8 @@
               isMobileView
                 ? 'Comment'
                 : isMac
-                ? 'Comment (⌘ + ⏎)'
-                : 'Comment (Ctrl + ⏎)'
+                  ? 'Comment (⌘ + ⏎)'
+                  : 'Comment (Ctrl + ⏎)'
             "
             :ticketId="ticketId"
             :editable="showCommentBox"
@@ -224,17 +224,22 @@ const applyingNow = ref(false);
 function describeChanges(preview: MacroPreviewResult): string[] {
   return preview.field_updates.map(
     (update) =>
-      `${update.label}: ${describeMacroValue(update.new_value, __("(clear)"))}`
+      `${update.label}: ${describeMacroValue(update.new_value, __("(clear)"))}`,
   );
 }
 
-async function applyMacroNow(macroName: string, title: string, changes: string[]) {
+async function applyMacroNow(
+  macroName: string,
+  title: string,
+  changes: string[],
+) {
   await call("frappe_helpdesk_extended.rules.macros.apply_macro", {
     macro_name: macroName,
     ticket_id: props.ticketId,
     response: "",
   });
-  if (changes.length) toast.success(__("Applied {0}: {1}", [title, changes.join(", ")]));
+  if (changes.length)
+    toast.success(__("Applied {0}: {1}", [title, changes.join(", ")]));
   emit("update");
 }
 
@@ -255,7 +260,10 @@ async function applyStagedNow() {
 
 // With a response, the macro's changes are staged and the editor sends them with
 // the message in one request. Without a response they apply immediately.
-async function onMacroPreview(payload: { macro: MacroListItem; preview: MacroPreviewResult }) {
+async function onMacroPreview(payload: {
+  macro: MacroListItem;
+  preview: MacroPreviewResult;
+}) {
   showMacroSelectorModal.value = false;
   if (!props.ticketId) return;
   const { macro, preview } = payload;
@@ -270,24 +278,54 @@ async function onMacroPreview(payload: { macro: MacroListItem; preview: MacroPre
     return;
   }
 
-  stagedMacro.value = changes.length ? { name: macro.name, title: macro.title, changes } : null;
+  // One macro's changes wait for the message at a time; staging another would drop the first one's changes
+  // while its text stays in the editor.
+  if (
+    changes.length &&
+    stagedMacro.value &&
+    stagedMacro.value.name !== macro.name
+  ) {
+    toast.error(
+      __(
+        "{0} is waiting to be sent with your message. Send or remove it before picking another macro.",
+        [stagedMacro.value.title],
+      ),
+    );
+    return;
+  }
+  if (changes.length)
+    stagedMacro.value = { name: macro.name, title: macro.title, changes };
   const isComment = preview.response_type === "Comment";
   showCommentBox.value = isComment;
   showEmailBox.value = !isComment;
-  const editorRef = isComment ? commentTextEditorRef.value?.editor : emailEditorRef.value?.editor;
+  const editorRef = isComment
+    ? commentTextEditorRef.value?.editor
+    : emailEditorRef.value?.editor;
   const editor = editorRef?.value || editorRef;
   if (editor?.commands) {
-    if (editor.getText?.()?.trim?.()) editor.commands.insertContent(preview.response);
-    else editor.commands.setContent(preview.response);
+    // As its own paragraph, after what is already written.
+    const response = /^\s*<(p|div|ul|ol|h[1-6]|blockquote|table|pre)\b/i.test(
+      preview.response,
+    )
+      ? preview.response
+      : `<p>${preview.response}</p>`;
+    if (editor.getText?.()?.trim?.())
+      editor.chain().focus("end").insertContent(response).run();
+    else editor.commands.setContent(response);
   }
 }
 
 // "/" opens the macro selector when no input, editor or dialog has focus.
 function handleMacroShortcut(event: KeyboardEvent) {
   if (props.doctype !== "HD Ticket") return;
-  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey)
+    return;
   const active = document.activeElement as HTMLElement | null;
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+  if (
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement
+  )
+    return;
   if (active?.isContentEditable || active?.closest('[role="dialog"]')) return;
   event.preventDefault();
   openMacroSelector();
@@ -309,7 +347,7 @@ function replyToEmail(data: object) {
     data.content,
     splitIfString(data.to),
     splitIfString(data.cc),
-    splitIfString(data.bcc)
+    splitIfString(data.bcc),
   );
 }
 
@@ -345,7 +383,7 @@ watch(
     if (value) {
       emailEditorRef.value?.editor?.commands?.focus("start");
     }
-  }
+  },
 );
 
 watch(
@@ -354,7 +392,7 @@ watch(
     if (value) {
       commentTextEditorRef.value?.editor?.commands?.focus();
     }
-  }
+  },
 );
 
 useShortcut("r", () => {
@@ -401,7 +439,7 @@ onClickOutside(
   },
   {
     ignore: IGNORED_SELECTORS,
-  }
+  },
 );
 
 onClickOutside(
@@ -413,7 +451,7 @@ onClickOutside(
   },
   {
     ignore: IGNORED_SELECTORS,
-  }
+  },
 );
 </script>
 
