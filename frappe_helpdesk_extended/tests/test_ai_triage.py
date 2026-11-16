@@ -1,5 +1,5 @@
-"""AI triage: inert when off; when on, tickets get AI fields (provider mocked) that rules, macros and views
-use like any field and customers can neither read nor write."""
+"""AI triage: nothing is triaged while it is off; when on, tickets get AI fields (provider mocked) that rules,
+macros and views use like any field and customers can neither read nor write."""
 
 import json
 from unittest.mock import MagicMock, patch
@@ -11,7 +11,12 @@ from frappe.utils.password import set_encrypted_password
 from helpdesk.api.doc import get_filterable_fields
 
 from frappe_helpdesk_extended.ai_triage import gate, providers, triage
-from frappe_helpdesk_extended.ai_triage.api import get_intent_options, get_ticket_triage, retriage_ticket
+from frappe_helpdesk_extended.ai_triage.api import (
+    get_intent_options,
+    get_sub_intent_options,
+    get_ticket_triage,
+    retriage_ticket,
+)
 from frappe_helpdesk_extended.ai_triage.permissions import has_permission, permission_query
 from frappe_helpdesk_extended.ai_triage.visibility import get_one
 from frappe_helpdesk_extended.common import names, rules_bridge
@@ -82,7 +87,10 @@ def clear_ai_caches():
 
 def skipped_pass_logs(ticket):
     # Error Logs outlive the test's rollback and ticket names are reused, so tests compare counts.
-    return frappe.db.count("Error Log", {"method": f"AI triage: created triggers skipped for ticket {ticket.name}"})
+    return frappe.db.count(
+        "Error Log",
+        {"method": triage.DROPPED_PASS_TITLE, "reference_doctype": "HD Ticket", "reference_name": str(ticket.name)},
+    )
 
 
 def created_minutes_ago(ticket, minutes):
@@ -157,7 +165,7 @@ class TestAIOff(TriageTestCase):
     def test_created_pass_is_not_held(self):
         self.assertFalse(gate.defer_created_pass(None))
 
-    def test_no_row_no_job_no_call(self):
+    def test_no_status_no_job_no_call(self):
         with patch(REQUESTS_POST) as post:
             ticket = make_ticket()
             triage.run_triage(ticket.name)
@@ -172,7 +180,7 @@ class TestAIOff(TriageTestCase):
 
 
 class TestClassification(TriageTestCase):
-    def test_new_ticket_gets_a_pending_row_and_one_job(self):
+    def test_new_ticket_is_marked_pending_and_gets_one_job(self):
         self.enable_ai()
         ticket = make_ticket()
         self.assertEqual(self.triage_values(ticket).status, "Pending")
@@ -287,7 +295,7 @@ class TestClassification(TriageTestCase):
         clear_ai_caches()
         provider = self.run_job(ticket)
         provider.classify.assert_not_called()
-        self.assertEqual(self.triage_values(ticket).error, "No active intents configured")
+        self.assertEqual(self.triage_values(ticket).error, "No active intents configured.")
 
     def test_api_returns_the_fields_and_a_failure_error(self):
         self.enable_ai()
@@ -318,9 +326,18 @@ class TestClassification(TriageTestCase):
     def test_intent_options_show_titles_and_store_names(self):
         self.assertIn({"label": INTENT_TITLE, "value": "billing_key"}, get_intent_options())
 
-    def test_ticket_delete_removes_the_row(self):
+    def test_sub_intent_options_list_enabled_sub_intents_only(self):
+        option = {"label": SUB_INTENT_TITLE, "value": self.sub_intent.name}
+        self.assertIn(option, get_sub_intent_options())
+        self.sub_intent.enabled = 0
+        self.sub_intent.save()
+        self.assertNotIn(option, get_sub_intent_options())
+
+    def test_ticket_delete_removes_its_log_rows(self):
         self.enable_ai()
         ticket = make_ticket()
+        self.run_job(ticket)
+        self.assertTrue(frappe.db.exists(names.TRIAGE_LOG, {"ticket": ticket.name}))
         frappe.delete_doc("HD Ticket", ticket.name, force=True, ignore_permissions=True)
         self.assertFalse(frappe.db.exists(names.TRIAGE_LOG, {"ticket": ticket.name}))
 
@@ -390,13 +407,13 @@ class TestProviders(TriageTestCase):
         self.assertEqual((result.tokens_in, result.tokens_out), (3, 4))
 
     def test_azure_request(self):
-        provider = self.provider(provider="Azure OpenAI", api_version="2024-12-01-preview")
+        api_version = frappe.get_meta(names.SETTINGS).get_field("api_version").default
+        provider = self.provider(provider="Azure OpenAI", api_version=api_version)
         with patch(REQUESTS_POST, return_value=self.ok_reply()) as post:
             provider.classify("prompt", "text", {"type": "object"})
         self.assertEqual(
             post.call_args.args[0],
-            "https://llm.example.invalid/v1/openai/deployments/test-model/chat/completions"
-            "?api-version=2024-12-01-preview",
+            f"https://llm.example.invalid/v1/openai/deployments/test-model/chat/completions?api-version={api_version}",
         )
         self.assertIn("api-key", post.call_args.kwargs["headers"])
         self.assertNotIn("model", post.call_args.kwargs["json"])
@@ -562,6 +579,9 @@ class TestFreeze(TriageTestCase):
         ticket.priority = "High"
         ticket.save(ignore_permissions=True)
 
+    def priority(self):
+        return frappe.db.get_value("HD Ticket", self.ticket.name, "priority")
+
     def add_comment(self):
         frappe.get_doc(
             {"doctype": "HD Ticket Comment", "reference_ticket": self.ticket.name, "content": "<p>x</p>"}
@@ -579,11 +599,17 @@ class TestFreeze(TriageTestCase):
 
     def test_freeze_lifts_after_the_timeout(self):
         created_minutes_ago(self.ticket, 10)
+        self.assertFalse(gate.is_agent_freeze_active(self.ticket.name))
         with as_user(AGENT):
             self.save_ticket()
+        self.assertEqual(self.priority(), "High")
 
     def test_customer_replies_are_not_frozen(self):
-        receive_email(self.ticket)
+        self.assertTrue(gate.is_agent_freeze_active(self.ticket.name))
+        reply = receive_email(self.ticket)
+        self.assertTrue(frappe.db.exists("Communication", reply.name))
+        # The reply went in while the freeze still held.
+        self.assertTrue(gate.is_agent_freeze_active(self.ticket.name))
 
     def test_rule_writes_are_not_frozen(self):
         frappe.flags.hdx_in_rules = True
@@ -592,6 +618,7 @@ class TestFreeze(TriageTestCase):
                 self.save_ticket()
         finally:
             frappe.flags.hdx_in_rules = False
+        self.assertEqual(self.priority(), "High")
 
     def test_macros_wait_too(self):
         macro = make_macro([macro_action("priority", "High")], label="freeze")

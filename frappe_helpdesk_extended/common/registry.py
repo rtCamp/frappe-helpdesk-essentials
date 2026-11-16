@@ -2,6 +2,7 @@
 
 - `hdx_defer_created_pass`: fn(ticket) returning bool. Any True holds the "created" trigger pass back.
 - `hdx_macro_before_apply`: fn(ticket, *, macro=None, field_updates=None, source="macro"). Raise to block.
+  `source` is "macro" (one ticket), "macro_bulk" (a bulk run) or "submit" (a staged macro saved with the ticket).
 
 Handlers are called in installed-app order.
 """

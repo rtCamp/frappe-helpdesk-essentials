@@ -186,7 +186,7 @@ class TestAutomations(RulesTestCase):
         self.assertFalse([content for content in contents if "Administrator" in content])
 
     def test_current_user_assignee_is_skipped(self):
-        # Run as an agent, so the old behaviour (assigning whoever runs the scheduler) would show.
+        # Run as an agent: if (current_user) were resolved, the ticket would be assigned to them.
         make_agent(AGENT)
         ticket = make_ticket()
         make_automation(EVERY_TICKET, actions=[action("Ticket", "_assignee", "(current_user)")])

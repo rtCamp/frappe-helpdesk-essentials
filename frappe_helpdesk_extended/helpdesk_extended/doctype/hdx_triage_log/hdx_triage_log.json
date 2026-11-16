@@ -91,21 +91,21 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Full language name, e.g. English, Spanish",
+   "description": "Full language name, e.g. English, Spanish.",
    "fieldname": "language",
    "fieldtype": "Data",
    "label": "Language",
    "read_only": 1
   },
   {
-   "description": "AI-suggested priority: low, normal, high, urgent",
+   "description": "AI-suggested priority: low, normal, high, urgent.",
    "fieldname": "priority",
    "fieldtype": "Data",
    "label": "AI Priority",
    "read_only": 1
   },
   {
-   "description": "AI-generated one-line summary for quick scan",
+   "description": "AI-generated one-line summary for quick scan.",
    "fieldname": "summary",
    "fieldtype": "Small Text",
    "label": "AI Summary",

@@ -51,9 +51,6 @@ jspm_packages/
 # Helix Editor
 .helix/
 
-# Aider AI Chat
-.aider*
-
 # Built UI
 frappe_helpdesk_extended/public/desk
 frappe_helpdesk_extended/www/helpdesk/index.html
@@ -62,3 +59,4 @@ desk/auto-imports.d.ts
 frappe_helpdesk_extended/public/node_modules
 .frappe-semgrep
 .ruff_cache
+.semgrep_logs/

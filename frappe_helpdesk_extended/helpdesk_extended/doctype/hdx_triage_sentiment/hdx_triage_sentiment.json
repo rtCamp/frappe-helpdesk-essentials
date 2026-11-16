@@ -13,7 +13,7 @@
  ],
  "fields": [
   {
-   "description": "Emoji shown next to the sentiment",
+   "description": "Emoji shown next to the sentiment.",
    "fieldname": "icon",
    "fieldtype": "Data",
    "label": "Icon"

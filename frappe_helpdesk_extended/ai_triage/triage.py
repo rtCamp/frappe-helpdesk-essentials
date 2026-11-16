@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 from frappe.utils.caching import redis_cache
@@ -177,22 +178,22 @@ def run_triage(ticket_name: str | int) -> None:
             logger.info(f"AI triage is off; ticket {ticket_name} skipped")
             if triage_status(ticket_name) == "Pending":
                 # Queued before AI triage was switched off: settle it, so it is not left pending for good.
-                _record_failure(ticket_name, "AI triage was switched off before this ticket was triaged.")
+                _record_failure(ticket_name, _("AI triage was switched off before this ticket was triaged."))
             return
 
         intents = get_active_intents()
         sub_intents = get_active_sub_intents()
         sentiments = get_active_sentiments()
         if not intents:
-            _record_failure(ticket_name, "No active intents configured")
+            _record_failure(ticket_name, _("No active intents configured."))
             return
         if not sentiments:
-            _record_failure(ticket_name, "No active sentiments configured")
+            _record_failure(ticket_name, _("No active sentiments configured."))
             return
 
         ticket = frappe.get_doc("HD Ticket", ticket_name)
         if ticket.status == "Closed":
-            _record_failure(ticket_name, "Cannot triage a closed ticket. Reopen it first.")
+            _record_failure(ticket_name, _("Cannot triage a closed ticket. Reopen it first."))
             return
         schema = build_triage_schema(list(intents), list(sub_intents), sentiments)
         result = get_provider(settings).classify(
@@ -267,7 +268,7 @@ def clean_classification(
         "confidence_language": confidence(confidences.get("language")),
     }
     if not (values["intent"] or values["sentiment"] or values["summary"]):
-        raise ValueError("The AI provider's answer has no intent, sentiment or summary.")
+        raise ValueError(_("The AI provider's answer has no intent, sentiment or summary."))
     return values
 
 
@@ -278,7 +279,7 @@ def _redacted(text: str, settings: object) -> str:
     try:
         return get_provider(settings).redact(text)
     except Exception:
-        return "The AI provider request failed."
+        return _("The AI provider request failed.")
 
 
 def _settle(ticket_name: str) -> None:
@@ -293,10 +294,7 @@ def _settle(ticket_name: str) -> None:
             if rules_bridge.run_deferred_created_pass(ticket_name, fire=fire) and not fire:
                 log_dropped_created_pass(ticket_name, "its triage finished after the timeout")
         except Exception:
-            frappe.log_error(
-                title=f"AI triage: held trigger pass for ticket {ticket_name} failed",
-                message=frappe.get_traceback(),
-            )
+            _log_ticket_error("AI triage: held trigger pass failed", ticket_name, frappe.get_traceback())
     frappe.publish_realtime(
         REALTIME_EVENT,
         {"ticket_id": ticket_name},
@@ -328,7 +326,7 @@ def _record(ticket_name: str, values: dict, run: dict) -> None:
         try:
             rules_bridge.run_updated_pass(ticket_name, before_doc=before)
         except Exception:
-            frappe.log_error(title=f"AI triage: trigger pass after triage of ticket {ticket_name} failed")
+            _log_ticket_error("AI triage: trigger pass after triage failed", ticket_name, frappe.get_traceback())
         # Background job: persist what the trigger pass wrote.
         frappe.db.commit()  # nosemgrep
 
@@ -352,10 +350,19 @@ def _record_failure(ticket_name: str, error: str) -> None:
         try:
             rules_bridge.run_updated_pass(ticket_name, before_doc=before)
         except Exception:
-            frappe.log_error(
-                title=f"AI triage: trigger pass after a failed triage of ticket {ticket_name} failed",
-                message=frappe.get_traceback(),
+            _log_ticket_error(
+                "AI triage: trigger pass after a failed triage failed", ticket_name, frappe.get_traceback()
             )
+
+
+def _log_ticket_error(title: str, ticket_name: str, message: str) -> None:
+    """An Error Log entry about one ticket. The title carries no ticket id, so the entries group by cause."""
+    frappe.log_error(
+        title=title,
+        message=f"Ticket {ticket_name}: {message}",
+        reference_doctype="HD Ticket",
+        reference_name=ticket_name,
+    )
 
 
 def _log(ticket_name: str, values: dict) -> None:
@@ -384,13 +391,15 @@ def get_lock_seconds_remaining(ticket_name: str | int) -> int | None:
     return max(0, round((deadline - now_datetime()).total_seconds()))
 
 
+DROPPED_PASS_TITLE = "AI triage: created triggers skipped"
+
+
 def log_dropped_created_pass(ticket_name: str, reason: str) -> None:
     """Record in the Error Log that a held "created" trigger pass was released without running."""
-    frappe.log_error(
-        title=f"AI triage: created triggers skipped for ticket {ticket_name}",
-        message=(
-            f'The ticket\'s "created" triggers were held for AI triage and released without running, because '
-            f"{reason} (lock_timeout_minutes = {lock_timeout_minutes()}). Raise the timeout in HDX Settings if "
-            "triage often takes longer."
-        ),
+    _log_ticket_error(
+        DROPPED_PASS_TITLE,
+        ticket_name,
+        'the "created" triggers were held for AI triage and released without running, because '
+        f"{reason} (Triage Timeout (Minutes) = {lock_timeout_minutes()}). Raise the timeout in HDX Settings if "
+        "triage often takes longer.",
     )

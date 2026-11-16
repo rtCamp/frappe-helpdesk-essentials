@@ -214,9 +214,19 @@ class TestViewPermissions(ViewsTestCase):
             user=MANAGER,
             **{names.VIEW_TEAM_RESTRICTED: 1, names.VIEW_TEAMS: team_rows(OTHER_TEAM)},
         ).insert()
+        self.assertEqual([row.team for row in frappe.get_doc("HD View", view.name).hdx_teams], [OTHER_TEAM])
+
         view.public, view.hdx_team_restricted, view.hdx_teams = 1, 0, []
         view.save()
-        frappe.get_doc("HD View", self.personal_view.name).save()
+        stored = frappe.get_doc("HD View", view.name)
+        self.assertEqual((stored.public, stored.hdx_team_restricted, stored.hdx_teams), (1, 0, []))
+
+        # A manager may edit another agent's private view, and it stays that agent's.
+        other = make_view("managed_private", user=AGENT)
+        other = frappe.get_doc("HD View", other.name)
+        other.icon = "star"
+        other.save()
+        self.assertEqual(frappe.db.get_value("HD View", other.name, ["icon", "user"]), ("star", AGENT))
 
     def test_team_view_needs_a_team(self):
         with self.assertRaises(frappe.ValidationError):

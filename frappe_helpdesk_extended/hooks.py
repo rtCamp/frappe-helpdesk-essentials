@@ -148,8 +148,8 @@ doc_events = {
         "validate": "frappe_helpdesk_extended.views.permissions.validate",
     },
     # rules.triggers starts trigger runs and rules.status keeps the status timestamps. ai_triage.gate sets the
-    # Pending status, queues the job and freezes agent writes while a held "created" pass waits for triage; its
-    # handlers return at once while AI triage is off.
+    # Pending status, queues the job and freezes agent writes while a held "created" pass waits for triage. With
+    # AI triage off, only the log cleanup on ticket delete and ai_triage.visibility still act.
     "HD Ticket": {
         "before_validate": [
             "frappe_helpdesk_extended.rules.triggers.ticket_before_validate",

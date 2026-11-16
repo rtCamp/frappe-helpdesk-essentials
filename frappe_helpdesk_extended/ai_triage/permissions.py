@@ -6,7 +6,7 @@ import frappe
 from frappe.model.db_query import DatabaseQuery
 from frappe.model.document import Document
 
-from frappe_helpdesk_extended.common.permissions import is_agent
+from frappe_helpdesk_extended.common.permissions import READ_PTYPES, is_agent
 
 
 def has_permission(doc: Document, ptype: str | None = None, user: str | None = None, **kwargs: Any) -> bool:
@@ -15,7 +15,7 @@ def has_permission(doc: Document, ptype: str | None = None, user: str | None = N
         return False
     if not doc.get("ticket") or doc.is_new():
         return True
-    ticket_ptype = "read" if ptype in (None, "read", "select", "report", "export", "print") else "write"
+    ticket_ptype = "read" if ptype in READ_PTYPES else "write"
     return frappe.has_permission("HD Ticket", ticket_ptype, doc.ticket, user=user)
 
 

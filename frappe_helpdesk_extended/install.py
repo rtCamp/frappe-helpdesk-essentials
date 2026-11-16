@@ -1,4 +1,4 @@
-"""Install and uninstall: the fields the app adds to Helpdesk's doctypes, and indexes."""
+"""Install and uninstall: the fields, permission rows and indexes the app adds to Helpdesk's and Frappe's doctypes."""
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -145,7 +145,7 @@ INDEXES = (
     ("ToDo", "hdx_reference_type_allocated_to_status", ("reference_type", "allocated_to", "status")),
     # Rules look up the requester's user by email when rendering messages and checking requester conditions.
     ("User", "hdx_email", ("email",)),
-    # Personal and team-restricted views.
+    # Private and team views.
     ("HD View", "hdx_user", ("user",)),
     ("HD Team Member", "hdx_user", ("user",)),
 )
@@ -168,7 +168,7 @@ def setup() -> None:
 
 
 def teardown() -> None:
-    """Drop the app's indexes, custom fields and columns from Helpdesk's tables."""
+    """Drop the app's permission rows, indexes, custom fields and columns from Helpdesk's and Frappe's tables."""
     teardown_triage_permissions()
     for doctype, index_name, _columns in INDEXES:
         _drop_index(doctype, index_name)

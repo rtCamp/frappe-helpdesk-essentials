@@ -25,9 +25,6 @@ from frappe_helpdesk_extended.ai_triage.triage import (
 from frappe_helpdesk_extended.common import names, rules_bridge
 from frappe_helpdesk_extended.common.local import local
 
-FREEZE_MESSAGE = "AI triage is still running on this ticket. Please wait a moment and try again."
-FREEZE_TITLE = "Ticket is being triaged"
-
 
 def defer_created_pass(ticket: Document) -> bool:
     """`hdx_defer_created_pass`: hold the "created" pass when triage must run first."""
@@ -44,31 +41,36 @@ def is_agent_freeze_active(ticket_name: str | int) -> bool:
 def _freeze_bypassed(ticket_name: str | int, doc: Document | None = None) -> bool:
     """Whether this write skips the freeze.
 
-    Exempt are the rules engine's own writes, writes made while the ticket itself is being inserted, the ticket
-    save caused by a customer's incoming reply, and merges.
+    Exempt are the rules engine's own writes, writes made while the ticket itself is being inserted, and the
+    ticket save caused by a customer's incoming reply.
     """
     if frappe.flags.get("hdx_in_rules") or str(ticket_name) in local("hdx_triage_inserting", set):
         return True
     if doc is None:
         return False
     return bool(
-        doc.flags.get("in_insert")
-        or doc.flags.get("ignore_validate_closed")
-        or (doc.doctype == "HD Ticket" and str(doc.name) in local("hdx_triage_inbound", set))
+        doc.flags.get("in_insert") or (doc.doctype == "HD Ticket" and str(doc.name) in local("hdx_triage_inbound", set))
     )
 
 
 def validate_ticket_not_awaiting_triage(
     ticket_name: str | int, doc: Document | None = None, message: str | None = None
 ) -> None:
-    """Refuse an agent's change while the ticket is frozen. Customers and system writes always pass."""
+    """Refuse an agent's change while the ticket is frozen. Customers and system writes always pass.
+
+    `message` is the translated text to show instead of the general one.
+    """
     if _freeze_bypassed(ticket_name, doc) or not is_agent_freeze_active(ticket_name) or not is_agent():
         return
-    frappe.throw(_(message or FREEZE_MESSAGE), title=_(FREEZE_TITLE), exc=frappe.ValidationError)
+    frappe.throw(
+        message or _("AI triage is still running on this ticket. Please wait a moment and try again."),
+        title=_("Ticket is being triaged"),
+        exc=frappe.ValidationError,
+    )
 
 
 def ticket_after_insert(doc: Document, method: str | None = None) -> None:
-    """Mark the ticket's triage Pending and queue its job (auto-triage on)."""
+    """When auto-triage is on, mark the ticket's triage Pending and queue its job."""
     local("hdx_triage_inserting", set).discard(str(doc.name))
     if not settings.is_auto_triage_armed():
         return
@@ -104,16 +106,16 @@ def communication_validate(doc: Document, method: str | None = None) -> None:
     if doc.sent_or_received == "Sent" and settings.is_enabled():
         validate_ticket_not_awaiting_triage(
             doc.reference_name,
-            message="AI triage is still running on this ticket. Please wait a moment before replying.",
+            message=_("AI triage is still running on this ticket. Please wait a moment before replying."),
         )
 
 
 def comment_before_insert(doc: Document, method: str | None = None) -> None:
     """Agents' comments wait for triage."""
-    if doc.reference_ticket and settings.is_enabled() and not doc.flags.get("ignore_validate_closed"):
+    if doc.reference_ticket and settings.is_enabled():
         validate_ticket_not_awaiting_triage(
             doc.reference_ticket,
-            message="AI triage is still running on this ticket. Please wait a moment before commenting.",
+            message=_("AI triage is still running on this ticket. Please wait a moment before commenting."),
         )
 
 

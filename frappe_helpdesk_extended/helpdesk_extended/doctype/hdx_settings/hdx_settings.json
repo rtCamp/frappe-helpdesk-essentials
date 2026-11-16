@@ -32,7 +32,7 @@
   },
   {
    "default": "1",
-   "description": "Run enabled automations every hour",
+   "description": "Run enabled automations every hour.",
    "fieldname": "automations_enabled",
    "fieldtype": "Check",
    "label": "Automations Enabled"
@@ -44,6 +44,7 @@
   },
   {
    "default": "0",
+   "description": "Turn on AI triage of tickets. Nothing is sent to the provider while this is off.",
    "fieldname": "ai_enabled",
    "fieldtype": "Check",
    "label": "AI Triage Enabled"
@@ -51,7 +52,7 @@
   {
    "default": "1",
    "depends_on": "eval:doc.ai_enabled",
-   "description": "Classify every new ticket in the background",
+   "description": "Classify every new ticket in the background.",
    "fieldname": "auto_triage_on_create",
    "fieldtype": "Check",
    "label": "Triage New Tickets"
@@ -59,7 +60,7 @@
   {
    "default": "0",
    "depends_on": "eval:doc.ai_enabled && doc.auto_triage_on_create",
-   "description": "Hold the triggers for a new ticket until its triage finishes or the timeout passes",
+   "description": "Hold the triggers for a new ticket until its triage finishes or the timeout passes.",
    "fieldname": "require_triage_before_triggers",
    "fieldtype": "Check",
    "label": "Wait for Triage Before Triggers"
@@ -67,7 +68,7 @@
   {
    "default": "3",
    "depends_on": "eval:doc.ai_enabled && doc.auto_triage_on_create && doc.require_triage_before_triggers",
-   "description": "How long a new ticket waits for its triage. 0 means no wait",
+   "description": "How long a new ticket waits for its triage. 0 means no wait.",
    "fieldname": "lock_timeout_minutes",
    "fieldtype": "Int",
    "label": "Triage Timeout (Minutes)",
@@ -76,6 +77,7 @@
   {
    "default": "0",
    "depends_on": "eval:doc.ai_enabled",
+   "description": "Stop agents applying macros to a ticket while its triage is pending.",
    "fieldname": "block_macros_while_pending",
    "fieldtype": "Check",
    "label": "Block Macros While Triage Is Pending"
@@ -89,6 +91,7 @@
   },
   {
    "default": "OpenAI-compatible",
+   "description": "The kind of API the endpoint offers: OpenAI-compatible or Azure OpenAI.",
    "fieldname": "provider",
    "fieldtype": "Select",
    "label": "Provider",
@@ -96,13 +99,14 @@
    "permlevel": 1
   },
   {
-   "description": "Base URL, e.g. https://api.openai.com/v1, https://generativelanguage.googleapis.com/v1beta/openai (Gemini) or https://<resource>.openai.azure.com",
+   "description": "Base URL, e.g. https://api.openai.com/v1, https://generativelanguage.googleapis.com/v1beta/openai (Gemini) or https://<resource>.openai.azure.com.",
    "fieldname": "endpoint",
    "fieldtype": "Data",
    "label": "Endpoint",
    "permlevel": 1
   },
   {
+   "description": "The key sent to the provider with each request.",
    "fieldname": "api_key",
    "fieldtype": "Password",
    "label": "API Key",
@@ -114,7 +118,7 @@
    "permlevel": 1
   },
   {
-   "description": "For Azure OpenAI, the deployment name",
+   "description": "For Azure OpenAI, the deployment name.",
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
@@ -123,6 +127,7 @@
   {
    "default": "2024-12-01-preview",
    "depends_on": "eval:doc.provider==\"Azure OpenAI\"",
+   "description": "Azure OpenAI only: the API version to call, e.g. 2024-10-21.",
    "fieldname": "api_version",
    "fieldtype": "Data",
    "label": "API Version",
@@ -130,7 +135,7 @@
   },
   {
    "default": "45",
-   "description": "Seconds to wait for the model's answer. A timeout, a lost connection, a 429 or a 5xx is retried once.",
+   "description": "Seconds to wait for the model's answer. A timeout, a lost connection, or a 429, 500, 502, 503 or 504 is retried once.",
    "fieldname": "request_timeout",
    "fieldtype": "Int",
    "label": "Request Timeout (Seconds)",
@@ -151,7 +156,7 @@
    "label": "Prompt"
   },
   {
-   "description": "System prompt for classification. Leave empty to use the default",
+   "description": "System prompt for classification. Leave empty to use the default.",
    "fieldname": "prompt_template",
    "fieldtype": "Code",
    "label": "Prompt Template",

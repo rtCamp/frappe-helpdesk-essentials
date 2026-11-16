@@ -130,12 +130,10 @@ def is_ticket_condition_field(field: str, context: str) -> bool:
 
 
 def requester_field(field: str) -> tuple[str, str] | None:
-    """``(doctype, fieldname)`` of a Requester condition or action field, or None when there is no such field."""
-    from frappe_helpdesk_extended.rules.engine import CONTACT_PREFIX
+    """`(doctype, fieldname)` of a Requester condition or action field, or None when there is no such field."""
+    from frappe_helpdesk_extended.rules.engine import split_requester_field
 
-    doctype, fieldname = (
-        ("Contact", field[len(CONTACT_PREFIX) :]) if field.startswith(CONTACT_PREFIX) else ("HD Customer", field)
-    )
+    doctype, fieldname = split_requester_field(field)
     return (doctype, fieldname) if fieldname and frappe.get_meta(doctype).has_field(fieldname) else None
 
 
@@ -153,11 +151,7 @@ def validate_actions(doc: Document) -> None:
             )
         if action.category == "Ticket" and action.sub_category:
             if action.sub_category in TICKET_MUTATION_DENYLIST:
-                frappe.throw(
-                    _("{0} is set automatically and cannot be changed by a rule.").format(
-                        frappe.bold(action.sub_category)
-                    )
-                )
+                frappe.throw(_("{0} cannot be set by a rule.").format(frappe.bold(action.sub_category)))
             if action.sub_category not in SPECIAL_TICKET_ACTIONS and not ticket_meta.has_field(action.sub_category):
                 frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(action.sub_category)))
             if action.sub_category in ("_add_tags", "_remove_tags"):
@@ -175,12 +169,12 @@ def validate_actions(doc: Document) -> None:
             validate_email_address(action.value, throw=True)
         if action.sub_category in ("_autoreply", "_add_comment"):
             if not strip_html_tags(action.message or "").strip():
-                frappe.throw(_("Message is required for {0} action").format(action.sub_category))
+                frappe.throw(_("A message is required for an autoreply or comment action."))
         if action.category == "Notify By" and action.sub_category and action.value:
             if not strip_html_tags(action.message or "").strip():
-                frappe.throw(_("Message is required for Notify By action"))
+                frappe.throw(_("A message is required for a Notify By action."))
             if not (action.subject or "").strip():
-                frappe.throw(_("Subject is required for Notify By action"))
+                frappe.throw(_("A subject is required for a Notify By action."))
 
 
 TAG_LENGTH = 140  # Tag is named by its text, and document names are at most 140 characters.
@@ -214,5 +208,5 @@ def _check_value(df: Any, value: Any) -> None:
     elif df.fieldtype in ("Date", "Datetime"):
         try:
             getdate(text) if df.fieldtype == "Date" else get_datetime(text)
-        except Exception:
+        except ValueError, OverflowError, frappe.ValidationError:
             frappe.throw(_("{0} must be a date.").format(label))

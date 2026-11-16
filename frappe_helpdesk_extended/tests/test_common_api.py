@@ -26,15 +26,22 @@ class TestUIContext(RulesTestCase):
         self.assertIn(names.TRIGGER, agent["can_read"])
         self.assertNotIn(names.TRIGGER, agent["can_write"])
         self.assertIn(names.MACRO, agent["can_create"])
-        self.assertFalse(agent["is_manager"])
+        self.assertNotIn("Agent Manager", agent["roles"])
         self.assertIn(names.TRIGGER, manager["can_write"])
         self.assertIn(names.SETTINGS, manager["can_write"])
-        self.assertTrue(manager["is_manager"])
+        self.assertIn("Agent Manager", manager["roles"])
 
-    def test_feature_switches_come_from_settings(self):
-        frappe.db.set_single_value(names.SETTINGS, "automations_enabled", 0)
-        frappe.clear_document_cache(names.SETTINGS, names.SETTINGS)
-        self.assertFalse(self.context(MANAGER)["automations_enabled"])
+    def test_the_ai_switch_comes_from_settings(self):
+        for enabled in (1, 0):
+            frappe.db.set_single_value(names.SETTINGS, "ai_enabled", enabled)
+            frappe.clear_document_cache(names.SETTINGS, names.SETTINGS)
+            self.assertEqual(self.context(MANAGER)["ai_enabled"], bool(enabled))
+
+    def test_protected_fields_are_listed_for_the_editors(self):
+        protected = self.context(AGENT)["protected_fields"]
+        self.assertIn("customer", protected["macro"])
+        self.assertIn(names.TRIAGE_STATUS, protected["macro"])
+        self.assertIn(names.CREATED_PASS_PENDING, protected["rule"])
 
 
 class TestAgentsAndHistory(RulesTestCase):
@@ -58,6 +65,22 @@ class TestAgentsAndHistory(RulesTestCase):
         contents = " ".join(entry["content"] for entry in history)
         self.assertIn("changed Description", contents)
         self.assertIn("added action: Add Tags = x", contents)
+
+    def test_doc_history_labels_changed_action_rows_by_the_child_field(self):
+        macro = make_macro([macro_action("priority", "High")], label="row history")
+        macro.actions[0].value = "Low"
+        macro.save(ignore_version=False)
+
+        changes = [entry for entry in api.get_doc_history(names.MACRO, macro.name) if entry["field"] == "actions.Value"]
+        self.assertEqual([(entry["old_value"], entry["new_value"]) for entry in changes], [("High", "Low")])
+        self.assertIn("changed Value in actions from High to Low", changes[0]["content"])
+
+    def test_link_titles_map_names_to_titles(self):
+        macro = make_macro([macro_action("priority", "High")], label="titles")
+        self.assertEqual(api.get_link_titles(names.MACRO, [macro.name, "missing"]), {macro.name: macro.title})
+        make_user(CUSTOMER, ["HD Customer"], user_type="Website User")
+        with as_user(CUSTOMER), self.assertRaises(frappe.PermissionError):
+            api.get_link_titles(names.MACRO, [macro.name])
 
     def test_history_and_meta_are_for_agents_and_the_apps_own_doctypes(self):
         make_agent(AGENT)

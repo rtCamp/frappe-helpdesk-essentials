@@ -18,18 +18,23 @@ from typing import Any
 import frappe
 from frappe import parse_json
 from frappe.model.document import Document
+from frappe.utils import cint
 
 from frappe_helpdesk_extended.common import names, registry
 from frappe_helpdesk_extended.common.local import local
 from frappe_helpdesk_extended.common.rules_bridge import claim_created_pass
 from frappe_helpdesk_extended.rules.engine import (
     apply_actions,
+    assigned_users,
     compare,
+    count_communications,
     eval_comment_condition,
     eval_communication_condition,
     eval_tags_condition,
     evaluate_conditions,
     flush_pending,
+    is_active_agent,
+    logger,
     parse_assignees,
     resolve_user_sentinel,
     user_email,
@@ -37,6 +42,8 @@ from frappe_helpdesk_extended.rules.engine import (
 from frappe_helpdesk_extended.rules.validation import is_ticket_condition_field, requester_field
 
 MAX_PASSES = 20
+# Sort key for a trigger whose category is missing or has no order (unset or 0): such triggers run last.
+UNORDERED_CATEGORY = 999999
 
 # Rule state that lasts until the transaction ends rather than the request: a mail pull commits after each
 # mail, and each mail is its own event.
@@ -47,8 +54,6 @@ TRANSACTION_STATE = (
     "hdx_rule_communications",
     "hdx_trigger_list",
 )
-
-trigger_logger = frappe.logger("hdx-rules", max_size=5_000_000)
 
 
 def transaction_local[T](name: str, factory: Callable[[], T]) -> T:
@@ -116,7 +121,8 @@ def note_ticket_update(ticket_name: str | int) -> None:
 
 
 def _note_batched_pass(ticket_name: str | int, communication: Document | None, comment: Document | None) -> bool:
-    """Inside single_trigger_run, note the pass and its reply or comment for the closing run instead."""
+    """Inside single_trigger_run, note the pass and its reply or comment for the closing run instead of running
+    it; False outside a block."""
     batch = local("hdx_trigger_batches", dict).get(str(ticket_name))
     if batch is None:
         return False
@@ -127,10 +133,10 @@ def _note_batched_pass(ticket_name: str | int, communication: Document | None, c
 
 
 def _load_enabled_triggers() -> list[frappe._dict]:
-    """Enabled triggers with their action rows, in run order; loaded once per request.
+    """Enabled triggers with their action rows, in run order; loaded once per transaction.
 
-    Each row is a ``frappe._dict`` with ``name``, ``meet_all`` / ``meet_any`` and ``actions`` (rows ordered
-    by ``idx``). Order: category ``category_order``, then ``trigger_order``.
+    Each row is a `frappe._dict` with `name`, `meet_all` / `meet_any` and `actions` (rows ordered
+    by `idx`). Order: category `category_order`, then `trigger_order`.
     """
     cache = getattr(frappe.local, "hdx_trigger_list", None)
     if cache is not None:
@@ -138,7 +144,7 @@ def _load_enabled_triggers() -> list[frappe._dict]:
 
     triggers = frappe.get_all(
         names.TRIGGER,
-        filters={"disabled": 0, "docstatus": ("<", 2)},
+        filters={"disabled": 0},
         fields=["name", "trigger_category", "trigger_order", "meet_all", "meet_any"],
     )
 
@@ -146,7 +152,6 @@ def _load_enabled_triggers() -> list[frappe._dict]:
         frappe.local.hdx_trigger_list = triggers
         return triggers
 
-    # Resolve category ordering in a single bulk fetch; missing categories sort last.
     category_names = {t.trigger_category for t in triggers if t.trigger_category}
     category_order: dict = {}
     if category_names:
@@ -161,12 +166,11 @@ def _load_enabled_triggers() -> list[frappe._dict]:
 
     triggers.sort(
         key=lambda t: (
-            category_order.get(t.trigger_category, 999999) or 999999,
+            category_order.get(t.trigger_category) or UNORDERED_CATEGORY,
             t.trigger_order or 0,
         )
     )
 
-    # Bulk fetch child action rows for every parent in one query, then group in Python.
     action_rows = frappe.get_all(
         names.TRIGGER_ACTION,
         filters={
@@ -184,7 +188,7 @@ def _load_enabled_triggers() -> list[frappe._dict]:
 
     for trigger in triggers:
         trigger.actions = actions_by_parent.get(trigger.name, [])
-        # Parsed once per request instead of on every match.
+        # Parsed here once instead of on every match.
         trigger.meet_all = parse_json(trigger.meet_all)
         trigger.meet_any = parse_json(trigger.meet_any)
 
@@ -195,7 +199,7 @@ def _load_enabled_triggers() -> list[frappe._dict]:
 def _snapshot(doc: Document) -> frappe._dict:
     """The ticket as it is now, for a pass with no saved "before" state (a comment, a tag change).
 
-    ``as_dict()`` leaves out the hidden ``_assign`` and ``_user_tags`` columns; without them every assigned
+    `as_dict()` leaves out the hidden `_assign` and `_user_tags` columns; without them every assigned
     ticket would look newly assigned and match "assignee changed".
     """
     snapshot = frappe._dict(doc.as_dict())
@@ -214,11 +218,11 @@ def process_triggers(
     """Run all enabled triggers against the ticket for the given event."""
     processing = local("hdx_rules_processing", set)
     if str(doc.name) in processing:
-        trigger_logger.debug("Ticket %s | event=%s | skipped: trigger run already in-flight", doc.name, event)
+        logger.debug("Ticket %s | event=%s | skipped: trigger run already in-flight", doc.name, event)
         return
 
     if event == "updated" and _note_batched_pass(doc.name, communication, comment):
-        trigger_logger.debug("Ticket %s | event=%s | held for the single run", doc.name, event)
+        logger.debug("Ticket %s | event=%s | held for the single run", doc.name, event)
         return
 
     if event != "created" and before_doc is None:
@@ -235,7 +239,7 @@ def process_triggers(
             return
         created_runs.add(str(doc.name))
 
-    trigger_logger.info(
+    logger.info(
         "Ticket %s | status=%s | event=%s | communication=%s | comment=%s | started",
         doc.name,
         doc.status,
@@ -270,15 +274,14 @@ def process_triggers(
                     comment=comment,
                     communication=communication,
                 ):
-                    trigger_logger.info("Ticket %s | event=%s | trigger fired: %s", doc.name, event, trigger.name)
-                    ordered_actions = sorted(trigger.actions, key=lambda a: a.idx)
-                    apply_actions(doc, trigger, ordered_actions, pending=pending)
+                    logger.info("Ticket %s | event=%s | trigger fired: %s", doc.name, event, trigger.name)
+                    apply_actions(doc, trigger, trigger.actions, pending=pending)
                     fired.append(trigger.name)
                     fired_this_pass = True
             if not fired_this_pass:
                 break
 
-        trigger_logger.info("Ticket %s | event=%s | done — %d trigger(s) fired", doc.name, event, len(fired))
+        logger.info("Ticket %s | event=%s | done | fired=%d", doc.name, event, len(fired))
 
         flush_pending(doc, pending)
         already_fired.update(fired)
@@ -294,13 +297,18 @@ def process_triggers(
     except Exception:
         frappe.db.rollback(save_point=savepoint)
         doc.update(as_loaded)
-        trigger_logger.error(
+        logger.error(
             "Ticket %s | event=%s | error during trigger processing: %s",
             doc.name,
             event,
             frappe.get_traceback(),
         )
-        frappe.log_error(title=f"Triggers: run failed on ticket {doc.name} ({event})")
+        frappe.log_error(
+            title="Triggers: run failed",
+            message=f"Ticket {doc.name}, event {event}\n\n{frappe.get_traceback()}",
+            reference_doctype="HD Ticket",
+            reference_name=doc.name,
+        )
     finally:
         processing.discard(str(doc.name))
         if not processing:
@@ -315,9 +323,8 @@ def _trigger_matches(
     comment: Document | None = None,
     communication: Document | None = None,
 ) -> bool:
-    """Return True when the ticket satisfies the trigger's condition sets."""
-    meet_all = parse_json(trigger.meet_all)
-    meet_any = parse_json(trigger.meet_any)
+    """Whether the trigger fires: it has conditions and actions, and `meet_all` and `meet_any` hold."""
+    meet_all, meet_any = trigger.meet_all, trigger.meet_any
 
     if not meet_all and not meet_any:
         return False
@@ -361,9 +368,6 @@ def _eval_leaf(
     communication: Document | None = None,
 ) -> bool:
     """Evaluate a single [category, field, operator, value] condition leaf."""
-    if len(condition) != 4:
-        return False
-
     category, field, operator, expected = condition
 
     if (not field or not operator) and category != "Current User":
@@ -383,12 +387,7 @@ def _eval_leaf(
         token = str(expected).strip().lower()
 
         if token in ("(agent)", "(end-user)"):
-            # Guests and unauthenticated users are never agents.
-            if not actual or actual == "Guest":
-                user_is_agent = False
-            else:
-                user_is_agent = bool(frappe.db.exists("HD Agent", {"user": actual, "is_active": 1}))
-
+            user_is_agent = is_active_agent(actual)
             user_matches_sentinel = user_is_agent if token == "(agent)" else not user_is_agent
 
             if operator == "==":
@@ -400,7 +399,7 @@ def _eval_leaf(
         return compare(actual, operator, expected)
 
     if field == "_assignee":
-        return _eval_assignee_condition(ticket, operator, expected, before_doc=before_doc)
+        return eval_assignee_condition(ticket, operator, expected, before_doc=before_doc)
 
     if field == "_tags":
         return eval_tags_condition(ticket, operator, expected)
@@ -454,9 +453,11 @@ def _eval_received_on_condition(
     latest_comm: bool = False,
     communication: Document | frappe._dict | None = None,
 ) -> bool:
+    """Match the address a received email was sent to: the ticket's first received Communication, or with
+    `latest_comm` the Communication that started this run."""
     if latest_comm and not communication:
         return False
-    if not latest_comm and ticket.via_customer_portal is True:
+    if not latest_comm and cint(ticket.via_customer_portal):
         return False
 
     if not latest_comm:
@@ -491,7 +492,7 @@ def _eval_received_on_condition(
 
 
 def eval_requester_leaf(ticket: Document, field: str, operator: str, expected: Any) -> bool:
-    """Evaluate a condition against the ticket's HD Customer, or with a ``contact.`` prefix its Contact.
+    """Evaluate a condition against the ticket's HD Customer, or with a `contact.` prefix its Contact.
 
     False when the ticket has no such record. The changed / not_changed operators never match, as there is no
     earlier state of these records to compare with.
@@ -510,7 +511,7 @@ def eval_requester_leaf(ticket: Document, field: str, operator: str, expected: A
 
 
 def eval_status_order_condition(ticket: Document, operator: str, expected: str) -> bool:
-    """Compare the ticket's status with ``expected`` by their HD Ticket Status ``order``."""
+    """Compare the ticket's status with `expected` by their HD Ticket Status `order`."""
 
     def get_order(status_name: str) -> int:
         if not status_name:
@@ -554,9 +555,9 @@ def _eval_communication_text_condition(operator: str, expected: Any, communicati
 def _resolve_user_sentinel_with_ticket(ticket: Document, expected: str) -> str | None:
     """Resolve an assignee condition value to an email address.
 
-    ``(requester)`` is the ticket's ``raised_by``; ``(current-user)`` is the session user; ``(agent)`` and
-    ``(end-user)`` are the session user only when they are, or are not, an active agent. Other values are
-    returned as they are. None when a sentinel does not resolve.
+    `(requester)` is the ticket's `raised_by`; `(current-user)` is the session user; `(agent)` and `(end-user)`
+    are the session user only when they are, or are not, an active agent. Other values are returned as they are.
+    None when a sentinel does not resolve.
     """
     token = str(expected).strip().lower()
 
@@ -570,13 +571,13 @@ def _resolve_user_sentinel_with_ticket(ticket: Document, expected: str) -> str |
     return resolve_user_sentinel(expected)
 
 
-def _eval_assignee_condition(
+def eval_assignee_condition(
     ticket: Document, operator: str, expected: Any, before_doc: Document | frappe._dict | None = None
 ) -> bool:
     """Evaluate an assignee condition against the ticket's assignees (`_assign`).
 
-    ``==`` / ``!=`` test whether a user is assigned; the changed variants test whether one was added or
-    removed, against ``before_doc``.
+    `==` / `!=` test whether a user is assigned; the changed variants test whether one was added or
+    removed, against `before_doc`.
     """
     current = parse_assignees(ticket)
 
@@ -627,12 +628,12 @@ def _eval_assignee_condition(
 
 
 def fire_created_triggers(ticket: Document, communication: Document | None = None) -> None:
-    """Run the ``created`` pass with the ticket's first Communication, unless an app holds it back
+    """Run the "created" pass with the ticket's first Communication, unless an app holds it back
     (`hdx_defer_created_pass`)."""
     if registry.defer_created_pass(ticket):
         transaction_local("hdx_created_runs", set).add(str(ticket.name))
         frappe.db.set_value("HD Ticket", ticket.name, names.CREATED_PASS_PENDING, 1, update_modified=False)
-        trigger_logger.info("Ticket %s | event=created | held back", ticket.name)
+        logger.info("Ticket %s | event=created | held back", ticket.name)
         return
 
     process_triggers(ticket, event="created", communication=communication)
@@ -649,14 +650,14 @@ def _first_communication(ticket_name: str | int) -> Document | None:
 
 
 def run_deferred_created_pass(ticket_name: str | int, *, fire: bool = True) -> bool:
-    """Claim the owed ``created`` pass and, unless ``fire`` is False, run it.
+    """Claim the owed "created" pass and, unless `fire` is False, run it.
 
     Returns False when nothing was owed or a concurrent worker already claimed it.
     """
     if not claim_created_pass(ticket_name):
         return False
     if not fire:
-        trigger_logger.info("Ticket %s | event=created | claimed but not run", ticket_name)
+        logger.info("Ticket %s | event=created | claimed but not run", ticket_name)
         return True
     # Not the cached doc: the pass must see the state it was held back for.
     process_triggers(
@@ -725,17 +726,8 @@ def communication_after_insert(doc: Document, method: str | None = None) -> None
     if not _was_inserted_in_this_request(doc.reference_name):
         return
 
-    # Only whether there are one or more than one Communications matters, so stop at two rows.
-    Communication = frappe.qb.DocType("Communication")
-    rows = (
-        frappe.qb.from_(Communication)
-        .select(Communication.name)
-        .where(Communication.reference_doctype == "HD Ticket")
-        .where(Communication.reference_name == str(doc.reference_name))
-        .limit(2)
-        .run()
-    )
-    if len(rows) == 1:
+    # Only whether there are one or more than one Communications matters.
+    if count_communications(doc.reference_name, up_to=2) == 1:
         ticket = frappe.get_doc("HD Ticket", doc.reference_name)
         # An emailed ticket has no description yet; Helpdesk copies it from this Communication on the next save.
         ticket.description = ticket.description or doc.content or doc.get("text_content")
@@ -780,7 +772,8 @@ def tag_link_changed(doc: Document, method: str | None = None) -> None:
 def todo_on_update(doc: Document, method: str | None = None) -> None:
     """ToDo on_update: an "updated" pass when someone is assigned to or unassigned from a ticket.
 
-    Assignments made by a rule run go through the same ToDos and are already part of that run, so skipped.
+    Assignments made by a rule run go through the same ToDos and are already part of that run, so they are
+    skipped.
     """
     if doc.reference_type != "HD Ticket" or not doc.reference_name or not doc.allocated_to:
         return
@@ -794,8 +787,7 @@ def todo_on_update(doc: Document, method: str | None = None) -> None:
         return
 
     ticket = frappe.get_doc("HD Ticket", doc.reference_name)
-    assignees = _assign_list(ticket)
-    before = set(assignees)
+    before = set(assigned_users(ticket))
     if is_open:
         before.discard(doc.allocated_to)
     else:
@@ -803,11 +795,3 @@ def todo_on_update(doc: Document, method: str | None = None) -> None:
     before_doc = _snapshot(ticket)
     before_doc["_assign"] = json.dumps(sorted(before))
     process_triggers(ticket, event="updated", before_doc=before_doc)
-
-
-def _assign_list(ticket: Document) -> list[str]:
-    raw = ticket.get("_assign")
-    try:
-        return list(json.loads(raw)) if raw else []
-    except TypeError, ValueError:
-        return []

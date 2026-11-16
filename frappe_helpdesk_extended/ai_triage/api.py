@@ -1,4 +1,4 @@
-"""Endpoints the ticket page uses: the ticket's triage, and re-triage."""
+"""Endpoints the agent UI uses: a ticket's triage, re-triage, and the intent and sub-intent picker options."""
 
 import frappe
 from frappe import _
@@ -19,10 +19,10 @@ RETRIAGE_LIMIT_PER_MINUTE = 30
 def get_ticket_triage(ticket: str | int) -> dict | None:
     """The ticket's AI fields under their short names, the last failed run's error and the freeze state.
 
-    Returns None before the first triage.
+    Returns None before the first triage, and for anyone who is not an agent.
     """
     if not ticket:
-        frappe.throw(_("Ticket ID is required"))
+        frappe.throw(_("Ticket ID is required."))
     ticket = str(ticket)
     frappe.has_permission("HD Ticket", "read", ticket, throw=True)
     if not is_agent():
@@ -51,7 +51,7 @@ def get_ticket_triage(ticket: str | int) -> dict | None:
 def retriage_ticket(ticket: str | int) -> dict:
     """Mark the ticket's triage Pending and queue a new job."""
     if not ticket:
-        frappe.throw(_("Ticket ID is required"))
+        frappe.throw(_("Ticket ID is required."))
     ticket = str(ticket)
     frappe.has_permission("HD Ticket", "write", ticket, throw=True)
     if not is_agent():
@@ -59,11 +59,11 @@ def retriage_ticket(ticket: str | int) -> dict:
     if not settings.is_enabled():
         frappe.throw(_("AI triage is switched off in HDX Settings."))
     if frappe.db.get_value("HD Ticket", ticket, "status") == "Closed":
-        frappe.throw(_("Cannot triage a closed ticket. Please reopen the ticket before triaging."))
+        frappe.throw(_("Cannot triage a closed ticket. Reopen it first."))
 
     # A first triage still in flight owns the held "created" pass; resetting under it would race for that pass.
     validate_ticket_not_awaiting_triage(
-        ticket, message="AI triage is already running on this ticket. Please wait for it to finish."
+        ticket, message=_("AI triage is already running on this ticket. Please wait for it to finish.")
     )
 
     mark_pending(ticket)
@@ -71,6 +71,8 @@ def retriage_ticket(ticket: str | int) -> dict:
     return {"status": "enqueued"}
 
 
+# The option endpoints are called by stock UniInput/TicketField through `url_method`, which POSTs; both verbs stay
+# accepted.
 def _options(doctype: str) -> list[dict]:
     """Enabled records as {label: title, value: name}, for pickers that store the name but show the title."""
     if not frappe.has_permission(doctype, "read"):
@@ -79,7 +81,6 @@ def _options(doctype: str) -> list[dict]:
     return [{"label": row.title or row.name, "value": row.name} for row in rows]
 
 
-# Called by stock UniInput/TicketField through `url_method`, which POSTs; both verbs stay accepted.
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def get_intent_options() -> list[dict]:
@@ -87,7 +88,6 @@ def get_intent_options() -> list[dict]:
     return _options(names.TRIAGE_INTENT)
 
 
-# Called by stock UniInput/TicketField through `url_method`, which POSTs; both verbs stay accepted.
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def get_sub_intent_options() -> list[dict]:

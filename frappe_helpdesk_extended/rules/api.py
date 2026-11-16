@@ -1,7 +1,5 @@
 """Endpoints for the trigger list: categories, moving and ordering triggers."""
 
-import json
-
 import frappe
 from frappe import _
 from frappe.utils import cint
@@ -15,7 +13,7 @@ def delete_category(category: str) -> None:
     frappe.has_permission(TRIGGER_CATEGORY, "delete", throw=True)
     frappe.has_permission(TRIGGER, "delete", throw=True)
     if not frappe.db.exists(TRIGGER_CATEGORY, category):
-        frappe.throw(_("Category {0} does not exist").format(category))
+        frappe.throw(_("Category {0} does not exist.").format(category))
     trigger_names = frappe.get_all(TRIGGER, filters={"trigger_category": category}, pluck="name")
     for name in trigger_names:
         frappe.delete_doc(TRIGGER, name)
@@ -26,10 +24,8 @@ def delete_category(category: str) -> None:
 def move_to_category(category: str, triggers: list[str]) -> None:
     """Move triggers to the end of another category, in the order given."""
     frappe.has_permission(TRIGGER, "write", throw=True)
-    if isinstance(triggers, str):
-        triggers = json.loads(triggers)
     if not frappe.db.exists(TRIGGER_CATEGORY, category):
-        frappe.throw(_("Category {0} does not exist").format(category))
+        frappe.throw(_("Category {0} does not exist.").format(category))
     _ensure_triggers_exist(triggers)
 
     last_trigger = frappe.get_all(
@@ -57,11 +53,11 @@ def merge_category(source: str, target: str) -> None:
     frappe.has_permission(TRIGGER_CATEGORY, "delete", throw=True)
     frappe.has_permission(TRIGGER, "write", throw=True)
     if source == target:
-        frappe.throw(_("Source and target category cannot be the same"))
+        frappe.throw(_("Source and target category cannot be the same."))
     if not frappe.db.exists(TRIGGER_CATEGORY, source):
-        frappe.throw(_("Source category does not exist"))
+        frappe.throw(_("Source category does not exist."))
     if not frappe.db.exists(TRIGGER_CATEGORY, target):
-        frappe.throw(_("Target category does not exist"))
+        frappe.throw(_("Target category does not exist."))
     trigger_names = frappe.get_all(TRIGGER, filters={"trigger_category": source}, pluck="name")
     for name in trigger_names:
         frappe.db.set_value(TRIGGER, name, "trigger_category", target, update_modified=True)
@@ -81,13 +77,10 @@ def merge_category(source: str, target: str) -> None:
 def reorder_triggers(data: list[dict]) -> None:
     """Set category_order on categories and trigger_order (and optionally trigger_category) on triggers.
 
-    ``data`` is a list of ``{"id", "order", "triggers": [{"name", "order", "category"?}]}`` objects.
+    `data` is a list of `{"id", "order", "triggers": [{"name", "order", "category"?}]}` objects.
     """
     frappe.has_permission(TRIGGER, "write", throw=True)
     frappe.has_permission(TRIGGER_CATEGORY, "write", throw=True)
-
-    if isinstance(data, str):
-        data = json.loads(data)
 
     _ensure_categories_exist(
         [category.get("id") for category in data if category.get("id")]
@@ -161,14 +154,14 @@ def get_triggers_ordered() -> list[dict]:
         for category in categories
     ]
 
-    uncategorised = triggers_by_category.get("", [])
-    if uncategorised:
+    uncategorized = triggers_by_category.get("", [])
+    if uncategorized:
         result.append(
             {
                 "id": "",
-                "label": _("Uncategorised"),
+                "label": _("Uncategorized"),
                 "order": len(result) + 1,
-                "triggers": uncategorised,
+                "triggers": uncategorized,
             }
         )
 
@@ -180,7 +173,7 @@ def _ensure_triggers_exist(trigger_names: list[str]) -> None:
         return
     missing = set(trigger_names) - set(frappe.get_all(TRIGGER, {"name": ("in", trigger_names)}, pluck="name"))
     if missing:
-        frappe.throw(_("Trigger {0} does not exist").format(", ".join(sorted(missing))))
+        frappe.throw(_("Triggers not found: {0}.").format(", ".join(sorted(missing))))
 
 
 def _ensure_categories_exist(category_names: list[str]) -> None:
@@ -190,4 +183,4 @@ def _ensure_categories_exist(category_names: list[str]) -> None:
         frappe.get_all(TRIGGER_CATEGORY, {"name": ("in", category_names)}, pluck="name")
     )
     if missing:
-        frappe.throw(_("Category {0} does not exist").format(", ".join(sorted(missing))))
+        frappe.throw(_("Categories not found: {0}.").format(", ".join(sorted(missing))))

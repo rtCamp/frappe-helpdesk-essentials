@@ -1,4 +1,5 @@
-"""Endpoints the agent UI shares across features: what the user may do, agent search, and document history."""
+"""Endpoints the agent UI shares across features: what the user may do, agent search, document history, a
+document with its field meta, and link titles."""
 
 import json
 from typing import Any
@@ -11,7 +12,7 @@ from frappe.utils import cint, get_url_to_list
 from helpdesk.utils import agent_only
 
 from frappe_helpdesk_extended.common import names
-from frappe_helpdesk_extended.common.permissions import is_agent, is_manager
+from frappe_helpdesk_extended.common.permissions import is_agent
 
 UI_DOCTYPES = (
     names.TRIGGER,
@@ -22,8 +23,6 @@ UI_DOCTYPES = (
     names.TRIAGE_INTENT,
     names.TRIAGE_SUB_INTENT,
     names.TRIAGE_SENTIMENT,
-    "HD View",
-    "HD Team",
 )
 
 # Doctypes whose history and form meta the agent UI shows.
@@ -39,15 +38,15 @@ HISTORY_DOCTYPES = frozenset(
     }
 )
 MAX_AGENT_PAGE_LENGTH = 100
-
-SETTINGS_FLAGS = ("automations_enabled", "ai_enabled", "block_macros_while_pending")
+# The history panel shows a document's latest versions.
+HISTORY_VERSION_LIMIT = 20
 
 
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
 @agent_only
 def get_ui_context() -> dict:
-    """Permissions, roles and feature switches the agent UI gates its pages and buttons on.
+    """The permissions and roles the agent UI gates its pages and buttons on, and whether AI triage is on.
 
     Also lists the HD Ticket fields that macros and rule actions may not set, so the editors can hide them.
     """
@@ -60,13 +59,12 @@ def get_ui_context() -> dict:
             if frappe.has_permission(doctype, ptype):
                 perms[f"can_{ptype}"].append(doctype)
 
-    settings = frappe.get_cached_doc(names.SETTINGS)
     return {
         **perms,
         "roles": frappe.get_roles(),
-        "is_manager": is_manager(),
-        **{flag: bool(settings.get(flag)) for flag in SETTINGS_FLAGS},
+        "ai_enabled": bool(frappe.get_cached_doc(names.SETTINGS).ai_enabled),
         "protected_fields": {
+            # A macro cannot set the customer either; the macro validator refuses it apart from that set.
             "macro": sorted({*SENSITIVE_MACRO_FIELDS, "customer"}),
             "rule": sorted(TICKET_MUTATION_DENYLIST),
         },
@@ -107,10 +105,10 @@ def get_agents(search: str = "", page_length: int = 100, page: int = 1) -> list[
     ]
 
 
-def _special_field_labels() -> dict[str, str]:
-    from frappe_helpdesk_extended.rules.macros import SPECIAL_FIELD_LABELS
+def _special_field_label(field: str) -> str:
+    from frappe_helpdesk_extended.rules.macros import special_field_label
 
-    return SPECIAL_FIELD_LABELS
+    return special_field_label(field)
 
 
 def _summarize_row(table_name: str, row_data: dict) -> str:
@@ -118,19 +116,16 @@ def _summarize_row(table_name: str, row_data: dict) -> str:
     if table_name == "actions" and row_data:
         field = row_data.get("field") or row_data.get("category", "")
         value = row_data.get("value", "")
-        label = _special_field_labels().get(field, field)
+        label = _special_field_label(field)
         return f"{label} = {value}" if value else label
     return ""
 
 
 def _field_label(doctype: str, fieldname: str) -> str:
-    try:
-        field = frappe.get_meta(doctype).get_field(fieldname)
-    except Exception:
-        field = None
+    field = frappe.get_meta(doctype).get_field(fieldname)
     if field and field.label:
         return field.label
-    return _special_field_labels().get(fieldname, fieldname)
+    return _special_field_label(fieldname)
 
 
 def _history_entry(
@@ -150,47 +145,19 @@ def _history_entry(
 
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
-def get_doc_history(
-    doctype: str, docname: str | int, start: int = 0, page_length: int = 20, order_by: str = "creation desc"
-) -> list[dict] | dict:
-    """A document's version history as a list of change entries.
-
-    When the request carries `start`, `page_length` or `order_by`, the result is paginated and returned as
-    `{"data": [...], "total": n}` instead.
-    """
+def get_doc_history(doctype: str, docname: str | int) -> list[dict]:
+    """The change entries of a document's latest versions, newest first."""
     _ensure_history_doctype(doctype)
     docname = str(docname)
     frappe.has_permission(doctype, "read", docname, throw=True)
-    if order_by not in ("creation desc", "creation asc"):
-        order_by = "creation desc"
-
-    form_dict = frappe.local.form_dict or {}
-    provided_pagination = any(key in form_dict for key in ("start", "page_length", "order_by"))
-    filters = {"ref_doctype": doctype, "docname": docname}
-
-    if provided_pagination:
-        try:
-            page_length = int(page_length)
-        except Exception:
-            page_length = 20
-        try:
-            start = int(start)
-        except Exception:
-            start = 0
-        page_length = max(1, min(page_length, 100))
-        start = max(0, start)
-        total_count = frappe.db.count("Version", filters)
-    else:
-        start, page_length = 0, 20
 
     # Read access to the document is what grants its history; Version itself is System Manager only.
     versions = frappe.get_all(
         "Version",
-        filters=filters,
+        filters={"ref_doctype": doctype, "docname": docname},
         fields=["name", "owner", "creation", "data"],
-        order_by=order_by,
-        limit_start=start,
-        limit=page_length,
+        order_by="creation desc",
+        limit=HISTORY_VERSION_LIMIT,
     )
 
     # Only fields the user may read: a field at a higher permission level (a provider's endpoint or headers on
@@ -216,12 +183,12 @@ def get_doc_history(
                     field_label,
                     old_value,
                     new_value,
-                    f" changed {field_label} from {old_value} to {new_value}",
+                    " " + _("changed {0} from {1} to {2}").format(field_label, old_value, new_value),
                 )
             )
 
         # Added and removed child rows are stored as [table_name, row_data].
-        for key, verb, preposition in (("added", "added", "to"), ("removed", "removed", "from")):
+        for key in ("added", "removed"):
             for row in data.get(key, []):
                 table_name = row[0] if len(row) > 0 else "row"
                 if table_name not in readable:
@@ -230,22 +197,27 @@ def get_doc_history(
                 detail = _summarize_row(table_name, row_data)
                 formatted_row = json.dumps(row_data, ensure_ascii=False, default=str) if row_data else ""
                 shown = detail or formatted_row
-                content = f" {verb} action: {detail}" if detail else f" {verb} a row {preposition} {table_name}"
-                old_value, new_value = ("", shown) if key == "added" else (shown, "")
-                history.append(_history_entry(version, user_fullname, table_name, old_value, new_value, content))
+                if key == "added":
+                    old_value, new_value = "", shown
+                    content = (
+                        _("added action: {0}").format(detail) if detail else _("added a row to {0}").format(table_name)
+                    )
+                else:
+                    old_value, new_value = shown, ""
+                    content = (
+                        _("removed action: {0}").format(detail)
+                        if detail
+                        else _("removed a row from {0}").format(table_name)
+                    )
+                history.append(_history_entry(version, user_fullname, table_name, old_value, new_value, " " + content))
 
-        # Changed child rows are stored as [table_name, row_idx, row_name, {field: [old, new]}].
-        for row_changed in data.get("row_changed", []):
-            table_name = row_changed[0] if len(row_changed) > 0 else "row"
+        # Changed child rows are stored as [table_name, row_idx, row_name, [[field, old, new], ...]].
+        for table_name, _idx, _row_name, field_changes in data.get("row_changed", []):
             if table_name not in readable:
                 continue
-            field_changes = row_changed[3] if len(row_changed) > 3 else {}
-            if not isinstance(field_changes, dict):
-                continue
-            for field, values in field_changes.items():
-                old_value = values[0] if isinstance(values, list) and len(values) > 0 else ""
-                new_value = values[1] if isinstance(values, list) and len(values) > 1 else ""
-                field_label = _field_label(table_name, field)
+            child_doctype = meta.get_field(table_name).options
+            for field, old_value, new_value in field_changes:
+                field_label = _field_label(child_doctype, field)
                 history.append(
                     _history_entry(
                         version,
@@ -253,12 +225,11 @@ def get_doc_history(
                         f"{table_name}.{field_label}",
                         old_value,
                         new_value,
-                        f" changed {field_label} in {table_name} from {old_value} to {new_value}",
+                        " "
+                        + _("changed {0} in {1} from {2} to {3}").format(field_label, table_name, old_value, new_value),
                     )
                 )
 
-    if provided_pagination:
-        return {"data": history, "total": total_count}
     return history
 
 

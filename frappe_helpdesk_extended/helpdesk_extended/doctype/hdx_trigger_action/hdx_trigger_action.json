@@ -1,7 +1,5 @@
 {
  "actions": [],
- "allow_rename": 1,
- "autoname": "hash",
  "creation": "2026-10-08 12:00:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",

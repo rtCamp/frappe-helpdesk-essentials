@@ -64,7 +64,7 @@ class TestMacroValidation(RulesTestCase):
         with self.assertRaises(frappe.ValidationError):
             make_macro(has_response=1, response="<p> </p>")
 
-    # Assignment goes through Helpdesk's assign_to, which takes any number of users.
+    # Assignment goes through Frappe's assign_to, which takes any number of users.
     def test_assignee_accepts_several_users(self):
         make_agent(AGENT)
         make_agent(AGENT2)

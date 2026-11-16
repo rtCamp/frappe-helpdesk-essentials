@@ -21,9 +21,9 @@ from frappe_helpdesk_extended.common.permissions import READ_PTYPES, is_agent, i
 
 GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
 
-# HD Ticket fields an agent action, a macro or a sidebar edit, may never set. The SLA engine, merge flow, portal,
-# feedback flow and rules manage them, and direct writes break their invariants. The frontend mirrors this list
-# in MacroView.vue's EXCLUDED_FIELDNAMES.
+# HD Ticket fields that neither a macro nor a sidebar edit may set. The SLA engine, merge flow, portal, feedback
+# flow and rules manage them, and direct writes break their invariants. The editors get this list from
+# `common.api.get_ui_context` (`protected_fields.macro`).
 SENSITIVE_MACRO_FIELDS = {
     # SLA configuration and timestamps: writing them hides SLA breaches and corrupts reporting.
     "sla",
@@ -57,9 +57,10 @@ SENSITIVE_MACRO_FIELDS = {
     names.CREATED_PASS_PENDING,
     # Written by the AI triage job only.
     *names.TRIAGE_READ_ONLY_FIELDS,
-    # Assignment goes through the `_assignee` action (Helpdesk's assign_to), never the raw JSON.
+    # Assignment goes through the `_assignee` action (Frappe's assign_to), never the raw JSON.
     "_assign",
-    # Managed by the merge UI, portal submission, split tracking and the derived status category.
+    # Managed by the merge UI, portal submission, split tracking, the derived status category, the ticket
+    # template and the feedback key.
     "status_category",
     "is_merged",
     "merged_with",
@@ -69,7 +70,8 @@ SENSITIVE_MACRO_FIELDS = {
     "key",
 }
 
-# Field types that hold no value and cannot be set on a ticket. The frontend mirrors this as EXCLUDED_FIELDTYPES.
+# Field types a macro cannot set: layout types, child tables and Geolocation. Mirrored by `EXCLUDED_FIELDTYPES`
+# in `macroConstants.ts`.
 EXCLUDED_FIELDTYPES = {
     "Section Break",
     "Column Break",
@@ -150,13 +152,13 @@ class HDXMacro(Document):
 
     def _validate_teams(self) -> None:
         if self.available_for == TEAM and not self.teams:
-            frappe.throw(_("At least one team is required when scope is set to Team."))
+            frappe.throw(_("At least one team is required for a Team macro."))
 
     def _validate_actions(self) -> None:
         if not self.has_response and not self.actions:
             frappe.throw(_("A macro must have at least one action or a response."))
 
-        from frappe_helpdesk_extended.rules.macros import SPECIAL_MACRO_FIELDS
+        from frappe_helpdesk_extended.rules.macros import SPECIAL_MACRO_FIELDS, validate_special_value
 
         ticket_meta = frappe.get_meta("HD Ticket")
         seen_fields = set()
@@ -172,16 +174,16 @@ class HDXMacro(Document):
             seen_fields.add(action.field)
 
             if action.field in SPECIAL_MACRO_FIELDS:
-                self._validate_special_action(action)
+                validate_special_value(action.field, action.value)
                 continue
 
             if action.field in SENSITIVE_MACRO_FIELDS:
-                frappe.throw(_("{0} cannot be modified via macros.").format(frappe.bold(action.field)))
+                frappe.throw(_("{0} cannot be set by a macro.").format(frappe.bold(action.field)))
 
-            # Checked here, not in SENSITIVE_MACRO_FIELDS, because the sidebar validator shares that set and must
-            # keep accepting the first customer write.
+            # Not in SENSITIVE_MACRO_FIELDS: agents may still set the customer from the ticket sidebar, which
+            # validates against that set.
             if action.field == "customer":
-                frappe.throw(_("The ticket customer cannot be set via macros."))
+                frappe.throw(_("The ticket customer cannot be set by a macro."))
 
             if not ticket_meta.has_field(action.field):
                 frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(action.field)))
@@ -190,26 +192,26 @@ class HDXMacro(Document):
             label = frappe.bold(ticket_field.label or action.field)
             fieldtype = ticket_field.fieldtype
             if fieldtype in EXCLUDED_FIELDTYPES:
-                frappe.throw(_("{0} ({1}) cannot be used in macros.").format(label, fieldtype))
+                frappe.throw(_("{0} ({1}) cannot be set by a macro.").format(label, fieldtype))
             if fieldtype == "Select" and ticket_field.options:
                 valid_options = [option for option in ticket_field.options.split("\n") if option]
                 if action.value and action.value not in valid_options:
                     frappe.throw(
-                        _("{0} is not a valid option for {1}. Valid options: {2}").format(
+                        _("{0} is not a valid option for {1}. Valid options: {2}.").format(
                             frappe.bold(action.value), label, ", ".join(valid_options)
                         )
                     )
             elif fieldtype == "Check" and action.value not in (None, "", 0, 1, "0", "1"):
-                frappe.throw(_("{0} only accepts Yes/No values.").format(label))
+                frappe.throw(_("{0} must be 0 or 1.").format(label))
             elif fieldtype == "Date" and action.value:
                 try:
                     getdate(action.value)
-                except Exception:
+                except ValueError, TypeError, frappe.ValidationError:
                     frappe.throw(_("{0} must be a valid date.").format(label))
             elif fieldtype == "Datetime" and action.value:
                 try:
                     get_datetime(action.value)
-                except Exception:
+                except ValueError, TypeError, frappe.ValidationError:
                     frappe.throw(_("{0} must be a valid date and time.").format(label))
             elif fieldtype in {"Int", "Float", "Currency", "Percent"} and action.value not in (None, ""):
                 try:
@@ -222,15 +224,10 @@ class HDXMacro(Document):
                         _("{0} must reference an existing {1} record.").format(label, frappe.bold(ticket_field.options))
                     )
 
-    def _validate_special_action(self, action: Document) -> None:
-        from frappe_helpdesk_extended.rules.macros import validate_special_value
-
-        validate_special_value(action.field, action.value)
-
     def _validate_response(self) -> None:
         if self.has_response:
             if not strip_html_tags(self.response or "").strip():
-                frappe.throw(_("Response cannot be empty"))
+                frappe.throw(_("Response cannot be empty."))
             validate_template(self.response)
 
 

@@ -505,7 +505,7 @@ class TestConditionKeys(RulesTestCase):
             make_trigger([["Nonexistent", "x", "==", "y"]], actions=[add_tag("unknown")], label="unknown")
         ticket = make_ticket()
         make_trigger(
-            [["Nonexistent", "x", "==", "y"]], actions=[add_tag("unknown")], label="legacy", skip_validation=True
+            [["Nonexistent", "x", "==", "y"]], actions=[add_tag("unknown")], label="unvalidated", skip_validation=True
         )
         process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
         self.assertNotIn("unknown", tags(ticket.name))
@@ -543,7 +543,7 @@ class TestActions(RulesTestCase):
         make_trigger(
             [ON_UPDATED],
             actions=[action("Ticket", names.SOLVED_ON, "2020-01-01 00:00:00"), action("Ticket", "_assign", "[]")],
-            label="legacy protected",
+            label="unvalidated protected",
             skip_validation=True,
         )
         process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
@@ -705,7 +705,7 @@ class TestRunFailures(RulesTestCase):
             frappe.db.set_value("HD Ticket", doc.name, "priority", "High")
             raise RuntimeError("boom")
 
-        error_log = {"method": f"Triggers: run failed on ticket {ticket.name} (updated)"}
+        error_log = {"method": "Triggers: run failed", "reference_doctype": "HD Ticket", "reference_name": ticket.name}
         logs_before = frappe.db.count("Error Log", error_log)
         with patch("frappe_helpdesk_extended.rules.triggers.flush_pending", side_effect=write_then_fail):
             process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")

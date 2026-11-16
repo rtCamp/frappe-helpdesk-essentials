@@ -61,4 +61,5 @@ class HDXSettings(Document):
         try:
             parse_extra_headers(self.extra_headers, "")
         except ValueError as e:
-            frappe.throw(_(str(e)))
+            # Already translated by parse_extra_headers.
+            frappe.throw(str(e))

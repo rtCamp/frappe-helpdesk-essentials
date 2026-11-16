@@ -23,13 +23,9 @@ def before_apply(
     """
     if not settings.is_enabled():
         return
-    validate_ticket_not_awaiting_triage(
-        ticket.name, message="AI triage is still running on this ticket. Please wait a moment before applying a macro."
-    )
+    message = _("AI triage is still running on this ticket. Please wait a moment before applying a macro.")
+    validate_ticket_not_awaiting_triage(ticket.name, message=message)
     if settings.blocks_macros_while_pending() and (
         frappe.db.get_value("HD Ticket", str(ticket.name), names.TRIAGE_STATUS) == "Pending"
     ):
-        frappe.throw(
-            _("AI triage is still running on this ticket. Please wait a moment before applying a macro."),
-            frappe.ValidationError,
-        )
+        frappe.throw(message, frappe.ValidationError)

@@ -1,8 +1,8 @@
 """HD View permissions: who sees and who manages a view.
 
-A view's scope is Global (`public`), Team (`hdx_team_restricted` with rows in `hdx_teams`) or Personal (owned
-through `user`). Managers see and manage every view. Other agents read Global views, Team views of a team they
-belong to and their own Personal views, and may create, edit and delete only their own Personal views. Customers
+A view's scope is Public (`public`), Team (`hdx_team_restricted` with rows in `hdx_teams`) or Private (owned
+through `user`). Managers see and manage every view. Other agents read Public views, Team views of a team they
+belong to and their own Private views, and may create, edit and delete only their own Private views. Customers
 and customer-portal views keep stock Helpdesk's rules.
 """
 
@@ -15,15 +15,15 @@ from frappe.model.document import Document
 from frappe_helpdesk_extended.common import names
 from frappe_helpdesk_extended.common.permissions import READ_PTYPES, is_agent, is_manager, user_teams
 
-GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
+PUBLIC, TEAM, PRIVATE = "Public", "Team", "Private"
 
 
 def scope(doc: Document) -> str:
     if doc.get("public"):
-        return GLOBAL
+        return PUBLIC
     if doc.get(names.VIEW_TEAM_RESTRICTED):
         return TEAM
-    return PERSONAL
+    return PRIVATE
 
 
 def doc_teams(doc: Document) -> set[str]:
@@ -36,7 +36,7 @@ def _stock_rules_apply(doc: Document, user: str) -> bool:
 
 def can_read(doc: Document, user: str) -> bool:
     view_scope = scope(doc)
-    if view_scope == GLOBAL:
+    if view_scope == PUBLIC:
         return True
     if view_scope == TEAM:
         return bool(doc_teams(doc) & user_teams(user))
@@ -54,7 +54,7 @@ def has_permission(doc: Document, ptype: str | None = None, user: str | None = N
         return True
     if ptype in READ_PTYPES:
         return can_read(stored, user)
-    return scope(stored) == PERSONAL and stored.get("user") in (user, None, "")
+    return scope(stored) == PRIVATE and stored.get("user") in (user, None, "")
 
 
 def _stored(doc: Document) -> Document:
@@ -86,9 +86,9 @@ def validate(doc: Document, method: str | None = None) -> None:
     """A team view must name its teams, and only managers may give a view a shared scope."""
     if doc.get(names.VIEW_TEAM_RESTRICTED):
         if doc.get("public"):
-            frappe.throw(_("A view is either public or restricted to teams, not both."))
+            frappe.throw(_("A view is either public or for teams, not both."))
         if not doc_teams(doc):
-            frappe.throw(_("Pick at least one team for a team-restricted view."))
+            frappe.throw(_("At least one team is required for a team view."))
 
     user = frappe.session.user
     if is_manager(user):
@@ -98,17 +98,14 @@ def validate(doc: Document, method: str | None = None) -> None:
         frappe.throw(_("Only Agent Managers can move a view to the customer portal."), frappe.PermissionError)
     if _stock_rules_apply(doc, user):
         return
-    if scope(doc) == PERSONAL:
+    if scope(doc) == PRIVATE:
         if doc.get("user") not in (user, None, ""):
-            frappe.throw(_("A personal view belongs to the agent who creates it."), frappe.PermissionError)
-        if before and (scope(before) != PERSONAL or before.get("user") not in (user, None, "")):
+            frappe.throw(_("A private view belongs to the agent who creates it."), frappe.PermissionError)
+        if before and (scope(before) != PRIVATE or before.get("user") not in (user, None, "")):
             frappe.throw(_("Only Agent Managers can take over a view."), frappe.PermissionError)
         return
     if before and scope(before) == scope(doc) and doc_teams(before) == doc_teams(doc):
         return
-    frappe.throw(
-        _("Only Agent Managers can make a view {0}.").format(
-            _("public") if scope(doc) == GLOBAL else _("team-restricted")
-        ),
-        frappe.PermissionError,
-    )
+    if scope(doc) == PUBLIC:
+        frappe.throw(_("Only Agent Managers can make a view public."), frappe.PermissionError)
+    frappe.throw(_("Only Agent Managers can share a view with teams."), frappe.PermissionError)

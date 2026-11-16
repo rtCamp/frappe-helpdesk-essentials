@@ -12,6 +12,8 @@ from frappe.utils.safe_exec import UNSAFE_ATTRIBUTES
 from jinja2 import ChainableUndefined, Environment
 from jinja2.sandbox import SandboxedEnvironment
 
+from frappe_helpdesk_extended.common.local import local
+
 # As Frappe's own sandbox: string formatting stays available to templates.
 _BLOCKED_ATTRIBUTES = UNSAFE_ATTRIBUTES - {"format", "format_map"}
 
@@ -24,8 +26,8 @@ class _RestrictedEnvironment(SandboxedEnvironment):
 class _SilentUndefined(ChainableUndefined):
     """Undefined that also swallows calls.
 
-    ``ChainableUndefined`` handles attribute chains such as ``{{ frappe.foo.bar }}`` but still raises when the
-    undefined value is called, e.g. ``{{ frappe.get_doc("User", "x") }}``. Returning itself from ``__call__``
+    `ChainableUndefined` handles attribute chains such as `{{ frappe.foo.bar }}` but still raises when the
+    undefined value is called, e.g. `{{ frappe.get_doc("User", "x") }}`. Returning itself from `__call__`
     makes the whole expression render as an empty string.
     """
 
@@ -54,7 +56,7 @@ ALLOWED_FIELDS = frozenset(
 
 
 def safe_fields(doctype: str) -> list[str]:
-    """Field names of ``doctype`` that are in the allowlist."""
+    """Field names of `doctype` that are in the allowlist."""
     meta = frappe.get_meta(doctype)
     return [field.fieldname for field in meta.fields if field.fieldname in ALLOWED_FIELDS]
 
@@ -62,17 +64,16 @@ def safe_fields(doctype: str) -> list[str]:
 def _get_restricted_jenv() -> Environment:
     """A sandboxed Jinja environment for user-authored templates, cached per request.
 
-    It has Frappe's attribute blocklist and filters, but none of ``get_safe_globals()`` (``frappe.get_doc``,
-    ``frappe.call``, ``frappe.sendmail``, ``frappe.qb`` and more), no Jinja hooks, and no template loader, so a
+    It has Frappe's attribute blocklist and filters, but none of `get_safe_globals()` (`frappe.get_doc`,
+    `frappe.call`, `frappe.sendmail`, `frappe.qb` and more), no Jinja hooks, and no template loader, so a
     template can neither call into Frappe nor include files.
     """
-    if jenv := getattr(frappe.local, "hdx_restricted_jenv", None):
-        return jenv
+    return local("hdx_restricted_jenv", _new_restricted_jenv)
 
+
+def _new_restricted_jenv() -> Environment:
     jenv = _RestrictedEnvironment(undefined=_SilentUndefined, cache_size=32)
     set_filters(jenv)
-
-    frappe.local.hdx_restricted_jenv = jenv
     return jenv
 
 
@@ -97,7 +98,7 @@ def safe_user_dict(user_name: str | None) -> dict:
 def safe_ticket_dict(ticket: Document | dict) -> dict:
     """An HD Ticket as a plain dict for templates.
 
-    Every field is readable; writes to sensitive fields are blocked separately (``SENSITIVE_MACRO_FIELDS`` in
+    Every field is readable; writes to sensitive fields are blocked separately (`SENSITIVE_MACRO_FIELDS` in
     hdx_macro.py and the action pickers in the frontend).
     """
     data = ticket if isinstance(ticket, dict) else ticket.as_dict()

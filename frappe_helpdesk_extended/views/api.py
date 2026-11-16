@@ -54,7 +54,6 @@ def get_all_views(dt: str | None = None) -> list[dict]:
             HDView[names.VIEW_DISABLED],
             HDView.user,
             HDView.dt,
-            HDView.is_customer_portal,
         )
         .where(HDView.is_customer_portal == 0)
         .orderby(HDView.is_default, order=frappe.qb.desc)

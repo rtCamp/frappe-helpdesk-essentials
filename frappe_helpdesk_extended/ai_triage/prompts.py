@@ -49,7 +49,7 @@ LANGUAGE_NAMES = {
 
 
 def normalize_language(language_value: str) -> str:
-    """The full language name: an ISO code is converted, anything else is kept."""
+    """The full language name: an ISO code is converted, anything else is kept; empty becomes "Unknown"."""
     if not language_value:
         return "Unknown"
     if len(language_value) <= 3 and language_value.lower() in LANGUAGE_NAMES:

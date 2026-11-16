@@ -25,16 +25,17 @@ from frappe_helpdesk_extended.rules.engine import (
     eval_tags_condition,
     flush_pending,
 )
+from frappe_helpdesk_extended.rules.status import CLOSED
 from frappe_helpdesk_extended.rules.triggers import (
-    _eval_assignee_condition,
+    eval_assignee_condition,
     eval_requester_leaf,
     eval_status_order_condition,
 )
 from frappe_helpdesk_extended.rules.validation import is_ticket_condition_field
 
+# Tickets per commit: kept small, as a batch's tickets stay locked against agents' saves until it commits.
 BATCH_SIZE = 20
 AUTOMATION_SAVEPOINT = "hdx_automation_ticket"
-CLOSED = "Closed"
 
 _HOURS_FIELD_MAP = {
     "_hours_since_created": "creation",
@@ -45,10 +46,10 @@ _HOURS_FIELD_MAP = {
 
 
 def _parse_status_hours_field(field: str) -> str | None:
-    """The HD Ticket Status named in ``_hours_since_status_<status>``, or None.
+    """The HD Ticket Status named in `_hours_since_status_<status>`, or None.
 
     The editor puts the status in the key as a slug, with every character other than a letter, digit or
-    underscore made an underscore ("On Hold" becomes ``On_Hold``); the status it stands for is the one with that
+    underscore made an underscore ("On Hold" becomes `On_Hold`); the status it stands for is the one with that
     slug. A key holding the name itself also works.
     """
     match = re.match(r"_hours_since_status_(.+)", field, re.IGNORECASE)
@@ -68,6 +69,7 @@ def status_slug(status: str) -> str:
 
 
 def _is_sentinel(value: Any) -> bool:
+    """Whether the value is a sentinel such as `(requester)`, which resolves per ticket and cannot go to SQL."""
     return isinstance(value, str) and value.strip().startswith("(")
 
 
@@ -75,8 +77,8 @@ def _build_condition(cond: list, Ticket: Table) -> Criterion | None:
     """A query criterion for one condition, or None when it has to be checked in Python.
 
     Hours-since conditions compare elapsed time (now - timestamp) with N hours, so the comparison flips on
-    the timestamp: ``>= N`` becomes ``timestamp <= now - N``, ``< N`` becomes ``timestamp > now - N``, and so
-    on. ``== N`` becomes the hourly run's window, ``now - N - 1h <= timestamp <= now - N``.
+    the timestamp: `>= N` becomes `timestamp <= now - N`, `< N` becomes `timestamp > now - N`, and so
+    on. `== N` becomes the hourly run's window, `now - N - 1h <= timestamp <= now - N`.
     """
     if not isinstance(cond, list) or len(cond) != 4:
         return None
@@ -105,7 +107,7 @@ def _build_condition(cond: list, Ticket: Table) -> Criterion | None:
         elif operator == "<":
             time_criterion = column > pivot
         else:
-            # A one-hour window; the in-memory pass refines it.
+            # The hour that ends N hours ago; _eval_leaf uses the same window.
             lower = add_to_date(now_datetime(), hours=-(hours_ago + 1))
             time_criterion = (column >= lower) & (column <= pivot)
 
@@ -124,7 +126,7 @@ def _build_condition(cond: list, Ticket: Table) -> Criterion | None:
 
 
 def _assignee_criterion(Ticket: Table, operator: str, user: str) -> Criterion:
-    """An assignee condition as a query on Helpdesk's ToDo table, which is indexed; `_assign` is JSON text."""
+    """An assignee condition as a query on Frappe's ToDo table, which is indexed; `_assign` is JSON text."""
     if not user:
         unassigned = Ticket._assign.isnull() | Ticket._assign.isin(["", "[]"])
         return unassigned if operator == "==" else ~unassigned
@@ -186,8 +188,6 @@ def run_automation(automation: Document) -> None:
     if not ticket_names:
         return
 
-    ordered_actions = sorted(automation.actions, key=lambda a: a.idx)
-
     for batch_start in range(0, len(ticket_names), BATCH_SIZE):
         for ticket_name in ticket_names[batch_start : batch_start + BATCH_SIZE]:
             # One savepoint per ticket: a failure undoes only that ticket's writes, not the batch's.
@@ -199,15 +199,19 @@ def run_automation(automation: Document) -> None:
                 ticket = frappe.get_doc("HD Ticket", ticket_name, for_update=True)
                 if _still_a_candidate(ticket) and _matches(ticket, meet_all, meet_any):
                     pending: dict = {}
-                    apply_actions(ticket, automation, ordered_actions, True, pending=pending)
+                    apply_actions(ticket, automation, automation.actions, True, pending=pending)
                     flush_pending(ticket, pending)
             except Exception:
                 frappe.db.rollback(save_point=AUTOMATION_SAVEPOINT)
                 frappe.log_error(
-                    title=f"Automation '{automation.name}': error processing ticket {ticket_name}",
-                    message=frappe.get_traceback(),
+                    title=f"Automation '{automation.name}': error processing ticket",
+                    message=f"Ticket {ticket_name}\n\n{frappe.get_traceback()}",
+                    reference_doctype="HD Ticket",
+                    reference_name=ticket_name,
                 )
 
+        # Scheduler job: commit per batch, so its row locks are released and a later failure keeps the batches
+        # already done.
         frappe.db.commit()  # nosemgrep
 
 
@@ -247,7 +251,7 @@ def _eval_leaf(ticket: Document, condition: list) -> bool:
             return False
         try:
             elapsed_hours = (now_datetime() - get_datetime(timestamp)).total_seconds() / 3600.0
-        except Exception:
+        except ValueError, TypeError, OverflowError:
             return False
         try:
             threshold = float(hours)
@@ -266,7 +270,7 @@ def _eval_leaf(ticket: Document, condition: list) -> bool:
         return _compare_hours(ticket.get(names.STATUS_CHANGED_ON), expected)
 
     if field == "_hours_since_created":
-        # `creation`, as in the SQL criterion, so the two paths agree.
+        # `creation`, not `opening_date`: the SQL criterion uses the same column.
         return _compare_hours(ticket.get("creation"), expected)
 
     if field == "_hours_since_update":
@@ -281,7 +285,7 @@ def _eval_leaf(ticket: Document, condition: list) -> bool:
     if field == "_assignee":
         if operator not in ("is", "==", "!="):
             return False
-        return _eval_assignee_condition(ticket, operator, expected)
+        return eval_assignee_condition(ticket, operator, expected)
 
     if field == "_tags":
         return eval_tags_condition(ticket, operator, expected)
