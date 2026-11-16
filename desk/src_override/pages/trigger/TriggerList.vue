@@ -94,23 +94,23 @@ const { perms } = useHdxPermissions();
 const router = useRouter();
 
 const canWrite = computed(
-  () => perms.can_write?.includes("HDX Trigger") ?? false
+  () => perms.can_write?.includes("HDX Trigger") ?? false,
 );
 const canCreate = computed(
-  () => perms.can_create?.includes("HDX Trigger") ?? false
+  () => perms.can_create?.includes("HDX Trigger") ?? false,
 );
 const canDeleteTrigger = computed(
-  () => perms.can_delete?.includes("HDX Trigger") ?? false
+  () => perms.can_delete?.includes("HDX Trigger") ?? false,
 );
 
 const canCreateCategory = computed(
-  () => perms.can_create?.includes("HDX Trigger Category") ?? false
+  () => perms.can_create?.includes("HDX Trigger Category") ?? false,
 );
 const canWriteCategory = computed(
-  () => perms.can_write?.includes("HDX Trigger Category") ?? false
+  () => perms.can_write?.includes("HDX Trigger Category") ?? false,
 );
 const canDeleteCategory = computed(
-  () => perms.can_delete?.includes("HDX Trigger Category") ?? false
+  () => perms.can_delete?.includes("HDX Trigger Category") ?? false,
 );
 
 const removeNavGuard = router.beforeEach((to, from) => {
@@ -125,7 +125,7 @@ const deleteTriggers = createResource({
   url: "frappe.desk.reportview.delete_items",
 });
 const deleteCategory = createResource({
-  url: "frappe_helpdesk_extended.rules.api.delete_category",
+  url: "frappe_helpdesk_xt.rules.api.delete_category",
 });
 
 const category = reactive({
@@ -283,7 +283,7 @@ function handleCategoryDelete(groupedRow) {
   $dialog({
     title: __("Delete category?"),
     message: __(
-      "All triggers in this category will also be deleted. This cannot be undone."
+      "All triggers in this category will also be deleted. This cannot be undone.",
     ),
     actions: [
       {
@@ -304,10 +304,10 @@ function handleCategoryDelete(groupedRow) {
                 toast.error(
                   err?.messages?.[0] ||
                     err?.message ||
-                    __("Failed to delete category")
+                    __("Failed to delete category"),
                 );
               },
-            }
+            },
           );
         },
       },
@@ -328,7 +328,7 @@ function handleDeleteTriggers() {
         listSelections.value?.clear();
         toast.success(__("Triggers deleted"));
       },
-    }
+    },
   );
 }
 
@@ -339,7 +339,7 @@ function resetState() {
 }
 
 const canSelectTriggers = computed(
-  () => canWrite.value || canDeleteTrigger.value
+  () => canWrite.value || canDeleteTrigger.value,
 );
 
 const options = computed(() => ({

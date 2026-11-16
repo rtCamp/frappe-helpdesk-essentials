@@ -188,7 +188,7 @@ const finalizeBulkMacroProgress = (
 };
 
 const applyMacroBulkResource = createResource({
-  url: "frappe_helpdesk_extended.rules.macros.apply_macro_bulk",
+  url: "frappe_helpdesk_xt.rules.macros.apply_macro_bulk",
   onSuccess(result: {
     enqueued: boolean;
     bulk_id: string;

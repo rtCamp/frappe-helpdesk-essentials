@@ -232,7 +232,7 @@ async function applyMacroNow(
   title: string,
   changes: string[],
 ) {
-  await call("frappe_helpdesk_extended.rules.macros.apply_macro", {
+  await call("frappe_helpdesk_xt.rules.macros.apply_macro", {
     macro_name: macroName,
     ticket_id: props.ticketId,
     response: "",

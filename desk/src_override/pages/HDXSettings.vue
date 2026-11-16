@@ -130,7 +130,7 @@ import { parseFrappeErrorMsg } from "@/utils/frappeError";
 
 const { perms, reload: reloadHdxPermissions } = useHdxPermissions();
 const canWrite = computed(
-  () => perms.can_write?.includes("HDX Settings") ?? false
+  () => perms.can_write?.includes("HDX Settings") ?? false,
 );
 const tabIndex = ref(0);
 const isDirty = ref(false);
@@ -138,7 +138,7 @@ const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
 
 // HDX Settings is a Single doctype, so its docname is the doctype name.
 const docWithMeta = createResource({
-  url: "frappe_helpdesk_extended.common.api.get_doc_with_meta",
+  url: "frappe_helpdesk_xt.common.api.get_doc_with_meta",
   method: "GET",
   params: {
     doctype: HDX_DOCTYPES.SETTINGS,
@@ -151,7 +151,7 @@ const docWithMeta = createResource({
 });
 
 const history = createResource({
-  url: "frappe_helpdesk_extended.common.api.get_doc_history",
+  url: "frappe_helpdesk_xt.common.api.get_doc_history",
   method: "GET",
   params: {
     doctype: HDX_DOCTYPES.SETTINGS,

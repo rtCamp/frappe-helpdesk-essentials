@@ -97,7 +97,7 @@ const props = withDefaults(
   {
     isReadOnly: false,
     searchUrl: "",
-  }
+  },
 );
 
 const emit = defineEmits<{
@@ -112,12 +112,12 @@ watch(
   () => props.value,
   (value) => {
     rows.value = [...(value || [])];
-  }
+  },
 );
 
 // The child doctype's Link field; its options is the doctype to search.
 const linkField = computed(() =>
-  (props.field.child_meta || []).find((meta) => meta.fieldtype === "Link")
+  (props.field.child_meta || []).find((meta) => meta.fieldtype === "Link"),
 );
 
 const linkDoctype = computed(() => linkField.value?.options || "");
@@ -140,7 +140,7 @@ function getLabel(row: ChildRow): string {
 }
 
 const titleLookup = createResource({
-  url: "frappe_helpdesk_extended.common.api.get_link_titles",
+  url: "frappe_helpdesk_xt.common.api.get_link_titles",
   method: "GET",
 });
 
@@ -158,7 +158,7 @@ watch(
         titles.value = { ...titles.value, ...(found || {}) };
       });
   },
-  { immediate: true }
+  { immediate: true },
 );
 
 // The Link field's link_filters as a search_link filters dict.
@@ -195,7 +195,7 @@ const options = createResource({
   // With show_title_field_in_link, label is the title. Otherwise label is the
   // name and description holds the search fields, so prefer them in that order.
   transform: (
-    data: Array<{ value: string; label?: string; description?: string }>
+    data: Array<{ value: string; label?: string; description?: string }>,
   ) =>
     data.map((result) => {
       const label =
@@ -217,7 +217,7 @@ watch(
   (doctype) => {
     if (doctype) reload("");
   },
-  { immediate: true }
+  { immediate: true },
 );
 
 watchDebounced(searchText, (text) => reload(text), { debounce: 300 });
@@ -246,7 +246,7 @@ function reload(txt: string) {
 }
 
 function onSelect(
-  option: { value: string; label: string; description?: string } | null
+  option: { value: string; label: string; description?: string } | null,
 ) {
   if (!option?.value) return;
   if (rows.value.some((row) => getValue(row) === option.value)) return;

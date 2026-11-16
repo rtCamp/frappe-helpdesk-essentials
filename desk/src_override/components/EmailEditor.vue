@@ -7,7 +7,7 @@
     :placeholder="placeholder"
     :editable="editable"
     :extensions="extensions"
-    :upload-function="(file:any)=>uploadFunction(file, doctype, ticketId)"
+    :upload-function="(file: any) => uploadFunction(file, doctype, ticketId)"
   >
     <template #default>
       <div @keydown.capture="handleKeydown">
@@ -313,7 +313,7 @@ function focusEditorAtStart() {
 
 const cachedEmail = useStorage<null | string>(
   "emailBoxContent" + props.ticketId,
-  null
+  null,
 );
 
 const newEmail = ref<null | string>(cachedEmail.value);
@@ -329,7 +329,7 @@ const userResource = getUserEmailInfo();
 
 const quotedContent = useStorage<null | string>(
   "quotedEmailBoxContent" + props.ticketId,
-  null
+  null,
 );
 const quotedContentRef = ref<HTMLElement | null>(null);
 const isQuoteExpanded = ref(false);
@@ -369,12 +369,12 @@ function toggleBCC() {
 const fromEmail = useStorage<string | "">("from-email", "");
 
 const outgoingEmails = computed<{ email_account: string; email_id: string }[]>(
-  () => userResource.data?.outgoing_emails ?? []
+  () => userResource.data?.outgoing_emails ?? [],
 );
 
 // selected mail from the outgoing emails list
 const selectedFromEmail = computed(() =>
-  outgoingEmails.value.find((e) => e.email_id === fromEmail.value)
+  outgoingEmails.value.find((e) => e.email_id === fromEmail.value),
 );
 
 const from = computed(() => {
@@ -414,7 +414,7 @@ function applySavedReplies(reply: RenderedSavedReply) {
     title: __("Replace saved reply"),
     message: __(
       'Applying "{0}" discards the reply you have now, along with its {1} action(s).',
-      [reply.title, staged.count]
+      [reply.title, staged.count],
     ),
     actions: [
       { label: __("Cancel") },
@@ -485,7 +485,7 @@ const sendMail = createResource({
 // Sent with the reply in one request, so triggers run once and both succeed or fail together.
 const stagedMacro = useStagedMacro(props.ticketId);
 const sendWithMacro = createResource({
-  url: "frappe_helpdesk_extended.rules.macros.submit_ticket_changes",
+  url: "frappe_helpdesk_xt.rules.macros.submit_ticket_changes",
   makeParams: () => ({
     ticket_id: props.ticketId,
     macro_name: stagedMacro.value?.name,
@@ -507,7 +507,7 @@ const isDisabled = computed(
   () =>
     (isContentEmpty(newEmail.value) && isContentEmpty(quotedContent.value)) ||
     isSending.value ||
-    isUploading.value
+    isUploading.value,
 );
 
 function submitMail() {
@@ -520,7 +520,7 @@ function submitMail() {
     !bccEmailsClone.value.length
   ) {
     toast.warning(
-      "Email has no recipients. Please add at least one recipient (To, Cc, or Bcc) before sending."
+      "Email has no recipients. Please add at least one recipient (To, Cc, or Bcc) before sending.",
     );
     return false;
   }
@@ -538,7 +538,7 @@ function addToReply(
   body: string,
   toEmails: string[],
   ccEmails: string[],
-  bccEmails: string[]
+  bccEmails: string[],
 ) {
   toEmailsClone.value = toEmails;
   ccEmailsClone.value = ccEmails;
@@ -619,8 +619,7 @@ function handleDelete(e: KeyboardEvent) {
   const sel = window.getSelection();
   const quotedEl = quotedContentRef.value;
   const editorDom = editorRef.value?.editor?.view?.dom as
-    | HTMLElement
-    | undefined;
+    HTMLElement | undefined;
 
   if (!sel || sel.isCollapsed || !quotedEl || !editorDom) return;
 
@@ -690,7 +689,7 @@ watch(
       focusEditorAtStart();
     }
   },
-  { immediate: true }
+  { immediate: true },
 );
 
 watch(
@@ -700,7 +699,7 @@ watch(
       fromEmail.value = fromOptions.length ? fromOptions[0].value : "";
     }
   },
-  { immediate: true }
+  { immediate: true },
 );
 
 onMounted(() => {

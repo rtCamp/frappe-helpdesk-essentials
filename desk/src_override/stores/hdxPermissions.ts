@@ -1,4 +1,4 @@
-// New file (no stock equivalent): the user's Helpdesk Extended permissions from
+// New file (no stock equivalent): the user's Frappe Helpdesk xt permissions from
 // common.api.get_ui_context, loaded once per session.
 import { __ } from "@/translation";
 import { createResource, toast } from "frappe-ui";
@@ -29,7 +29,7 @@ const perms = reactive<HdxPerms>({
 const loadFailed = ref(false);
 
 const context = createResource({
-  url: "frappe_helpdesk_extended.common.api.get_ui_context",
+  url: "frappe_helpdesk_xt.common.api.get_ui_context",
   method: "GET",
   onSuccess: (data: HdxPerms) => {
     loadFailed.value = false;
@@ -39,7 +39,7 @@ const context = createResource({
     // Customers and guests are refused: perms stay empty, so HDX pages stay hidden, without a message.
     if (["PermissionError", "AuthenticationError"].includes(error?.exc_type ?? "")) return;
     loadFailed.value = true;
-    toast.error(__("Could not load your Helpdesk Extended permissions. Reload the page to try again."));
+    toast.error(__("Could not load your Frappe Helpdesk xt permissions. Reload the page to try again."));
   },
 });
 

@@ -31,7 +31,7 @@ const showDialog = defineModel<boolean>();
 const category = ref("");
 
 const moveToCategoryResource = createResource({
-  url: "frappe_helpdesk_extended.rules.api.move_to_category",
+  url: "frappe_helpdesk_xt.rules.api.move_to_category",
   onSuccess() {
     showDialog.value = false;
     category.value = "";
@@ -39,7 +39,7 @@ const moveToCategoryResource = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to move triggers")
+      err?.messages?.[0] || err?.message || __("Failed to move triggers"),
     );
   },
 });

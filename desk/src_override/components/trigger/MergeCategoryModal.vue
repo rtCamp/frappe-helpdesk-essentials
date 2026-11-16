@@ -48,7 +48,7 @@ const showDialog = defineModel<boolean>();
 const toCategory = ref("");
 
 const mergeCategoryResource = createResource({
-  url: "frappe_helpdesk_extended.rules.api.merge_category",
+  url: "frappe_helpdesk_xt.rules.api.merge_category",
   onSuccess() {
     showDialog.value = false;
     toCategory.value = "";
@@ -56,7 +56,7 @@ const mergeCategoryResource = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to merge category")
+      err?.messages?.[0] || err?.message || __("Failed to merge category"),
     );
   },
 });

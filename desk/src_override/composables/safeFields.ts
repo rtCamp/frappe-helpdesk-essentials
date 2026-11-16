@@ -8,7 +8,7 @@ export interface JinjaVar {
   group: string;
 }
 
-// Must stay in sync with ALLOWED_FIELDS in frappe_helpdesk_extended/rules/jinja.py.
+// Must stay in sync with ALLOWED_FIELDS in frappe_helpdesk_xt/rules/jinja.py.
 const ALLOWED_FIELDS = new Set([
   "first_name",
   "last_name",

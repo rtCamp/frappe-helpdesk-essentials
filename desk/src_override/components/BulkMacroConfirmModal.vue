@@ -56,7 +56,7 @@
           <p class="text-sm text-ink-gray-5">
             {{
               __(
-                "Any tag, follower or response actions of this macro are applied as well."
+                "Any tag, follower or response actions of this macro are applied as well.",
               )
             }}
           </p>
@@ -99,12 +99,12 @@ const shownCount = ref(props.ticketCount);
 let fetchSeq = 0;
 
 const actionsResource = createResource({
-  url: "frappe_helpdesk_extended.rules.macros.get_macro_actions",
+  url: "frappe_helpdesk_xt.rules.macros.get_macro_actions",
   makeParams: () => ({ macro_name: props.macro.name }),
 });
 
 const fieldActions = computed<MacroFieldAction[]>(
-  () => actionsResource.data?.actions ?? []
+  () => actionsResource.data?.actions ?? [],
 );
 
 watch(
@@ -123,6 +123,6 @@ watch(
       loadError.value = true;
     });
   },
-  { immediate: true }
+  { immediate: true },
 );
 </script>

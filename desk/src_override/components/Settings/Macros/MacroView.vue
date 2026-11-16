@@ -337,7 +337,7 @@ watch(
 );
 
 const history = createResource({
-  url: "frappe_helpdesk_extended.common.api.get_doc_history",
+  url: "frappe_helpdesk_xt.common.api.get_doc_history",
   method: "GET",
   params: { doctype: "HDX Macro", docname: currentMacroId.value },
   auto: !!props.macroId,

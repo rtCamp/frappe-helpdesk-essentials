@@ -97,9 +97,9 @@ export default defineConfig(async ({ mode }) => {
         lucideIcons: true,
         jinjaBootData: true,
         buildConfig: {
-          outDir: `../frappe_helpdesk_extended/public/desk`,
+          outDir: `../frappe_helpdesk_xt/public/desk`,
           emptyOutDir: true,
-          indexHtmlPath: "../frappe_helpdesk_extended/www/helpdesk/index.html",
+          indexHtmlPath: "../frappe_helpdesk_xt/www/helpdesk/index.html",
         },
         frappeTypes: {
           input: {
@@ -168,7 +168,7 @@ export default defineConfig(async ({ mode }) => {
     server: {
       allowedHosts: true,
       fs: {
-        // ".." = apps/frappe_helpdesk_extended; "../.." = apps/, so the linked @framework/ui
+        // ".." = apps/frappe_helpdesk_xt; "../.." = apps/, so the linked @framework/ui
         // (apps/frappe/ui) can be served from source in dev.
         allow: ["..", "../.."],
       },

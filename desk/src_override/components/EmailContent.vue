@@ -22,7 +22,9 @@ const iframeRef = ref<HTMLIFrameElement | null>(null);
 const _content = ref(props.content);
 
 const themedContent = computed(() =>
-  dataTheme.value === "dark" ? stripEmailColors(_content.value) : _content.value
+  dataTheme.value === "dark"
+    ? stripEmailColors(_content.value)
+    : _content.value,
 );
 
 // Get CSS path - in dev Vite serves it directly, in prod we need the built path
@@ -34,12 +36,15 @@ const cssHref = computed(() => {
   const links = document.querySelectorAll('link[rel="stylesheet"]');
   for (const link of links) {
     const href = link.getAttribute("href");
-    if (href?.includes("/assets/frappe_helpdesk_extended/desk/") && href.endsWith(".css")) {
+    if (
+      href?.includes("/assets/frappe_helpdesk_xt/desk/") &&
+      href.endsWith(".css")
+    ) {
       return href;
     }
   }
   // Fallback to a reasonable path
-  return "/assets/frappe_helpdesk_extended/desk/index.css";
+  return "/assets/frappe_helpdesk_xt/desk/index.css";
 });
 
 const parser = new DOMParser();
@@ -64,7 +69,7 @@ if (doc.body.children.length === 0) {
 function parseReplyToContent(
   doc: Document,
   selector: string,
-  forGmail = false
+  forGmail = false,
 ) {
   function handleAllInstances(doc: Document) {
     const replyToContentElements = doc.querySelectorAll(selector);
@@ -80,7 +85,7 @@ function parseReplyToContent(
 
 function replaceReplyToContent(
   replyToContentElement: Element,
-  forGmail: boolean
+  forGmail: boolean,
 ) {
   if (!replyToContentElement) return;
   const randomId = Math.random().toString(36).substring(2, 7);
@@ -109,7 +114,7 @@ function replaceReplyToContent(
     wrapper.appendChild(cloned);
   } else {
     const allSiblings = Array.from(
-      replyToContentElement.parentElement?.children || []
+      replyToContentElement.parentElement?.children || [],
     );
     const replyToContentIndex = allSiblings.indexOf(replyToContentElement);
     const followingSiblings = allSiblings.slice(replyToContentIndex + 1);
@@ -117,7 +122,7 @@ function replaceReplyToContent(
     if (followingSiblings.length === 0) return;
 
     const clonedFollowingSiblings = followingSiblings.map((sibling) =>
-      sibling.cloneNode(true)
+      sibling.cloneNode(true),
     );
 
     const div = doc.createElement("div");
@@ -131,7 +136,7 @@ function replaceReplyToContent(
 
   replyToContentElement.parentElement?.replaceChild(
     wrapper,
-    replyToContentElement
+    replyToContentElement,
   );
 }
 
@@ -206,7 +211,7 @@ const htmlContent = computed(
     <div class="email-content prose-f">${themedContent.value}</div>
   </body>
   </html>
-  `
+  `,
 );
 
 watch(iframeRef, (iframe) => {
@@ -228,7 +233,7 @@ watch(iframeRef, (iframe) => {
       // Clicks inside the iframe don't bubble to the parent document, popovers/dropdowns that close on outside-click never fire.
       iframe.contentDocument?.addEventListener("pointerdown", () => {
         document.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true })
+          new PointerEvent("pointerdown", { bubbles: true }),
         );
       });
 
@@ -243,7 +248,7 @@ watch(iframeRef, (iframe) => {
             shiftKey: e.shiftKey,
             altKey: e.altKey,
             bubbles: true,
-          })
+          }),
         );
       });
 

@@ -1,4 +1,4 @@
-# Helpdesk Extended
+# Frappe Helpdesk xt by rtCamp
 
 Triggers, automations, macros, team-restricted views and AI triage for [Frappe Helpdesk](https://github.com/frappe/helpdesk).
 The app adds these features and serves Helpdesk's agent UI at `/helpdesk` with them built in.
@@ -15,8 +15,8 @@ The app adds these features and serves Helpdesk's agent UI at `/helpdesk` with t
 
 ```bash
 bench get-app <repository URL> --branch develop
-bench --site <site> install-app frappe_helpdesk_extended
-bench build --app frappe_helpdesk_extended   # or: cd apps/frappe_helpdesk_extended && yarn build
+bench --site <site> install-app frappe_helpdesk_xt
+bench build --app frappe_helpdesk_xt   # or: cd apps/frappe_helpdesk_xt && yarn build
 bench restart
 ```
 
@@ -57,13 +57,13 @@ The app follows rtCamp's [frappe-skeleton](https://github.com/rtCamp/frappe-skel
 development standards. Each feature is its own package with the skeleton's files inside it:
 
 ```
-frappe_helpdesk_extended/
+frappe_helpdesk_xt/
 ├── hooks.py, install.py, migrate.py      app hooks; install/uninstall and migrate setup
 ├── common/        shared: names, registries, permissions, rules bridge, shared APIs (api.py)
 ├── rules/         triggers, automations, macros: engine, api.py, tags, Jinja sandbox
 ├── views/         team and disabled views: api.py, permissions.py
 ├── ai_triage/     AI triage: providers, the job, gate, api.py, permissions.py, the portal get_one override
-├── helpdesk_extended/doctype/   the "Helpdesk Extended" module's doctypes (HDX …)
+├── helpdesk_xt/doctype/   the "Helpdesk XT" module's doctypes (HDX …)
 ├── www/helpdesk/  serves /helpdesk with this app's UI build
 ├── patches.txt
 └── tests/
@@ -212,11 +212,11 @@ Assignment Rules unchanged. A rule or macro leaves the assignees alone when the 
 
 `desk/custom-build.js` copies `apps/helpdesk/desk/src` to `desk/src` and lays `desk/src_override` over it.
 `desk/vite.config.js` is stock Helpdesk's config plus a resolver that prefers `src_override`, and it writes
-the build to `frappe_helpdesk_extended/public/desk` and `frappe_helpdesk_extended/www/helpdesk/index.html`. Frappe
+the build to `frappe_helpdesk_xt/public/desk` and `frappe_helpdesk_xt/www/helpdesk/index.html`. Frappe
 serves a page from the last installed app first, so this app's `/helpdesk` replaces Helpdesk's.
 
 ```bash
-cd apps/frappe_helpdesk_extended && yarn build      # or: bench build --app frappe_helpdesk_extended
+cd apps/frappe_helpdesk_xt && yarn build      # or: bench build --app frappe_helpdesk_xt
 ```
 
 The build needs Helpdesk's own build on the bench (icons come from `/assets/helpdesk/desk/manifest`)
@@ -231,7 +231,7 @@ into its override before building. A three-way merge does most of it; from the b
 ```bash
 git -C helpdesk show <old tag>:desk/src/<file> > /tmp/base
 git -C helpdesk show <new tag>:desk/src/<file> > /tmp/new
-git merge-file -p frappe_helpdesk_extended/desk/src_override/<file> /tmp/base /tmp/new
+git merge-file -p frappe_helpdesk_xt/desk/src_override/<file> /tmp/base /tmp/new
 ```
 
 Resolve any conflicts by hand, and compare `desk/vite.config.js` and `desk/package.json` with stock's too.
@@ -260,7 +260,7 @@ Every other file there is new and has no stock counterpart.
 ## Tests
 
 ```bash
-bench --site <test site> run-tests --app frappe_helpdesk_extended
+bench --site <test site> run-tests --app frappe_helpdesk_xt
 ```
 
 The site needs `allow_tests`. AI triage tests mock the provider and make no network calls.
@@ -474,7 +474,7 @@ nothing while `HDX Settings.ai_enabled` is off.
 # Hold back the "created" pass. Any True defers it; the rules engine sets hdx_created_pass_pending.
 hdx_defer_created_pass = ["my_app.rules.defer_created_pass"]
 def defer_created_pass(ticket) -> bool: ...
-# Release with frappe_helpdesk_extended.common.rules_bridge.run_deferred_created_pass(ticket_name, fire=True).
+# Release with frappe_helpdesk_xt.common.rules_bridge.run_deferred_created_pass(ticket_name, fire=True).
 
 # Block a macro. Raise frappe.ValidationError to stop it.
 hdx_macro_before_apply = ["my_app.rules.before_macro_apply"]
@@ -492,7 +492,7 @@ run a pass import `rules.triggers` when called.
 This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
 
 ```bash
-cd apps/frappe_helpdesk_extended
+cd apps/frappe_helpdesk_xt
 pre-commit install
 ```
 

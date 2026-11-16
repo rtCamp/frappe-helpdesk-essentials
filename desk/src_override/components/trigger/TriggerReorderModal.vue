@@ -162,7 +162,7 @@ const localData = ref<CategoryItem[]>([]);
 const saving = ref(false);
 
 const orderedData = createResource({
-  url: "frappe_helpdesk_extended.rules.api.get_triggers_ordered",
+  url: "frappe_helpdesk_xt.rules.api.get_triggers_ordered",
   method: "GET",
   auto: false,
   onSuccess(data: CategoryItem[]) {
@@ -198,7 +198,7 @@ async function handleSave() {
         category: category.id,
       })),
     }));
-    await call("frappe_helpdesk_extended.rules.api.reorder_triggers", {
+    await call("frappe_helpdesk_xt.rules.api.reorder_triggers", {
       data: payload,
     });
     toast.success(__("Order saved"));

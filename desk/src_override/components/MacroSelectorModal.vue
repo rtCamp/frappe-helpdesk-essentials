@@ -214,7 +214,7 @@ const getScopeIcon = (scope: string) => {
 };
 
 const previewResource = createResource({
-  url: "frappe_helpdesk_extended.rules.macros.preview_macro",
+  url: "frappe_helpdesk_xt.rules.macros.preview_macro",
 });
 
 const onMacroSelect = async (macro: MacroListItem) => {

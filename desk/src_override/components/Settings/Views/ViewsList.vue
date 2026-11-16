@@ -10,7 +10,7 @@
       <p class="text-p-sm max-w-md text-ink-gray-6">
         {{
           __(
-            "Every saved ticket view. Disabled views are hidden from everyone; team views are offered only to members of their teams."
+            "Every saved ticket view. Disabled views are hidden from everyone; team views are offered only to members of their teams.",
           )
         }}
       </p>
@@ -39,7 +39,7 @@ import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import { viewsActiveScreen } from "./viewsActiveScreen";
 
 const viewsListData = createResource({
-  url: "frappe_helpdesk_extended.views.api.get_all_views",
+  url: "frappe_helpdesk_xt.views.api.get_all_views",
   method: "GET",
   params: { dt: "HD Ticket" },
   auto: true,
