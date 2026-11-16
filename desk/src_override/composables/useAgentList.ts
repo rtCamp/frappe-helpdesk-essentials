@@ -1,6 +1,6 @@
 // New file (no stock equivalent): agent list and search for pickers.
 import { createResource } from "frappe-ui";
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 
 export interface AgentOption {
   name: string;
@@ -80,6 +80,9 @@ export async function ensureAgent(email: string | null | undefined) {
 export function useAgentSearch() {
   const searchQuery = ref("");
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  onScopeDispose(() => {
+    if (searchTimer) clearTimeout(searchTimer);
+  });
 
   const searchResource = createResource({
     url: "frappe_helpdesk_extended.common.api.get_agents",

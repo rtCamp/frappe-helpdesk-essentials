@@ -9,7 +9,6 @@
             {{ __("Macros") }}
           </div>
           <Button
-            v-if="canCreate"
             variant="solid"
             icon-left="plus"
             :label="__('New')"
@@ -129,8 +128,6 @@ import UsersIcon from "~icons/lucide/users";
 import GlobeIcon from "~icons/lucide/globe";
 import type { MacroListItem, MacroPreviewResult } from "@/hdx-types";
 import { useRouter } from "vue-router";
-import { useHdxPermissions } from "@/stores/hdxPermissions";
-import { canCreateAnyMacro } from "@/components/Settings/Macros/macroPermissions";
 
 const props = withDefaults(
   defineProps<{
@@ -146,11 +143,6 @@ const props = withDefaults(
 const show = defineModel<boolean>();
 const emit = defineEmits(["preview", "selected"]);
 const router = useRouter();
-const { perms } = useHdxPermissions();
-
-// New only opens the Macros page, so hide it from users who cannot create any
-// macro.
-const canCreate = computed(() => canCreateAnyMacro(perms.roles || []));
 
 const search = ref("");
 const searchInput = ref<InstanceType<typeof Input>>();

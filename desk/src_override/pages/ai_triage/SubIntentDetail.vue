@@ -5,7 +5,7 @@
       <template #left-header>
         <Breadcrumbs
           :items="[
-            { label: __('Sub Intent'), route: { name: 'SubIntentList' } },
+            { label: __('Sub-intent'), route: { name: 'SubIntentList' } },
             { label: currentSubIntentId, route: { name: 'SubIntentDetail' } },
           ]"
         />
@@ -109,12 +109,9 @@
 
       <DocSidebar
         v-if="docWithMeta.data && docMeta?.creation"
-        doctype="HDX Triage Sub Intent"
-        :doc-name="currentSubIntentId"
         :owner="docMeta.owner || ''"
         :creation="docMeta.creation || ''"
         :modified="docMeta.modified || ''"
-        :read-only="!canWrite"
       />
     </div>
 
@@ -296,7 +293,7 @@ async function persist(diff: Record<string, unknown>) {
     }
 
     isDirty.value = false;
-    toast.success(__("Sub Intent saved"));
+    toast.success(__("Sub-intent saved"));
     await docWithMeta.reload();
     history.reload();
   } catch (err: unknown) {

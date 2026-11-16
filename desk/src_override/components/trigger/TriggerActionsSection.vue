@@ -38,8 +38,8 @@
                 action.category === "Notify By"
                   ? __("Type")
                   : action.category
-                  ? __("Field")
-                  : __("Category")
+                    ? __("Field")
+                    : __("Category")
               }}
             </label>
             <div v-if="action.category !== ''" class="flex items-center gap-1">
@@ -62,7 +62,7 @@
                 <Autocomplete
                   :model-value="
                     fieldOptionsForCategory(action.category).find(
-                      (option) => option.value === action.sub_category
+                      (option) => option.value === action.sub_category,
                     ) ??
                     (action.sub_category
                       ? {
@@ -138,14 +138,18 @@
                 <PersonAutocomplete
                   :model-value="
                     assigneeOptions.find(
-                      (option) => option.value === action.value
+                      (option) => option.value === action.value,
                     ) ??
                     (action.value ? personOption('', action.value) : undefined)
                   "
                   :options="assigneeOptions"
                   :placeholder="__('Select assignee')"
                   :loading="agentSearchLoading"
-                  @update:model-value="(selected: { value: string } | undefined) => { action.value = selected?.value ?? '' }"
+                  @update:model-value="
+                    (selected: { value: string } | undefined) => {
+                      action.value = selected?.value ?? '';
+                    }
+                  "
                   @update:query="onAgentSearch"
                 />
               </div>
@@ -209,7 +213,7 @@
               <PersonAutocomplete
                 :model-value="
                   notifyRecipientOptions.find(
-                    (option) => option.value === action.value
+                    (option) => option.value === action.value,
                   ) ??
                   (action.value &&
                   ![
@@ -221,7 +225,7 @@
                   ].includes(action.value)
                     ? personOption(
                         userStore.getUser(action.value).full_name,
-                        action.value
+                        action.value,
                       )
                     : undefined)
                 "
@@ -248,7 +252,7 @@
               <Autocomplete
                 :model-value="
                   teamAutocompleteOptions.find(
-                    (option) => option.value === action.value
+                    (option) => option.value === action.value,
                   ) ??
                   (action.value
                     ? { label: action.value, value: action.value }
@@ -269,7 +273,7 @@
                 v-if="
                   getFieldType(
                     fieldMapForCategory(action.category),
-                    action.sub_category
+                    action.sub_category,
                   ) === 'select'
                 "
                 v-model="action.value"
@@ -277,7 +281,7 @@
                 :options="
                   getFieldSelectOptions(
                     fieldMapForCategory(action.category),
-                    action.sub_category
+                    action.sub_category,
                   )
                 "
                 :disabled="props.readOnly"
@@ -286,14 +290,14 @@
                 v-else-if="
                   getFieldType(
                     fieldMapForCategory(action.category),
-                    action.sub_category
+                    action.sub_category,
                   ) === 'link'
                 "
                 v-model="action.value"
                 :doctype="
                   getFieldLinkDoctype(
                     fieldMapForCategory(action.category),
-                    action.sub_category
+                    action.sub_category,
                   )
                 "
                 :placeholder="__('Search...')"
@@ -356,7 +360,11 @@
           :extensions="[jinjaExtension]"
           :editable="!props.readOnly"
           :upload-args="{ private: false }"
-          @change="(html: string) => { action.message = html; }"
+          @change="
+            (html: string) => {
+              action.message = html;
+            }
+          "
         >
           <template v-if="!props.readOnly" #bottom>
             <TextEditorFixedMenu
@@ -398,7 +406,11 @@
           :extensions="[jinjaExtension]"
           :editable="!props.readOnly"
           :upload-args="{ private: false }"
-          @change="(html: string) => { action.message = html; }"
+          @change="
+            (html: string) => {
+              action.message = html;
+            }
+          "
         >
           <template v-if="!props.readOnly" #bottom>
             <TextEditorFixedMenu
@@ -507,7 +519,7 @@ const customerFilterableFields = createResource({
       .filter(
         (field) =>
           !field.fieldname.startsWith("_") &&
-          !SYSTEM_FIELDS.has(field.fieldname)
+          !SYSTEM_FIELDS.has(field.fieldname),
       )
       .map((field) => ({
         label: field.label,
@@ -601,7 +613,7 @@ const assigneeOptions = computed(() => [
   { label: __("(Current User)"), value: "(current_user)" },
   { label: __("(Requester)"), value: "(requester)" },
   ...((agentData.value as UserData[]) || []).map((agent: UserData) =>
-    personOption(agent.full_name, agent.email)
+    personOption(agent.full_name, agent.email),
   ),
 ]);
 
@@ -612,10 +624,10 @@ function makeFieldMap(data: FieldData[] | null): Map<string, FieldData> {
 }
 
 const fieldDataMap = computed(() =>
-  makeFieldMap(filterableFields.data as FieldData[])
+  makeFieldMap(filterableFields.data as FieldData[]),
 );
 const customerFieldDataMap = computed(() =>
-  makeFieldMap(customerFilterableFields.data as FieldData[])
+  makeFieldMap(customerFilterableFields.data as FieldData[]),
 );
 
 function fieldOptionsForCategory(category: string) {
@@ -647,7 +659,7 @@ const ticketFieldOptions = computed(() => {
   const fields = ((filterableFields.data as FieldData[]) || []).filter(
     (field: FieldData) =>
       !SYSTEM_FIELDS.has(field.fieldname) &&
-      !hdxPerms.protected_fields.rule.includes(field.fieldname)
+      !hdxPerms.protected_fields.rule.includes(field.fieldname),
   );
   return [
     { label: __("— Select Field —"), value: "" },
@@ -665,7 +677,7 @@ const ticketFieldOptions = computed(() => {
 
 function getFieldType(
   map: Map<string, FieldData>,
-  fieldname: string
+  fieldname: string,
 ): "select" | "text" | "link" | "date" | "datetime" {
   const field = map.get(fieldname);
   if (!field) return "text";
@@ -679,7 +691,7 @@ function getFieldType(
 
 function getFieldLinkDoctype(
   map: Map<string, FieldData>,
-  fieldname: string
+  fieldname: string,
 ): string {
   return map.get(fieldname)?.options || "";
 }
@@ -689,8 +701,8 @@ function getFieldSelectOptions(map: Map<string, FieldData>, fieldname: string) {
   if (!field) return [];
   if (field.fieldtype === "Check")
     return [
-      { label: "Yes", value: "1" },
-      { label: "No", value: "0" },
+      { label: __("Yes"), value: "1" },
+      { label: __("No"), value: "0" },
     ];
   return (field.options || "")
     .split("\n")
@@ -715,7 +727,7 @@ function addAction() {
 function removeAction(idx: number) {
   emit(
     "update:actions",
-    props.actions.filter((_, index) => index !== idx)
+    props.actions.filter((_, index) => index !== idx),
   );
 }
 
@@ -723,8 +735,8 @@ function resetActionToTypeSelector(idx: number) {
   emit(
     "update:actions",
     props.actions.map((action, index) =>
-      index === idx ? blankAction() : action
-    )
+      index === idx ? blankAction() : action,
+    ),
   );
 }
 

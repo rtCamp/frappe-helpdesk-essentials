@@ -4,7 +4,7 @@ import { Extension, type Editor } from "@tiptap/core";
 import { reactive } from "vue";
 import type { JinjaVar } from "@/composables/useJinjaVariables";
 
-export interface JinjaSuggestionState {
+interface JinjaSuggestionState {
   active: boolean;
   items: JinjaVar[];
   selectedIndex: number;

@@ -1,5 +1,4 @@
 <!-- New file (no stock equivalent): macro form body shared by the create dialog and the edit page. -->
-<!-- eslint-disable vue/no-mutating-props -- macroData is the parent's reactive ref and is edited in place -->
 <template>
   <div
     v-if="readonly"
@@ -271,7 +270,9 @@
                       size="sm"
                       :placeholder="__('Select field')"
                       :disabled="readonly"
-                      @change="(val: any) => $emit('action-field-change', action, val)"
+                      @change="
+                        (val: any) => $emit('action-field-change', action, val)
+                      "
                     />
                   </div>
                   <div
@@ -293,7 +294,10 @@
                       size="sm"
                       :placeholder="__('Select assignee')"
                       :disabled="readonly"
-                      @change="(opt: {value: string} | null) => (action.value = opt?.value || '')"
+                      @change="
+                        (opt: { value: string } | null) =>
+                          (action.value = opt?.value || '')
+                      "
                     />
                     <Link
                       v-else-if="isFollowerAction(action.field)"
@@ -326,7 +330,10 @@
                       size="sm"
                       :placeholder="__('Value')"
                       :disabled="readonly"
-                      @change="(val: any) => (action.value = normalizeCheckValue(val?.value))"
+                      @change="
+                        (val: any) =>
+                          (action.value = normalizeCheckValue(val?.value))
+                      "
                     />
                     <Link
                       v-else-if="
@@ -524,10 +531,10 @@ defineEmits<{
   "action-field-change": [action: MacroAction, value: FieldOption | null];
   "response-change": [val: string];
   "add-attachment": [
-    file: { name: string; file_name: string; file_url: string }
+    file: { name: string; file_name: string; file_url: string },
   ];
   "remove-attachment": [
-    file: { name: string; file_name: string; file_url: string }
+    file: { name: string; file_name: string; file_url: string },
   ];
 }>();
 
@@ -547,7 +554,7 @@ watch(
   () => props.errors.actions,
   (message) => {
     if (message) actionsOpen.value = true;
-  }
+  },
 );
 
 defineExpose({ scrollToLastAction });
@@ -566,7 +573,7 @@ const scopeDropdownOptions = computed(() => {
     (option) =>
       // The stored scope stays selectable even if the user may no longer pick it.
       option.value === props.macroData.available_for ||
-      canOfferMacroScope(option.value, roles)
+      canOfferMacroScope(option.value, roles),
   );
 });
 

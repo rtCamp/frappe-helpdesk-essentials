@@ -107,7 +107,14 @@ import { isCustomerPortal, shortDuration } from "@/utils";
 import BulkMacroConfirmModal from "@/components/BulkMacroConfirmModal.vue";
 import MacroSelectorModal from "@/components/MacroSelectorModal.vue";
 import type { MacroListItem } from "@/hdx-types";
-import { Badge, createResource, dayjsLocal, toast, Tooltip, usePageMeta } from "frappe-ui";
+import {
+  Badge,
+  createResource,
+  dayjsLocal,
+  toast,
+  Tooltip,
+  usePageMeta,
+} from "frappe-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -127,11 +134,11 @@ const {
 
 const activeView = computed(() => findView(route.query.view as string).value);
 const hasActiveFilters = computed(
-  () => Object.keys(listViewRef.value?.list?.params?.filters || {}).length > 0
+  () => Object.keys(listViewRef.value?.list?.params?.filters || {}).length > 0,
 );
 
 const { $socket } = globalStore();
-const { isManager, userId } = useAuthStore();
+const { userId } = useAuthStore();
 
 const listViewRef = ref(null);
 const showExportModal = ref(false);
@@ -154,12 +161,25 @@ const showBulkMacroConfirm = ref(false);
 const applyingBulkMacro = ref(false);
 
 // Collects per-chunk completion events, keyed by the client-generated bulk_id, into one toast.
-type BulkMacroProgress = { chunkCount: number | null; chunksReceived: number; success: number; failed: number };
+type BulkMacroProgress = {
+  chunkCount: number | null;
+  chunksReceived: number;
+  success: number;
+  failed: number;
+};
 const bulkMacroProgress = reactive<Record<string, BulkMacroProgress>>({});
 
-const finalizeBulkMacroProgress = (bulkId: string, progress: BulkMacroProgress) => {
+const finalizeBulkMacroProgress = (
+  bulkId: string,
+  progress: BulkMacroProgress,
+) => {
   if (progress.failed) {
-    toast.warning(__("Macro applied to {0} ticket(s), {1} failed", [progress.success, progress.failed]));
+    toast.warning(
+      __("Macro applied to {0} ticket(s), {1} failed", [
+        progress.success,
+        progress.failed,
+      ]),
+    );
   } else {
     toast.success(__("Macro applied to {0} ticket(s)", [progress.success]));
   }
@@ -169,19 +189,31 @@ const finalizeBulkMacroProgress = (bulkId: string, progress: BulkMacroProgress) 
 
 const applyMacroBulkResource = createResource({
   url: "frappe_helpdesk_extended.rules.macros.apply_macro_bulk",
-  onSuccess(result: { enqueued: boolean; bulk_id: string; total_count: number; chunk_count: number }) {
+  onSuccess(result: {
+    enqueued: boolean;
+    bulk_id: string;
+    total_count: number;
+    chunk_count: number;
+  }) {
     if (result?.enqueued && result?.bulk_id) {
       const progress = bulkMacroProgress[result.bulk_id];
       if (progress) {
         progress.chunkCount = result.chunk_count;
-        if (progress.chunksReceived >= progress.chunkCount) finalizeBulkMacroProgress(result.bulk_id, progress);
+        if (progress.chunksReceived >= progress.chunkCount)
+          finalizeBulkMacroProgress(result.bulk_id, progress);
       }
-      toast.success(__("Applying macro to {0} ticket(s)", [result.total_count]));
+      toast.success(
+        __("Applying macro to {0} ticket(s)", [result.total_count]),
+      );
     }
   },
 });
 
-const onBulkMacroChunkComplete = (data: { bulk_id: string; success_count: number; failed_count: number }) => {
+const onBulkMacroChunkComplete = (data: {
+  bulk_id: string;
+  success_count: number;
+  failed_count: number;
+}) => {
   const progress = bulkMacroProgress[data.bulk_id];
   if (!progress) return;
 
@@ -189,7 +221,10 @@ const onBulkMacroChunkComplete = (data: { bulk_id: string; success_count: number
   progress.success += data.success_count;
   progress.failed += data.failed_count;
 
-  if (progress.chunkCount !== null && progress.chunksReceived >= progress.chunkCount) {
+  if (
+    progress.chunkCount !== null &&
+    progress.chunksReceived >= progress.chunkCount
+  ) {
     finalizeBulkMacroProgress(data.bulk_id, progress);
   }
 };
@@ -223,13 +258,20 @@ async function applyBulkMacro() {
   }
 
   const bulkId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  bulkMacroProgress[bulkId] = { chunkCount: null, chunksReceived: 0, success: 0, failed: 0 };
+  bulkMacroProgress[bulkId] = {
+    chunkCount: null,
+    chunksReceived: 0,
+    success: 0,
+    failed: 0,
+  };
   applyingBulkMacro.value = true;
 
   try {
     await applyMacroBulkResource.submit({
       macro_name: selectedBulkMacro.value.name,
-      ticket_ids: Array.from(pendingBulkSelections.value).map((ticketId) => String(ticketId)),
+      ticket_ids: Array.from(pendingBulkSelections.value).map((ticketId) =>
+        String(ticketId),
+      ),
       bulk_id: bulkId,
     });
   } catch {
@@ -248,11 +290,14 @@ async function applyBulkMacro() {
 // Chunks run in background jobs and report back over the socket. If that
 // event is late or lost, reload anyway so the list reflects the new values.
 const BULK_MACRO_FALLBACK_RELOAD_MS = [3000, 10000, 30000];
+const bulkMacroFallbackTimers = new Set<ReturnType<typeof setTimeout>>();
 function scheduleBulkMacroFallbackReload(bulkId: string) {
   for (const delay of BULK_MACRO_FALLBACK_RELOAD_MS) {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      bulkMacroFallbackTimers.delete(timer);
       if (bulkMacroProgress[bulkId]) listViewRef.value?.reload();
     }, delay);
+    bulkMacroFallbackTimers.add(timer);
   }
 }
 
@@ -314,7 +359,7 @@ const options = computed(() => ({
           {
             class: ["truncate flex-1", !isSeen && "font-semibold"],
           },
-          item
+          item,
         );
       },
     },
@@ -330,7 +375,7 @@ const options = computed(() => ({
           [
             h(IndicatorIcon, { class: status?.["parsed_color"] }),
             h("span", { class: "truncate flex-1 text-base" }, label),
-          ]
+          ],
         );
       },
     },
@@ -366,13 +411,13 @@ const options = computed(() => ({
     description:
       activeView.value?.public || activeView.value?.pinned
         ? __(
-            "No tickets found for this view. Try adjusting your filters or creating a new view."
+            "No tickets found for this view. Try adjusting your filters or creating a new view.",
           )
         : hasActiveFilters.value
-        ? __(
-            "No tickets found for the applied filters. Try adjusting or clearing your filters."
-          )
-        : undefined,
+          ? __(
+              "No tickets found for the applied filters. Try adjusting or clearing your filters.",
+            )
+          : undefined,
   },
   rowRoute: {
     name: isCustomerPortal.value ? "TicketCustomer" : "TicketAgent",
@@ -400,7 +445,7 @@ function handleResponseByField(row: any, item: string) {
       label: shortDuration(item),
       variant: "subtle",
       theme: "orange",
-    })
+    }),
   );
 }
 
@@ -440,13 +485,13 @@ function handleResolutionByField(row: any, item: string) {
       label: shortDuration(item),
       variant: "subtle",
       theme: "violet",
-    })
+    }),
   );
 }
 
 async function exportRows(
   export_type: "CSV" | "Excel" = "Excel",
-  export_all: boolean = false
+  export_all: boolean = false,
 ) {
   const list = listViewRef.value?.list;
   if (!list) return;
@@ -462,7 +507,7 @@ async function exportRows(
     return entry;
   };
   const conditions = normalizeFilters(list.params.filters).map(
-    ([field, operator, value]) => [field, operator, resolveAtMe(value)]
+    ([field, operator, value]) => [field, operator, resolveAtMe(value)],
   );
   let pageLength: number;
 
@@ -475,7 +520,7 @@ async function exportRows(
   const filters = JSON.stringify(conditions);
 
   window.location.href = `/api/method/frappe.desk.reportview.export_query?file_format_type=${export_type}&title=HD Ticket&doctype=HD Ticket&fields=${fields}&filters=${encodeURIComponent(
-    filters
+    filters,
   )}&order_by=${order_by}&page_length=${pageLength}&start=0&view=Report&with_comment_count=1`;
   reset();
   showExportModal.value = false;
@@ -542,7 +587,7 @@ const dropdownOptions = computed(() => {
   ];
 
   const uniquePublicViews = Array.from(
-    new Map(allPublicViews.map((v) => [v.name, v])).values()
+    new Map(allPublicViews.map((v) => [v.name, v])).values(),
   );
 
   items.push({
@@ -608,6 +653,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  bulkMacroFallbackTimers.forEach(clearTimeout);
+  bulkMacroFallbackTimers.clear();
   if (!isCustomerPortal.value) {
     $socket.off("helpdesk:new-ticket");
     $socket.off("hdx:bulk_macro_chunk_complete", onBulkMacroChunkComplete);

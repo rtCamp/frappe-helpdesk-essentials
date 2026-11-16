@@ -3,12 +3,14 @@
   <div class="flex flex-col">
     <LayoutHeader>
       <template #left-header>
-        <div class="text-lg font-medium text-ink-gray-9">Automations</div>
+        <div class="text-lg font-medium text-ink-gray-9">
+          {{ __("Automations") }}
+        </div>
       </template>
       <template #right-header>
         <Button
           v-if="canCreate"
-          label="Create"
+          :label="__('Create')"
           theme="gray"
           variant="solid"
           @click="isDialogVisible = !isDialogVisible"
@@ -54,10 +56,10 @@ const isDialogVisible = ref(false);
 const listViewRef = ref(null);
 const { perms } = useHdxPermissions();
 const canCreate = computed(
-  () => perms.can_create?.includes("HDX Automation") ?? false
+  () => perms.can_create?.includes("HDX Automation") ?? false,
 );
 const canDelete = computed(
-  () => perms.can_delete?.includes("HDX Automation") ?? false
+  () => perms.can_delete?.includes("HDX Automation") ?? false,
 );
 
 function handleAutomation() {
@@ -83,7 +85,7 @@ function handleDeleteAutomations() {
         listSelections.value?.clear();
         toast.success(__("Automations deleted"));
       },
-    }
+    },
   );
 }
 

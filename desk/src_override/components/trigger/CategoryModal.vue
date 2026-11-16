@@ -10,14 +10,16 @@
           ref="titleRef"
           v-model="newTitle"
           class="text-base rounded py-1.5 px-2 border border-[--surface-gray-2] bg-surface-gray-2 placeholder-ink-gray-4 hover:border-outline-elevation-2 hover:bg-surface-gray-3 focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-sm focus:ring-0 focus-visible:ring-2 focus-visible:ring-outline-gray-3 text-ink-gray-8 transition-colors w-full block"
-          placeholder="Support Issues"
+          :placeholder="__('Support Issues')"
           :rows="1"
           maxlength="50"
           autofocus
-          @input="(event: Event) => {
-            const target = event.target as HTMLTextAreaElement;
-            target.style.height = `${target.scrollHeight}px`;
-          }"
+          @input="
+            (event: Event) => {
+              const target = event.target as HTMLTextAreaElement;
+              target.style.height = `${target.scrollHeight}px`;
+            }
+          "
         />
       </div>
     </template>
@@ -49,7 +51,7 @@ const showDialog = defineModel<boolean>();
 const newTitle = defineModel<string>("title");
 
 const dialogTitle = computed(() =>
-  props.edit ? "Edit Category" : "Create Category"
+  props.edit ? "Edit Category" : "Create Category",
 );
 
 const titleRef = ref(null);
@@ -58,7 +60,7 @@ watch(
   (textarea) => {
     if (!textarea) return;
     titleRef.value.style.height = textarea.scrollHeight + "px";
-  }
+  },
 );
 
 const createCategory = createResource({
@@ -69,7 +71,7 @@ const createCategory = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to create category")
+      err?.messages?.[0] || err?.message || __("Failed to create category"),
     );
   },
 });
@@ -82,7 +84,7 @@ const updateCategory = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to update category")
+      err?.messages?.[0] || err?.message || __("Failed to update category"),
     );
   },
 });
@@ -114,7 +116,7 @@ const actionButton = computed(() => {
   if (props.edit) {
     return [
       {
-        label: "Save",
+        label: __("Save"),
         variant: "solid",
         loading: updateCategory.loading,
         onClick: handleUpdate,
@@ -123,7 +125,7 @@ const actionButton = computed(() => {
   }
   return [
     {
-      label: "Create",
+      label: __("Create"),
       variant: "solid",
       loading: createCategory.loading,
       onClick: handleCreate,

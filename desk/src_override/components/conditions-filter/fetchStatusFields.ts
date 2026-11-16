@@ -1,6 +1,7 @@
 // New file (no stock equivalent): virtual "Hours since <status>" condition
 // fields, one per HD Ticket Status.
 
+import { __ } from "@/translation";
 import { createResource } from "frappe-ui";
 
 const statusTimeFieldsResource = createResource({
@@ -14,7 +15,7 @@ const statusTimeFieldsResource = createResource({
     return statuses.map((status: { name: string }) => {
       const slug = status.name.replace(/[^a-zA-Z0-9_]/g, "_");
       return {
-        label: `Hours since ${status.name}`,
+        label: __("Hours since {0}", [status.name]),
         value: `_hours_since_status_${slug}`,
         fieldname: `_hours_since_status_${slug}`,
         fieldtype: "TimeComparison",

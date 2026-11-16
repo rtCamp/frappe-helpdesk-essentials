@@ -85,7 +85,12 @@ import {
 } from "frappe-ui";
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useTicketTriage } from "@/composables/useTicketTriage";
-import { HDXTicketTriageSymbol, HDXTriageReloadSymbol, HDXTriageRetriageSymbol } from "@/hdx-types";
+import {
+  HDXTicketTriageSymbol,
+  HDXTriageAwaitingSymbol,
+  HDXTriageReloadSymbol,
+  HDXTriageRetriageSymbol,
+} from "@/hdx-types";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { useRoute } from "vue-router";
 import { showCommentBox, showEmailBox } from "./modalStates";
@@ -118,33 +123,33 @@ provide(TicketSymbol, ticket);
 // Triage is fetched only while AI triage is enabled.
 const { perms: hdxPerms, init: initHdx } = useHdxPermissions();
 initHdx();
-const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(() =>
-  hdxPerms.ai_enabled ? props.ticketId : ""
+const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(
+  () => (hdxPerms.ai_enabled ? props.ticketId : ""),
 );
 provide(HDXTicketTriageSymbol, triage);
 provide(HDXTriageReloadSymbol, reloadTriage);
 provide(HDXTriageRetriageSymbol, retriage);
-provide("isTicketAwaitingTriage", isAwaitingTriage);
+provide(HDXTriageAwaitingSymbol, isAwaitingTriage);
 
 provide(
   AssigneeSymbol,
-  computed(() => ticketComposable.value.assignees)
+  computed(() => ticketComposable.value.assignees),
 );
 provide(
   TicketContactSymbol,
-  computed(() => ticketComposable.value.contact)
+  computed(() => ticketComposable.value.contact),
 );
 provide(
   CustomizationSymbol,
-  computed(() => customizations)
+  computed(() => customizations),
 );
 provide(
   RecentSimilarTicketsSymbol,
-  computed(() => ticketComposable.value.recentSimilarTickets)
+  computed(() => ticketComposable.value.recentSimilarTickets),
 );
 provide(
   ActivitiesSymbol,
-  computed(() => ticketComposable.value.activities)
+  computed(() => ticketComposable.value.activities),
 );
 provide("makeCall", () => {
   if (
@@ -167,7 +172,7 @@ provide("onCallEnded", () => reloadTicket(props.ticketId));
 
 const viewerComposable = computed(() => useActiveViewers(ticket.value.name));
 const viewers = computed(
-  () => viewerComposable.value.currentViewers[props.ticketId] || []
+  () => viewerComposable.value.currentViewers[props.ticketId] || [],
 );
 const { startViewing, stopViewing } = viewerComposable.value;
 
@@ -184,14 +189,14 @@ watch(
     // refresh it in the background in case it changed while we were elsewhere.
     if (oldTicketId) revalidateTicket(newTicketId as string);
   },
-  { immediate: true }
+  { immediate: true },
 );
 
 // Feeds the command palette's "Recent" list, which is what an empty Cmd+K shows.
 watch(
   () => ticket.value?.doc?.subject,
   (subject) => subject && recordTicketVisit(props.ticketId, subject),
-  { immediate: true }
+  { immediate: true },
 );
 
 type TicketUpdateData = {

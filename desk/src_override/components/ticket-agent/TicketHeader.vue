@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketHeader.vue: adds Re Triage and the awaiting-triage banner (AI triage). -->
+<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketHeader.vue: adds Re-triage and the awaiting-triage banner (AI triage). -->
 <template>
   <LayoutHeader>
     <template #left-header>
@@ -124,7 +124,6 @@ import {
   onMounted,
   PropType,
   ref,
-  type Ref,
   useTemplateRef,
   watchEffect,
 } from "vue";
@@ -132,7 +131,7 @@ import { useRoute, useRouter } from "vue-router";
 import LucideMerge from "~icons/lucide/merge";
 import LucideBrain from "~icons/lucide/brain";
 import LucideLoaderCircle from "~icons/lucide/loader-circle";
-import { HDXTriageRetriageSymbol } from "@/hdx-types";
+import { HDXTriageAwaitingSymbol, HDXTriageRetriageSymbol } from "@/hdx-types";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { IndicatorIcon } from "../icons";
 import TicketSubjectModal from "./TicketSubjectModal.vue";
@@ -172,7 +171,7 @@ const statusDropdown = computed(() => {
           onSuccess() {
             activities.value.reload();
           },
-        }
+        },
       );
     },
     icon: () =>
@@ -214,7 +213,7 @@ function handleDeleteTicket() {
   $dialog({
     title: __(`Delete ticket #${ticket?.value?.name}`),
     message: __(
-      "Are you sure you want to delete this ticket? This is an irreversible action and cannot be undone."
+      "Are you sure you want to delete this ticket? This is an irreversible action and cannot be undone.",
     ),
     actions: [
       {
@@ -259,9 +258,9 @@ const showMergeOption = computed(() => {
   );
 });
 const retriage = inject(HDXTriageRetriageSymbol, null);
-const isTicketAwaitingTriage = inject<Ref<boolean>>(
-  "isTicketAwaitingTriage",
-  computed(() => false)
+const isTicketAwaitingTriage = inject(
+  HDXTriageAwaitingSymbol,
+  computed(() => false),
 );
 const { perms: hdxPerms } = useHdxPermissions();
 
@@ -286,7 +285,7 @@ const defaultActions = computed(() => {
     !isTicketAwaitingTriage.value
   ) {
     items.push({
-      label: __("Re Triage"),
+      label: __("Re-triage"),
       icon: LucideBrain,
       onClick: () => retriage(),
     });
@@ -336,7 +335,7 @@ const groupedWithLabelActions = computed(() => {
     .filter((action) => action.buttonLabel && action.group)
     .forEach((action) => {
       let groupIndex = _actions.findIndex(
-        (a) => a.label === action.buttonLabel
+        (a) => a.label === action.buttonLabel,
       );
       if (groupIndex > -1) {
         _actions[groupIndex].action.push(action);
@@ -354,7 +353,7 @@ const groupedActions = computed(() => {
   let _actions = [];
   _actions = _actions.concat(defaultActions.value);
   _actions = _actions.concat(
-    actions.value.filter((action) => action.group && !__(action.buttonLabel))
+    actions.value.filter((action) => action.group && !__(action.buttonLabel)),
   );
   _actions = _actions.concat(deleteAction.value);
   return _actions;
@@ -375,7 +374,7 @@ watchEffect(async () => {
   if (customizations.value?.data) {
     await setupCustomizations(
       customizations.value.data,
-      customizationCtx.value
+      customizationCtx.value,
     );
 
     actions.value = [...(customizations.value?.data?._customActions || [])];

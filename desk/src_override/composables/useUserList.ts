@@ -1,6 +1,6 @@
 // New file (no stock equivalent): user search for pickers.
 import { createResource } from "frappe-ui";
-import { computed, ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 
 interface UserOption {
   name: string;
@@ -19,6 +19,9 @@ interface SearchLinkResult {
 export function useUserSearch() {
   const searchQuery = ref("");
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  onScopeDispose(() => {
+    if (searchTimer) clearTimeout(searchTimer);
+  });
 
   const searchResource = createResource({
     url: "frappe.desk.search.search_link",

@@ -1,10 +1,6 @@
 <!-- New file (no stock equivalent): Info sidebar (owner, created, modified) on the trigger, automation and macro pages. -->
 <template>
-  <div
-    v-if="!isMobileView"
-    class="w-64 border-l overflow-y-auto shrink-0"
-    :class="className"
-  >
+  <div v-if="!isMobileView" class="w-64 border-l overflow-y-auto shrink-0">
     <div class="px-5 py-2.5 flex flex-col gap-3">
       <span class="text-base font-medium text-ink-gray-8 tracking-wide">
         {{ __("Info") }}
@@ -26,12 +22,6 @@
             formatDate(modified)
           }}</span>
         </div>
-        <div v-if="lastLogin" class="flex flex-col gap-0.5">
-          <span class="text-xs text-ink-gray-5">{{ __("Last login") }}</span>
-          <span class="text-sm text-ink-gray-8 font-medium">{{
-            formatDate(lastLogin)
-          }}</span>
-        </div>
       </div>
     </div>
   </div>
@@ -42,14 +32,9 @@ import { __ } from "@/translation";
 import { useScreenSize } from "@/composables/screen";
 
 defineProps<{
-  doctype: string;
-  docName: string;
   owner: string;
   creation: string;
   modified: string;
-  lastLogin?: string | null;
-  className?: string;
-  readOnly?: boolean;
 }>();
 
 const { isMobileView } = useScreenSize();

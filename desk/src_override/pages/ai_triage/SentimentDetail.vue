@@ -133,12 +133,9 @@
       </div>
 
       <DocSidebar
-        doctype="HDX Triage Sentiment"
-        :doc-name="sentiment.data.name"
         :owner="sentiment.data.owner"
         :creation="sentiment.data.creation"
         :modified="sentiment.data.modified"
-        :read-only="!canWrite"
       />
     </div>
 

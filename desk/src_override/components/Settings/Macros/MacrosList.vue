@@ -9,7 +9,6 @@
       </template>
       <template #right-header>
         <Button
-          v-if="canCreate"
           :label="__('Create')"
           theme="gray"
           variant="solid"
@@ -24,7 +23,7 @@
     <ListViewBuilder
       ref="listViewRef"
       :options="options"
-      @empty-state-action="canCreate && (showNewMacroModal = true)"
+      @empty-state-action="showNewMacroModal = true"
     />
     <NewMacroModal
       v-model="showNewMacroModal"
@@ -50,7 +49,7 @@ import { computed, h, onUnmounted, ref, type Component } from "vue";
 import { useRouter } from "vue-router";
 import { setNavigationContext } from "@/composables/useGenericNavigation";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
-import { canCreateAnyMacro, canDeleteAnyMacro } from "./macroPermissions";
+import { canDeleteAnyMacro } from "./macroPermissions";
 
 const { $dialog } = globalStore();
 const router = useRouter();
@@ -58,7 +57,6 @@ const { perms } = useHdxPermissions();
 const listViewRef = ref<InstanceType<typeof ListViewBuilder> | null>(null);
 const showNewMacroModal = ref(false);
 
-const canCreate = computed(() => canCreateAnyMacro(perms.roles || []));
 const canDelete = computed(() => canDeleteAnyMacro(perms.roles || []));
 
 const removeNavGuard = router.beforeEach((to, from) => {
@@ -101,7 +99,7 @@ function handleBulkDelete(selections: Set<string>) {
           }
           if (failed.length > 0) {
             toast.error(
-              __("{0} macro(s) could not be deleted", [failed.length])
+              __("{0} macro(s) could not be deleted", [failed.length]),
             );
           }
         },
@@ -161,7 +159,7 @@ const options = computed(() => {
           return h(
             "div",
             { class: "w-full min-h-5 truncate text-ink-gray-6" },
-            String(item || "")
+            String(item || ""),
           );
         },
       },

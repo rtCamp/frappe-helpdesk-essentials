@@ -20,7 +20,11 @@
         v-if="isViewUpdated && canSaveView"
         @click="handleViewUpdate"
       />
-      <Reload v-if="!options.hideReload" @click="handleReload" :loading="list.loading" />
+      <Reload
+        v-if="!options.hideReload"
+        @click="handleReload"
+        :loading="list.loading"
+      />
       <Filter />
       <SortBy :hide-label="isMobileView" />
       <ColumnSettings
@@ -31,7 +35,11 @@
     <div v-else class="flex justify-between items-center w-full">
       <Filter />
       <div class="flex items-center gap-2">
-        <Reload v-if="!options.hideReload" @click="handleReload" :loading="list.loading" />
+        <Reload
+          v-if="!options.hideReload"
+          @click="handleReload"
+          :loading="list.loading"
+        />
         <SortBy :hide-label="isMobileView" />
       </div>
     </div>
@@ -170,7 +178,6 @@ import {
   ListSelectBanner,
   ListView,
   LoadingIndicator,
-  dayjs,
   toast,
 } from "frappe-ui";
 import {
@@ -196,7 +203,7 @@ interface P {
     defaultFilters?: Record<string, any>;
     columnConfig?: Record<string, any>;
     emptyState?: {
-      // type of a h componnt
+      // type of a h component
       icon?: string | VNode;
       title: string;
       description?: string;
@@ -228,7 +235,6 @@ const { isManager } = useAuthStore();
 const { $dialog, $socket } = globalStore();
 const { getStatus } = useTicketStatusStore();
 
-const listSelections = ref(new Set());
 const defaultOptions = reactive({
   doctype: "",
   hideViewControls: false,
@@ -365,7 +371,7 @@ const defaultEmptyState = {
 
 const pageLengthCount = useStorage(
   `list_page_length_count+${props.options.doctype}`,
-  options.value.default_page_length
+  options.value.default_page_length,
 );
 
 const defaultParams = reactive({
@@ -414,7 +420,7 @@ const exposeFunctions = {
 function selectBannerOptions(
   selections: Set<string>,
   unselectAll = () => {},
-  inline = false
+  inline = false,
 ) {
   exposeFunctions["unselectAll"] = unselectAll;
 
@@ -430,8 +436,8 @@ function selectBannerOptions(
     .filter(
       (action) =>
         !userActions.some(
-          (defaultAction) => defaultAction.label === action.label
-        )
+          (defaultAction) => defaultAction.label === action.label,
+        ),
     )
     .map((action) => ({
       ...action,
@@ -440,7 +446,7 @@ function selectBannerOptions(
 
   return [...userActions, ...defaultActions].filter(
     (action) =>
-      Boolean(action.inline) === inline && (action.condition?.() ?? true)
+      Boolean(action.inline) === inline && (action.condition?.() ?? true),
   );
 }
 
@@ -463,7 +469,7 @@ function getGroupedByRows(listRows, groupByField) {
       filteredRows = listRows.filter((row) => !row[groupByField.name]);
     } else {
       filteredRows = listRows.filter(
-        (row) => row[groupByField.name] == option.value
+        (row) => row[groupByField.name] == option.value,
       );
     }
 
@@ -612,7 +618,7 @@ function handleFieldClick(e: MouseEvent, column, row, item) {
 
 function applyColumnFilter(key: string, operator: string, value: any) {
   const conditions = normalizeFilters(defaultParams.filters).filter(
-    (condition) => condition[0] !== key
+    (condition) => condition[0] !== key,
   );
   conditions.push([key, operator, value]);
   applyFilters(conditions);
@@ -637,7 +643,7 @@ const listViewData = reactive({
 provide("listViewData", listViewData);
 provide(
   "rowLabel",
-  computed(() => options.value.rowLabel || "Article")
+  computed(() => options.value.rowLabel || "Article"),
 );
 
 provide("listViewActions", {
@@ -735,7 +741,7 @@ function handleViewUpdate() {
     $dialog({
       title: __("Confirm Changes"),
       message: __(
-        "This view is shared. Changes made will be visible to everyone who uses it."
+        "This view is shared. Changes made will be visible to everyone who uses it.",
       ),
       actions: [
         {
@@ -863,12 +869,12 @@ watch(
     if (view !== previousView && !switchToView(view)) return;
     applyUrlFilters();
     list.submit({ ...defaultParams });
-  }
+  },
 );
 
 const listScrollPosition = useStorage(
   `list_position+${props.options.doctype}`,
-  0
+  0,
 );
 function handleListScroll(e) {
   listScrollPosition.value = e.target.scrollTop;

@@ -313,12 +313,9 @@
       </div>
 
       <DocSidebar
-        doctype="HDX Trigger"
-        :doc-name="trigger.data.name"
         :owner="trigger.data.owner"
         :creation="trigger.data.creation"
         :modified="trigger.data.modified"
-        :read-only="!canWrite"
       />
     </div>
   </div>

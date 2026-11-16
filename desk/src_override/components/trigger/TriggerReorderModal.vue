@@ -21,7 +21,7 @@
         <p class="text-xs text-ink-gray-4 mb-1">
           {{
             __(
-              "Drag categories and triggers to set the execution order. Triggers run top to bottom. Uncategorised triggers can be dragged into a category."
+              "Drag categories and triggers to set the execution order. Triggers run top to bottom. Uncategorized triggers can be dragged into a category.",
             )
           }}
         </p>
@@ -56,7 +56,7 @@
                 >
               </div>
 
-              <!-- Uncategorised triggers can leave their group but nothing can be dropped into it. -->
+              <!-- Uncategorized triggers can leave their group but nothing can be dropped into it. -->
               <draggable
                 v-model="cat.triggers"
                 item-key="name"
@@ -207,7 +207,7 @@ async function handleSave() {
   } catch (err: unknown) {
     const error = err as { messages?: string[]; message?: string };
     toast.error(
-      error?.messages?.[0] || error?.message || __("Failed to save order")
+      error?.messages?.[0] || error?.message || __("Failed to save order"),
     );
   } finally {
     saving.value = false;

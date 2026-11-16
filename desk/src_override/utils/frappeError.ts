@@ -1,9 +1,11 @@
 // New file (no stock equivalent): readable message from a frappe-ui error.
 // frappe-ui puts the server's msgprint messages on `messages`; a raw response
 // carries them JSON-encoded in `_server_messages`. Returns the first one.
+import { __ } from "@/translation";
+
 export function parseFrappeErrorMsg(
   error: unknown,
-  defaultMessage: string = "Something went wrong. Please try again later."
+  defaultMessage: string = __("Something went wrong. Please try again later.")
 ): string {
   if (typeof error === "object" && error !== null) {
     if ("messages" in error) {

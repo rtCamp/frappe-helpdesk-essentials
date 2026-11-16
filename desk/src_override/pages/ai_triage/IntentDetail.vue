@@ -109,12 +109,9 @@
 
       <DocSidebar
         v-if="docWithMeta.data && docMeta?.creation"
-        doctype="HDX Triage Intent"
-        :doc-name="currentIntentId"
         :owner="docMeta.owner || ''"
         :creation="docMeta.creation || ''"
         :modified="docMeta.modified || ''"
-        :read-only="!canWrite"
       />
     </div>
 

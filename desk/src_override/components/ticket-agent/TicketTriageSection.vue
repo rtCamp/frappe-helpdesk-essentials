@@ -7,12 +7,12 @@
     <template #header="{ opened, toggle }">
       <div class="flex gap-2.5 items-center py-[13px] justify-between">
         <div class="flex items-center gap-2">
-          <Tooltip text="Manage triage for this ticket">
+          <Tooltip :text="__('Manage triage for this ticket')">
             <span
               class="text-ink-gray-8 font-medium text-base cursor-pointer select-none"
               @click="toggle"
             >
-              Triage
+              {{ __("Triage") }}
             </span>
           </Tooltip>
           <Tooltip v-if="statusBadge" :text="statusBadge.tooltip">
@@ -47,11 +47,15 @@
 </template>
 
 <script setup lang="ts">
-import { HDXTicketTriageSymbol, HDXTriageReloadSymbol } from "@/hdx-types";
+import {
+  HDXTicketTriageSymbol,
+  HDXTriageAwaitingSymbol,
+  HDXTriageReloadSymbol,
+} from "@/hdx-types";
 import { parseField } from "@/composables/formCustomisation";
 import { getMeta } from "@/stores/meta";
 import { Badge, call, toast, Tooltip } from "frappe-ui";
-import { computed, inject, type Ref } from "vue";
+import { computed, inject } from "vue";
 import Section from "@/components/Section.vue";
 import TicketField from "../TicketField.vue";
 import { TicketSymbol } from "@/types";
@@ -62,14 +66,14 @@ import LucideChevronDown from "~icons/lucide/chevron-down";
 const triage = inject(HDXTicketTriageSymbol);
 const reloadTriage = inject(HDXTriageReloadSymbol, () => {});
 const ticket = inject(TicketSymbol);
-const isTicketAwaitingTriage = inject<Ref<boolean>>(
-  "isTicketAwaitingTriage",
-  computed(() => false)
+const isTicketAwaitingTriage = inject(
+  HDXTriageAwaitingSymbol,
+  computed(() => false),
 );
 
 // Locked while the ticket is closed or still waiting for its first triage.
 const disabled = computed(
-  () => ticket?.value?.doc?.status === "Closed" || isTicketAwaitingTriage.value
+  () => ticket?.value?.doc?.status === "Closed" || isTicketAwaitingTriage.value,
 );
 
 // A completed triage shows no badge.
@@ -128,7 +132,7 @@ const triageFields = computed(() => {
         fieldtype: parsed?.fieldtype,
         doctype: parsed?.options || "",
         options: parsed?.options || "",
-        placeholder: `Enter ${label}`,
+        placeholder: __("Enter {0}", [label]),
         readonly: false,
         disabled: disabled.value,
         url_method: TITLED_OPTIONS[field.fieldname] || "",

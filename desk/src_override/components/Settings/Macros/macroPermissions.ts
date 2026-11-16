@@ -14,11 +14,6 @@ export function canOfferMacroScope(scope: string, roles: string[]): boolean {
   return isMacroAdmin(roles) || scope === "Personal";
 }
 
-/** Every agent may create a Personal macro. */
-export function canCreateAnyMacro(_roles: string[]): boolean {
-  return true;
-}
-
 /** Bulk delete from the list is for managers only. */
 export function canDeleteAnyMacro(roles: string[]): boolean {
   return isMacroAdmin(roles);

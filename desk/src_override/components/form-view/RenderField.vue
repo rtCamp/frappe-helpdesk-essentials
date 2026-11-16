@@ -65,7 +65,12 @@
               field.fieldtype === 'Attach Image' ? 'image/*' : undefined
             "
             :upload-args="uploadArgs"
-            @success="(file: Record<string, string>) => { handleChange(file.file_url); toast.success(file.file_name + ' ' + __('uploaded')); }"
+            @success="
+              (file: Record<string, string>) => {
+                handleChange(file.file_url);
+                toast.success(file.file_name + ' ' + __('uploaded'));
+              }
+            "
             @failure="() => toast.error(__('File upload failed'))"
           >
             <template #default="{ openFileSelector, uploading }">
@@ -137,7 +142,6 @@
       <p v-if="charLimit !== null" class="text-xs text-ink-gray-4 text-right">
         {{ String(modelValue ?? "").length }} / {{ field.maxChars }}
       </p>
-      <!-- eslint-disable-next-line vue/no-v-html -- content is trusted Frappe field metadata -->
       <p
         v-if="computedDescription"
         class="text-xs text-ink-gray-4"
@@ -154,7 +158,9 @@
         :model-value="!!modelValue"
         :disabled="isReadOnly"
         :required="isRequired"
-        @update:model-value="(checked: boolean) => handleChange(checked ? 1 : 0)"
+        @update:model-value="
+          (checked: boolean) => handleChange(checked ? 1 : 0)
+        "
       >
         <template #label="{ required }">
           <span class="text-sm cursor-pointer">
@@ -163,7 +169,6 @@
           </span>
         </template>
       </Checkbox>
-      <!-- eslint-disable-next-line vue/no-v-html -- content is trusted Frappe field metadata -->
       <p
         v-if="computedDescription"
         class="text-xs text-ink-gray-4"
@@ -206,7 +211,7 @@ const props = withDefaults(
     readOnly: false,
     fieldConfig: () => ({}),
     dynamicLinkDoctype: "",
-  }
+  },
 );
 
 const emit = defineEmits<{
@@ -217,7 +222,7 @@ const isRequired = computed(
   () =>
     props.field.reqd === 1 ||
     props.field.reqd === "1" ||
-    !!props.fieldConfig?.[props.field.fieldname]?.reqd
+    !!props.fieldConfig?.[props.field.fieldname]?.reqd,
 );
 
 // fieldConfig.readOnly, when set, wins over the form and field flags.
@@ -237,7 +242,7 @@ const charLimit = computed(() =>
     props.field.fieldtype === "Small Text" ||
     props.field.fieldtype === "Long Text")
     ? props.field.maxChars
-    : null
+    : null,
 );
 
 const computedDescription = computed(() => {
@@ -245,7 +250,7 @@ const computedDescription = computed(() => {
     return props.field
       .dynamicDescription(
         props.modelValue as string | number | null,
-        props.formValues
+        props.formValues,
       )
       ?.replace(/\n/g, "<br>");
   }

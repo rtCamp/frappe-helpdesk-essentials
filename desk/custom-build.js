@@ -16,8 +16,7 @@ fs.removeSync(srcPath);
 fs.copySync(path.join(helpdeskDeskPath, "src"), srcPath);
 console.log("Copied Helpdesk desk/src");
 
-fs.ensureDirSync(overridePath);
-fs.copySync(overridePath, srcPath, { filter: (file) => path.basename(file) !== ".gitkeep" });
+fs.copySync(overridePath, srcPath);
 console.log("Applied desk/src_override");
 
 execSync("yarn install", { stdio: "inherit" });

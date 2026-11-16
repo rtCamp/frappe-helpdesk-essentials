@@ -5,14 +5,14 @@
       <template #left-header>
         <Breadcrumbs
           :items="[
-            { label: __('Sub Intent'), route: { name: 'SubIntentList' } },
+            { label: __('Sub-intent'), route: { name: 'SubIntentList' } },
           ]"
         />
       </template>
       <template #right-header>
         <Button
           v-if="canCreate"
-          :label="__('New Sub Intent')"
+          :label="__('New Sub-intent')"
           theme="gray"
           variant="solid"
           @click="openNewDialog"
@@ -31,7 +31,7 @@
       @empty-state-action="canCreate && openNewDialog()"
     />
 
-    <Dialog v-model="showNewDialog" :options="{ title: __('New Sub Intent') }">
+    <Dialog v-model="showNewDialog" :options="{ title: __('New Sub-intent') }">
       <template #body-content>
         <div class="flex flex-col gap-4">
           <FormControl
@@ -39,14 +39,14 @@
             :label="__('Title')"
             type="text"
             :required="true"
-            :placeholder="__('Enter sub intent title')"
+            :placeholder="__('Enter sub-intent title')"
           />
 
           <FormControl
             v-model="newDescription"
             :label="__('Description')"
             type="textarea"
-            :placeholder="__('Enter sub intent description')"
+            :placeholder="__('Enter sub-intent description')"
           />
         </div>
       </template>
@@ -91,7 +91,7 @@ const newName = ref("");
 const newDescription = ref("");
 
 const canCreate = computed(
-  () => perms.can_create?.includes(HDX_DOCTYPES.TRIAGE_SUB_INTENT) ?? false
+  () => perms.can_create?.includes(HDX_DOCTYPES.TRIAGE_SUB_INTENT) ?? false,
 );
 
 const options = {
@@ -129,7 +129,7 @@ const removeNavGuard = router.beforeEach((to, from) => {
     setNavigationContext(
       "HDX Triage Sub Intent",
       listViewRef.value,
-      subIntentId
+      subIntentId,
     );
   }
 });
@@ -155,7 +155,7 @@ async function createNewSubIntent() {
       },
     });
     showNewDialog.value = false;
-    toast.success(__("Sub Intent created"));
+    toast.success(__("Sub-intent created"));
     listViewRef.value?.reload();
   } catch (err: unknown) {
     toast.error(parseFrappeErrorMsg(err));

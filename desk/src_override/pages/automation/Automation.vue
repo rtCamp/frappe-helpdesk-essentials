@@ -274,12 +274,9 @@
       </div>
 
       <DocSidebar
-        doctype="HDX Automation"
-        :doc-name="automation.data.name"
         :owner="automation.data.owner"
         :creation="automation.data.creation"
         :modified="automation.data.modified"
-        :read-only="!canWrite"
       />
     </div>
   </div>

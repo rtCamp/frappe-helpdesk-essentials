@@ -326,7 +326,7 @@ const portalRoutes = [
     },
   },
 
-  // Additonal routes
+  // Additional routes
   {
     path: "/:pathMatch(.*)*",
     name: "Invalid Page",

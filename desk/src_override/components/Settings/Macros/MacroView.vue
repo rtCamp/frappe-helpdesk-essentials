@@ -150,12 +150,9 @@
 
       <DocSidebar
         v-if="getMacroData.data"
-        doctype="HDX Macro"
-        :doc-name="getMacroData.data.name"
         :owner="getMacroData.data.owner"
         :creation="getMacroData.data.creation"
         :modified="getMacroData.data.modified"
-        :read-only="!canEdit"
       />
     </div>
   </div>

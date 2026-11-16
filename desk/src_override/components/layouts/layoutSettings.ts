@@ -84,6 +84,6 @@ export const hdxSidebarOptions = [
 // AI Triage section, shown only while AI triage is enabled.
 export const hdxTriageOptions = [
   { label: __("Intent"), icon: LucideBrain, to: "IntentList", doctype: "HDX Triage Intent" },
-  { label: __("Sub Intent"), icon: LucideGitBranch, to: "SubIntentList", doctype: "HDX Triage Sub Intent" },
+  { label: __("Sub-intent"), icon: LucideGitBranch, to: "SubIntentList", doctype: "HDX Triage Sub Intent" },
   { label: __("Sentiment"), icon: LucideSmile, to: "SentimentList", doctype: "HDX Triage Sentiment" },
 ];

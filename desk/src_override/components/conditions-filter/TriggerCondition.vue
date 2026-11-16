@@ -1,5 +1,4 @@
 <!-- New file (no stock equivalent): one trigger condition row (category, field, operator, value) or a nested group. -->
-<!-- eslint-disable vue/no-mutating-props -->
 <template>
   <div
     class="flex gap-2 min-w-full"
@@ -23,7 +22,7 @@
     >
       <div :class="'text-end text-base text-ink-gray-5'">
         <div v-if="props.itemIndex == 0" class="min-w-[66px] text-start">
-          Where
+          {{ __("Where") }}
         </div>
         <div v-else class="min-w-[66px] flex items-start">
           <span
@@ -69,7 +68,7 @@
             <FormControl
               disabled
               type="text"
-              placeholder="operator"
+              :placeholder="__('operator')"
               class="w-[100px]"
             />
           </div>
@@ -77,7 +76,7 @@
             <FormControl
               disabled
               type="text"
-              placeholder="condition"
+              :placeholder="__('condition')"
               class="w-full"
             />
           </div>
@@ -91,7 +90,7 @@
               v-if="!props.readOnly"
               type="button"
               class="shrink-0 text-ink-gray-4 hover:text-ink-gray-7 transition"
-              title="Change category"
+              :title="__('Change category')"
               @click="resetToCategory"
             >
               <FeatherIcon name="arrow-left" class="h-3.5 w-3.5" />
@@ -114,7 +113,7 @@
               <Autocomplete
                 :model-value="
                   activeFieldOptions.find(
-                    (option) => option.fieldname === props.condition[1]
+                    (option) => option.fieldname === props.condition[1],
                   ) ??
                   (props.condition[1]
                     ? {
@@ -125,7 +124,7 @@
                     : undefined)
                 "
                 :options="activeFieldOptions"
-                :placeholder="'Field'"
+                :placeholder="__('Field')"
                 @update:model-value="updateField"
               />
             </div>
@@ -138,7 +137,7 @@
               "
               disabled
               type="text"
-              placeholder="operator"
+              :placeholder="__('operator')"
               class="w-[100px]"
             />
             <FormControl
@@ -163,7 +162,7 @@
               "
               disabled
               type="text"
-              placeholder="condition"
+              :placeholder="__('condition')"
               class="w-full"
             />
             <div
@@ -177,17 +176,17 @@
               <PersonAutocomplete
                 :model-value="
                   currentUserOptions.find(
-                    (option) => option.value === props.condition[3]
+                    (option) => option.value === props.condition[3],
                   ) ??
                   (props.condition[3]
                     ? personOption(
                         userStore.getUser(String(props.condition[3])).full_name,
-                        String(props.condition[3])
+                        String(props.condition[3]),
                       )
                     : undefined)
                 "
                 :options="currentUserOptions"
-                :placeholder="'Select user'"
+                :placeholder="__('Select user')"
                 :loading="userSearchLoading"
                 @update:model-value="
                   (selected) => (props.condition[3] = selected?.value ?? '')
@@ -202,8 +201,8 @@
                 type="select"
                 :disabled="props.readOnly"
                 :options="[
-                  { label: 'Set', value: 'set' },
-                  { label: 'Not Set', value: 'not set' },
+                  { label: __('Set'), value: 'set' },
+                  { label: __('Not Set'), value: 'not set' },
                 ]"
               />
               <div
@@ -219,11 +218,11 @@
                 <PersonAutocomplete
                   :model-value="
                     assigneeOptions.find(
-                      (option) => option.value === String(props.condition[3])
+                      (option) => option.value === String(props.condition[3]),
                     )
                   "
                   :options="assigneeOptions"
-                  :placeholder="'Select user'"
+                  :placeholder="__('Select user')"
                   :loading="agentSearchLoading"
                   @update:model-value="
                     (selected) => (props.condition[3] = selected?.value ?? '')
@@ -249,18 +248,18 @@
                 <PersonAutocomplete
                   :model-value="
                     requesterUserOptions.find(
-                      (option) => option.value === String(props.condition[3])
+                      (option) => option.value === String(props.condition[3]),
                     ) ??
                     (props.condition[3]
                       ? personOption(
                           userStore.getUser(String(props.condition[3]))
                             .full_name,
-                          String(props.condition[3])
+                          String(props.condition[3]),
                         )
                       : undefined)
                   "
                   :options="requesterUserOptions"
-                  :placeholder="'Select user'"
+                  :placeholder="__('Select user')"
                   :loading="userSearchLoading"
                   @update:model-value="
                     (selected) => (props.condition[3] = selected?.value ?? '')
@@ -280,7 +279,7 @@
               <component
                 :is="getValueControl()"
                 v-model="props.condition[3]"
-                :placeholder="'condition'"
+                :placeholder="__('condition')"
                 @change="updateValue"
               />
             </div>
@@ -306,7 +305,7 @@
       <Button
         v-if="props.isGroup && (props.level == 2 || props.level == 4)"
         variant="outline"
-        label="Open nested conditions"
+        :label="__('Open nested conditions')"
         @click="show = true"
       />
     </div>
@@ -330,7 +329,7 @@
 </template>
 
 <script setup lang="ts">
-/* eslint-disable vue/no-mutating-props */
+import { __ } from "@/translation";
 import { Link, StarRating } from "@/components";
 import PersonAutocomplete from "@/components/PersonAutocomplete.vue";
 import { personOption } from "@/utils/personOption";
@@ -415,10 +414,10 @@ onMounted(() => {
 });
 
 const categoryOptions = [
-  { label: "— Select category —", value: "" },
-  { label: "Ticket", value: "Ticket" },
-  { label: "Requester", value: "Requester" },
-  { label: "Current User", value: "Current User" },
+  { label: __("— Select category —"), value: "" },
+  { label: __("Ticket"), value: "Ticket" },
+  { label: __("Requester"), value: "Requester" },
+  { label: __("Current User"), value: "Current User" },
 ];
 
 function onCategoryChange() {
@@ -450,24 +449,24 @@ const activeFieldOptions = computed(() => {
 });
 
 const CURRENT_USER_SENTINELS = [
-  { label: "(Agent)", value: "(agent)" },
-  { label: "(End User)", value: "(end-user)" },
+  { label: __("(Agent)"), value: "(agent)" },
+  { label: __("(End User)"), value: "(end-user)" },
 ];
 
 const ASSIGNEE_SENTINELS = [
-  { label: "(Requester)", value: "(requester)" },
-  { label: "(Current User)", value: "(current-user)" },
+  { label: __("(Requester)"), value: "(requester)" },
+  { label: __("(Current User)"), value: "(current-user)" },
 ];
 
 const REQUESTER_USER_SENTINELS = [
-  { label: "(Assignee)", value: "(assignee)" },
-  { label: "(Current User)", value: "(current-user)" },
+  { label: __("(Assignee)"), value: "(assignee)" },
+  { label: __("(Current User)"), value: "(current-user)" },
 ];
 
 const currentUserOptions = computed(() => [
   ...CURRENT_USER_SENTINELS,
   ...(userSearchResults.value ?? userStore.users.data ?? []).map((user) =>
-    personOption(user.full_name, user.name)
+    personOption(user.full_name, user.name),
   ),
 ]);
 
@@ -475,14 +474,14 @@ const assigneeOptions = computed(() => [
   ...ASSIGNEE_SENTINELS,
   ...CURRENT_USER_SENTINELS,
   ...(agentData.value || []).map((agent) =>
-    personOption(agent.full_name, agent.name)
+    personOption(agent.full_name, agent.name),
   ),
 ]);
 
 const requesterUserOptions = computed(() => [
   ...REQUESTER_USER_SENTINELS,
   ...(userSearchResults.value ?? userStore.users.data ?? []).map((user) =>
-    personOption(user.full_name, user.name)
+    personOption(user.full_name, user.name),
   ),
 ]);
 
@@ -491,10 +490,10 @@ const isRequesterUserField = computed(() => {
   const field = props.condition[1] as string;
   if (!field) return false;
   const fieldMeta = customerFilterableFields.data?.find(
-    (f) => f.fieldname === field
+    (f) => f.fieldname === field,
   );
   return Boolean(
-    fieldMeta && fieldMeta.fieldtype === "Link" && fieldMeta.options === "User"
+    fieldMeta && fieldMeta.fieldtype === "Link" && fieldMeta.options === "User",
   );
 });
 
@@ -503,7 +502,7 @@ const dropdownOptions = computed(() => {
 
   if (!props.isGroup && props.level < 4) {
     options.push({
-      label: "Turn into a group",
+      label: __("Turn into a group"),
       icon: () => h(GroupIcon),
       onClick: () => {
         emit("turnIntoGroup");
@@ -513,7 +512,7 @@ const dropdownOptions = computed(() => {
 
   if (props.isGroup) {
     options.push({
-      label: "Ungroup conditions",
+      label: __("Ungroup conditions"),
       icon: () => h(UnGroupIcon),
       onClick: () => {
         emit("unGroupConditions");
@@ -522,7 +521,7 @@ const dropdownOptions = computed(() => {
   }
 
   options.push({
-    label: "Remove",
+    label: __("Remove"),
     component: ({ active }: { active: boolean }) =>
       TemplateOption({
         option: "Remove",
@@ -537,7 +536,7 @@ const dropdownOptions = computed(() => {
   });
 
   options.push({
-    label: "Remove group",
+    label: __("Remove group"),
     component: (opt: { active: boolean }) =>
       TemplateOption({
         option: "Remove group",
@@ -589,8 +588,8 @@ function getValueControl() {
       return h(FormControl, {
         type: "select",
         options: [
-          { label: "Created", value: "created" },
-          { label: "Updated", value: "updated" },
+          { label: __("Created"), value: "created" },
+          { label: __("Updated"), value: "updated" },
         ],
       });
     }
@@ -615,9 +614,9 @@ function getValueControl() {
     return h(FormControl, {
       type: "select",
       options: [
-        { label: "Added", value: "added" },
-        { label: "Set", value: "set" },
-        { label: "Not Set", value: "not set" },
+        { label: __("Added"), value: "added" },
+        { label: __("Set"), value: "set" },
+        { label: __("Not Set"), value: "not set" },
       ],
     });
   }
@@ -626,11 +625,11 @@ function getValueControl() {
     return h(FormControl, {
       type: "select",
       options: [
-        { label: "Added", value: "added" },
-        { label: "Received", value: "received" },
-        { label: "Sent", value: "sent" },
-        { label: "Set", value: "set" },
-        { label: "Not Set", value: "not set" },
+        { label: __("Added"), value: "added" },
+        { label: __("Received"), value: "received" },
+        { label: __("Sent"), value: "sent" },
+        { label: __("Set"), value: "set" },
+        { label: __("Not Set"), value: "not set" },
       ],
     });
   }
@@ -657,8 +656,8 @@ function getValueControl() {
     return h(FormControl, {
       type: "select",
       options: [
-        { label: "Set", value: "set" },
-        { label: "Not Set", value: "not set" },
+        { label: __("Set"), value: "set" },
+        { label: __("Not Set"), value: "not set" },
       ],
     });
   } else if (["like", "not like", "in", "not in"].includes(operator)) {
@@ -722,15 +721,15 @@ function updateOperator(event) {
 }
 
 const triggerValueOperators = [
-  { label: "Changed from", value: "changed_from" },
-  { label: "Changed to", value: "changed_to" },
-  { label: "Not Changed from", value: "not_changed_from" },
-  { label: "Not Changed to", value: "not_changed_to" },
+  { label: __("Changed from"), value: "changed_from" },
+  { label: __("Changed to"), value: "changed_to" },
+  { label: __("Not Changed from"), value: "not_changed_from" },
+  { label: __("Not Changed to"), value: "not_changed_to" },
 ];
 
 const triggerNoValueOperators = [
-  { label: "Changed", value: "changed" },
-  { label: "Not Changed", value: "not_changed" },
+  { label: __("Changed"), value: "changed" },
+  { label: __("Not Changed"), value: "not_changed" },
 ];
 
 function getOperators() {
@@ -742,43 +741,43 @@ function getOperators() {
   const effectiveField = category === "Current User" ? "_current_user" : field;
 
   if (effectiveField === "_ticket_event") {
-    options = [{ label: "Is", value: "is" }];
+    options = [{ label: __("Is"), value: "is" }];
     return withSelectedOperator(options);
   }
 
   if (effectiveField === "_current_user") {
     options = [
-      { label: "Equals", value: "==" },
-      { label: "Not Equals", value: "!=" },
+      { label: __("Equals"), value: "==" },
+      { label: __("Not Equals"), value: "!=" },
     ];
     return withSelectedOperator(options);
   }
 
   if (effectiveField === "_assignee") {
     options = [
-      { label: "Is", value: "is" },
-      { label: "Equals", value: "==" },
-      { label: "Not Equals", value: "!=" },
-      { label: "Changed", value: "changed" },
-      { label: "Not Changed", value: "not_changed" },
-      { label: "Changed from", value: "changed_from" },
-      { label: "Changed to", value: "changed_to" },
-      { label: "Not Changed from", value: "not_changed_from" },
-      { label: "Not Changed to", value: "not_changed_to" },
+      { label: __("Is"), value: "is" },
+      { label: __("Equals"), value: "==" },
+      { label: __("Not Equals"), value: "!=" },
+      { label: __("Changed"), value: "changed" },
+      { label: __("Not Changed"), value: "not_changed" },
+      { label: __("Changed from"), value: "changed_from" },
+      { label: __("Changed to"), value: "changed_to" },
+      { label: __("Not Changed from"), value: "not_changed_from" },
+      { label: __("Not Changed to"), value: "not_changed_to" },
     ];
     return withSelectedOperator(options);
   }
 
   if (effectiveField === "_tags") {
     options = [
-      { label: "In", value: "in" },
-      { label: "Not In", value: "not in" },
+      { label: __("In"), value: "in" },
+      { label: __("Not In"), value: "not in" },
     ];
     return withSelectedOperator(options);
   }
 
   if (effectiveField === "_comment" || effectiveField === "_communication") {
-    options = [{ label: "Is", value: "is" }];
+    options = [{ label: __("Is"), value: "is" }];
     return withSelectedOperator(options);
   }
 
@@ -789,8 +788,8 @@ function getOperators() {
     effectiveField === "_communication_received_on"
   ) {
     options = [
-      { label: "Like", value: "like" },
-      { label: "Not Like", value: "not like" },
+      { label: __("Like"), value: "like" },
+      { label: __("Not Like"), value: "not like" },
     ];
     return withSelectedOperator(options);
   }
@@ -805,62 +804,62 @@ function getOperators() {
   if (typeString.includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Equals", value: "==" },
-        { label: "Not Equals", value: "!=" },
-        { label: "Like", value: "like" },
-        { label: "Not Like", value: "not like" },
-        { label: "In", value: "in" },
-        { label: "Not In", value: "not in" },
-        { label: "Is", value: "is" },
-      ]
+        { label: __("Equals"), value: "==" },
+        { label: __("Not Equals"), value: "!=" },
+        { label: __("Like"), value: "like" },
+        { label: __("Not Like"), value: "not like" },
+        { label: __("In"), value: "in" },
+        { label: __("Not In"), value: "not in" },
+        { label: __("Is"), value: "is" },
+      ],
     );
   }
   if (fieldname === "_assign") {
     options = [
-      { label: "Like", value: "like" },
-      { label: "Not Like", value: "not like" },
-      { label: "Is", value: "is" },
+      { label: __("Like"), value: "like" },
+      { label: __("Not Like"), value: "not like" },
+      { label: __("Is"), value: "is" },
     ];
   }
   if (typeNumber.includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Equals", value: "==" },
-        { label: "Not Equals", value: "!=" },
-        { label: "Like", value: "like" },
-        { label: "Not Like", value: "not like" },
-        { label: "In", value: "in" },
-        { label: "Not In", value: "not in" },
-        { label: "Is", value: "is" },
+        { label: __("Equals"), value: "==" },
+        { label: __("Not Equals"), value: "!=" },
+        { label: __("Like"), value: "like" },
+        { label: __("Not Like"), value: "not like" },
+        { label: __("In"), value: "in" },
+        { label: __("Not In"), value: "not in" },
+        { label: __("Is"), value: "is" },
         { label: "<", value: "<" },
         { label: ">", value: ">" },
         { label: "<=", value: "<=" },
         { label: ">=", value: ">=" },
-      ]
+      ],
     );
   }
   if (typeSelect.includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Equals", value: "==" },
-        { label: "Not Equals", value: "!=" },
-        { label: "In", value: "in" },
-        { label: "Not In", value: "not in" },
-        { label: "Is", value: "is" },
-      ]
+        { label: __("Equals"), value: "==" },
+        { label: __("Not Equals"), value: "!=" },
+        { label: __("In"), value: "in" },
+        { label: __("Not In"), value: "not in" },
+        { label: __("Is"), value: "is" },
+      ],
     );
   }
   if (typeLink.includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Equals", value: "==" },
-        { label: "Not Equals", value: "!=" },
-        { label: "Like", value: "like" },
-        { label: "Not Like", value: "not like" },
-        { label: "In", value: "in" },
-        { label: "Not In", value: "not in" },
-        { label: "Is", value: "is" },
-      ]
+        { label: __("Equals"), value: "==" },
+        { label: __("Not Equals"), value: "!=" },
+        { label: __("Like"), value: "like" },
+        { label: __("Not Like"), value: "not like" },
+        { label: __("In"), value: "in" },
+        { label: __("Not In"), value: "not in" },
+        { label: __("Is"), value: "is" },
+      ],
     );
   }
   // Status compares by the HD Ticket Status order field.
@@ -869,48 +868,48 @@ function getOperators() {
       { label: "<", value: "<" },
       { label: ">", value: ">" },
       { label: "<=", value: "<=" },
-      { label: ">=", value: ">=" }
+      { label: ">=", value: ">=" },
     );
   }
   if (typeCheck.includes(fieldtype)) {
-    options.push(...[{ label: "Equals", value: "==" }]);
+    options.push(...[{ label: __("Equals"), value: "==" }]);
   }
   if (["Duration"].includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Like", value: "like" },
-        { label: "Not Like", value: "not like" },
-        { label: "In", value: "in" },
-        { label: "Not In", value: "not in" },
-        { label: "Is", value: "is" },
-      ]
+        { label: __("Like"), value: "like" },
+        { label: __("Not Like"), value: "not like" },
+        { label: __("In"), value: "in" },
+        { label: __("Not In"), value: "not in" },
+        { label: __("Is"), value: "is" },
+      ],
     );
   }
   if (typeDate.includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Equals", value: "==" },
-        { label: "Not Equals", value: "!=" },
-        { label: "Is", value: "is" },
+        { label: __("Equals"), value: "==" },
+        { label: __("Not Equals"), value: "!=" },
+        { label: __("Is"), value: "is" },
         { label: ">", value: ">" },
         { label: "<", value: "<" },
         { label: ">=", value: ">=" },
         { label: "<=", value: "<=" },
-        { label: "Between", value: "between" },
-      ]
+        { label: __("Between"), value: "between" },
+      ],
     );
   }
   if (typeRating.includes(fieldtype)) {
     options.push(
       ...[
-        { label: "Equals", value: "==" },
-        { label: "Not Equals", value: "!=" },
-        { label: "Is", value: "is" },
+        { label: __("Equals"), value: "==" },
+        { label: __("Not Equals"), value: "!=" },
+        { label: __("Is"), value: "is" },
         { label: ">", value: ">" },
         { label: "<", value: "<" },
         { label: ">=", value: ">=" },
         { label: "<=", value: "<=" },
-      ]
+      ],
     );
   }
 

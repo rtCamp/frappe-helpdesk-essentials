@@ -1,5 +1,6 @@
 // New file (no stock equivalent): fields offered to automation conditions:
 // virtual time-based ticket fields, HD Ticket fields and HD Customer fields.
+import { __ } from "@/translation";
 import { createResource } from "frappe-ui";
 import { fetchStatusTimeFields } from "./fetchStatusFields";
 import { shallowRef } from "vue";
@@ -13,46 +14,46 @@ type VirtualTicketField = {
 
 export const virtualTicketFieldsRef = shallowRef<VirtualTicketField[]>([
   {
-    label: "Hours since created",
+    label: __("Hours since created"),
     value: "_hours_since_created",
     fieldname: "_hours_since_created",
     fieldtype: "TimeComparison",
   },
   {
-    label: "Hours since update",
+    label: __("Hours since update"),
     value: "_hours_since_update",
     fieldname: "_hours_since_update",
     fieldtype: "TimeComparison",
   },
   {
-    label: "Hours since requester update",
+    label: __("Hours since requester update"),
     value: "_hours_since_requester_update",
     fieldname: "_hours_since_requester_update",
     fieldtype: "TimeComparison",
   },
   {
-    label: "Hours since assignee update",
+    label: __("Hours since assignee update"),
     value: "_hours_since_assignee_update",
     fieldname: "_hours_since_assignee_update",
     fieldtype: "TimeComparison",
   },
   {
-    label: "Assignee",
+    label: __("Assignee"),
     value: "_assignee",
     fieldname: "_assignee",
   },
   {
-    label: "Tags",
+    label: __("Tags"),
     value: "_tags",
     fieldname: "_tags",
   },
   {
-    label: "Comment (Private)",
+    label: __("Comment (Private)"),
     value: "_comment",
     fieldname: "_comment",
   },
   {
-    label: "Communication (Public)",
+    label: __("Communication (Public)"),
     value: "_communication",
     fieldname: "_communication",
   },

@@ -27,7 +27,7 @@
     <div v-if="props.isChild && !props.readOnly" class="flex w-full">
       <Dropdown v-slot="{ open }" :options="dropdownOptions">
         <Button
-          label="Add condition"
+          :label="__('Add condition')"
           icon-left="plus"
           :icon-right="open ? 'chevron-up' : 'chevron-down'"
           class="w-full sm:w-auto"
@@ -38,6 +38,7 @@
 </template>
 
 <script setup lang="ts">
+import { __ } from "@/translation";
 import { Button, Dropdown } from "frappe-ui";
 import { computed, nextTick, onMounted, PropType, ref, watch } from "vue";
 import TriggerCondition from "./TriggerCondition.vue";
@@ -97,7 +98,7 @@ watch(
     nextTick(() => {
       syncing = false;
     });
-  }
+  },
 );
 
 watch(
@@ -105,7 +106,7 @@ watch(
   () => {
     if (!syncing) emit("update:conditions", [...localConditions.value]);
   },
-  { deep: true }
+  { deep: true },
 );
 
 const getConjunction = () => {
@@ -135,7 +136,7 @@ function replaceCondition(index: number, newCondition: unknown[]) {
 const dropdownOptions = computed(() => {
   const options = [
     {
-      label: "Add condition",
+      label: __("Add condition"),
       onClick: () => {
         const conjunction = getConjunction();
         localConditions.value.push(conjunction, ["", "", "", ""]);
@@ -144,7 +145,7 @@ const dropdownOptions = computed(() => {
   ];
   if (props.level < 3) {
     options.push({
-      label: "Add condition group",
+      label: __("Add condition group"),
       onClick: () => {
         const conjunction = getConjunction();
         localConditions.value.push(conjunction, [[]]);
@@ -167,7 +168,7 @@ function removeCondition(index: number) {
 function unGroupConditions(condition: unknown[], index: number) {
   const conjunction = getConjunction();
   const newConditions = condition.map((item) =>
-    typeof item == "string" ? conjunction : item
+    typeof item == "string" ? conjunction : item,
   );
   localConditions.value.splice(index, 1, ...newConditions);
 }

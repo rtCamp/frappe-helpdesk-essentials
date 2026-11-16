@@ -1,4 +1,4 @@
-<!-- Overrides helpdesk desk/src/pages/ticket/MobileTicketAgent.vue: adds the AI triage panel to the Details tab, the Re Triage button and the awaiting-triage banner. -->
+<!-- Overrides helpdesk desk/src/pages/ticket/MobileTicketAgent.vue: adds the AI triage panel to the Details tab, the Re-triage button and the awaiting-triage banner. -->
 <template>
   <div class="flex flex-col">
     <LayoutHeader v-if="ticket.doc?.name">
@@ -74,8 +74,13 @@
       <div class="flex items-center gap-2">
         <!-- Hidden while the first triage is still running. -->
         <Button
-          v-if="hdxPerms.ai_enabled && triage?.status && ticket.doc.status !== 'Closed' && !isAwaitingTriage"
-          :label="__('Re Triage')"
+          v-if="
+            hdxPerms.ai_enabled &&
+            triage?.status &&
+            ticket.doc.status !== 'Closed' &&
+            !isAwaitingTriage
+          "
+          :label="__('Re-triage')"
           @click="retriage()"
         >
           <template #prefix>
@@ -280,7 +285,12 @@ import TicketSLA from "@/components/ticket-agent/TicketSLA.vue";
 import TicketAgentFields from "@/components/ticket/TicketAgentFields.vue";
 import TicketTriageSection from "@/components/ticket-agent/TicketTriageSection.vue";
 import { useTicketTriage } from "@/composables/useTicketTriage";
-import { HDXTicketTriageSymbol, HDXTriageReloadSymbol, HDXTriageRetriageSymbol } from "@/hdx-types";
+import {
+  HDXTicketTriageSymbol,
+  HDXTriageAwaitingSymbol,
+  HDXTriageReloadSymbol,
+  HDXTriageRetriageSymbol,
+} from "@/hdx-types";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
 import LucideBrain from "~icons/lucide/brain";
 import LucideLoaderCircle from "~icons/lucide/loader-circle";
@@ -299,7 +309,6 @@ import { globalStore } from "@/stores/globalStore";
 import { getMeta } from "@/stores/meta";
 import { useTelephonyStore } from "@/stores/telephony";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
-import { useUserStore } from "@/stores/user";
 import {
   ActivitiesSymbol,
   AssigneeSymbol,
@@ -321,7 +330,6 @@ const telephonyStore = useTelephonyStore();
 const { isCallingEnabled } = storeToRefs(telephonyStore);
 
 const ticketStatusStore = useTicketStatusStore();
-const { getUser } = useUserStore();
 const router = useRouter();
 const { $dialog } = globalStore();
 
@@ -329,7 +337,7 @@ const ticketAgentActivitiesRef = ref<InstanceType<
   typeof TicketAgentActivities
 > | null>(null);
 const communicationAreaRef = ref<InstanceType<typeof CommunicationArea> | null>(
-  null
+  null,
 );
 
 const subjectInput = ref(null);
@@ -419,7 +427,7 @@ const ticketFields = computed(() => {
   ];
   let custom_fields = customizations.data?.custom_fields || [];
   custom_fields = custom_fields.filter(
-    (f) => !coreFieldNames.includes(f.fieldname)
+    (f) => !coreFieldNames.includes(f.fieldname),
   );
 
   return custom_fields
@@ -458,32 +466,32 @@ provide(TicketSymbol, ticket);
 // Triage is fetched only while AI triage is enabled.
 const { perms: hdxPerms, init: initHdx } = useHdxPermissions();
 initHdx();
-const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(() =>
-  hdxPerms.ai_enabled ? props.ticketId : ""
+const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(
+  () => (hdxPerms.ai_enabled ? props.ticketId : ""),
 );
 provide(HDXTicketTriageSymbol, triage);
 provide(HDXTriageReloadSymbol, reloadTriage);
 provide(HDXTriageRetriageSymbol, retriage);
-provide("isTicketAwaitingTriage", isAwaitingTriage);
+provide(HDXTriageAwaitingSymbol, isAwaitingTriage);
 provide(
   AssigneeSymbol,
-  computed(() => ticketComposable.value.assignees)
+  computed(() => ticketComposable.value.assignees),
 );
 provide(
   TicketContactSymbol,
-  computed(() => ticketComposable.value.contact)
+  computed(() => ticketComposable.value.contact),
 );
 provide(
   CustomizationSymbol,
-  computed(() => customizations)
+  computed(() => customizations),
 );
 provide(
   RecentSimilarTicketsSymbol,
-  computed(() => ticketComposable.value.recentSimilarTickets)
+  computed(() => ticketComposable.value.recentSimilarTickets),
 );
 provide(
   ActivitiesSymbol,
-  computed(() => ticketComposable.value.activities)
+  computed(() => ticketComposable.value.activities),
 );
 provide("communicationArea", communicationAreaRef);
 provide("makeCall", () => {
@@ -523,7 +531,7 @@ const dropdownOptions = computed(() =>
       h(IndicatorIcon, {
         class: o.parsed_color,
       }),
-  }))
+  })),
 );
 
 const tabs: ComputedRef<TabObject[]> = computed(() => {
@@ -585,7 +593,7 @@ const _activities = computed(() => {
         deliveryStatus: email.delivery_status,
         isFirstEmail: idx === 0,
       };
-    }
+    },
   );
 
   const commentProps = activities.value.data.comments.map((comment) => {
@@ -641,7 +649,7 @@ const _activities = computed(() => {
     ...historyProps,
     ...callProps,
   ].sort(
-    (a, b) => new Date(a.creation).getTime() - new Date(b.creation).getTime()
+    (a, b) => new Date(a.creation).getTime() - new Date(b.creation).getTime(),
   );
 
   const data = [];

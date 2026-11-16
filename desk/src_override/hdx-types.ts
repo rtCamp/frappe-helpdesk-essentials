@@ -1,5 +1,5 @@
 // New file (no stock equivalent): macro types and the AI triage injection keys.
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, InjectionKey, Ref } from "vue";
 import type { TicketTriageData } from "@/composables/useTicketTriage";
 
 export interface MacroListItem {
@@ -38,3 +38,6 @@ export const HDXTriageReloadSymbol: InjectionKey<() => void> =
 
 export const HDXTriageRetriageSymbol: InjectionKey<() => void> =
   Symbol("HDXTriageRetriage");
+
+export const HDXTriageAwaitingSymbol: InjectionKey<Ref<boolean>> =
+  Symbol("HDXTriageAwaiting");

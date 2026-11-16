@@ -10,10 +10,7 @@ interface HdxPerms {
   can_create: string[];
   can_delete: string[];
   roles: string[];
-  is_manager: boolean;
-  automations_enabled: boolean;
   ai_enabled: boolean;
-  block_macros_while_pending: boolean;
   /** HD Ticket fields that macros and rule actions may not set */
   protected_fields: { macro: string[]; rule: string[] };
 }
@@ -24,10 +21,7 @@ const perms = reactive<HdxPerms>({
   can_create: [],
   can_delete: [],
   roles: [],
-  is_manager: false,
-  automations_enabled: false,
   ai_enabled: false,
-  block_macros_while_pending: false,
   protected_fields: { macro: [], rule: [] },
 });
 
