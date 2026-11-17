@@ -181,7 +181,7 @@ async function submitComment() {
   const macro = props.doctype === "HD Ticket" ? stagedMacro.value : null;
   const comment = createResource({
     url: macro
-      ? "frappe_helpdesk_xt.rules.macros.submit_ticket_changes"
+      ? "frappe_helpdesk_essentials.rules.macros.submit_ticket_changes"
       : "run_doc_method",
     makeParams: () =>
       macro

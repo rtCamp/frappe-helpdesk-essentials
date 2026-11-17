@@ -109,8 +109,8 @@ const EDITABLE_FIELDS: Record<string, string> = {
 // Intent and sub-intent names may be import keys, so options come from these
 // methods to pick and show them by title.
 const TITLED_OPTIONS: Record<string, string> = {
-  hdx_intent: "frappe_helpdesk_xt.ai_triage.api.get_intent_options",
-  hdx_sub_intent: "frappe_helpdesk_xt.ai_triage.api.get_sub_intent_options",
+  hdx_intent: "frappe_helpdesk_essentials.ai_triage.api.get_intent_options",
+  hdx_sub_intent: "frappe_helpdesk_essentials.ai_triage.api.get_sub_intent_options",
 };
 
 const { getFields: getTicketFields } = getMeta("HD Ticket");

@@ -773,7 +773,7 @@ function handleViewUpdate() {
 const { findView, updateView, defaultView } = useView(options.value.doctype);
 
 // The default list state is always saveable. A saved view follows the server
-// rules in frappe_helpdesk_xt/views/permissions.py.
+// rules in frappe_helpdesk_essentials/views/permissions.py.
 const canSaveView = computed(() => {
   let currentView: View = findView(route.query.view as string).value;
   if (currentView?.is_standard) return false;

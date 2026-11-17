@@ -52,11 +52,11 @@ jspm_packages/
 .helix/
 
 # Built UI
-frappe_helpdesk_xt/public/desk
-frappe_helpdesk_xt/www/helpdesk/index.html
+frappe_helpdesk_essentials/public/desk
+frappe_helpdesk_essentials/www/helpdesk/index.html
 desk/components.d.ts
 desk/auto-imports.d.ts
-frappe_helpdesk_xt/public/node_modules
+frappe_helpdesk_essentials/public/node_modules
 .frappe-semgrep
 .ruff_cache
 .semgrep_logs/

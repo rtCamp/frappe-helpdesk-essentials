@@ -1,5 +1,5 @@
 [project]
-name = "frappe_helpdesk_xt"
+name = "frappe_helpdesk_essentials"
 authors = [
     { name = "rtCamp", email = "frappe@rtcamp.com"}
 ]

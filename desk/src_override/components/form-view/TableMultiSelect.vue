@@ -140,7 +140,7 @@ function getLabel(row: ChildRow): string {
 }
 
 const titleLookup = createResource({
-  url: "frappe_helpdesk_xt.common.api.get_link_titles",
+  url: "frappe_helpdesk_essentials.common.api.get_link_titles",
   method: "GET",
 });
 

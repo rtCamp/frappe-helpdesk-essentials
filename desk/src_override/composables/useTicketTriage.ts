@@ -6,7 +6,7 @@ import { parseFrappeErrorMsg } from "@/utils/frappeError";
 import { createResource, toast } from "frappe-ui";
 import { computed, onMounted, onBeforeUnmount, watch } from "vue";
 
-// Shape returned by frappe_helpdesk_xt.ai_triage.api.get_ticket_triage
+// Shape returned by frappe_helpdesk_essentials.ai_triage.api.get_ticket_triage
 export interface TicketTriageData {
   ticket: string;
   status: "Pending" | "Completed" | "Failed";
@@ -35,7 +35,7 @@ export function useTicketTriage(getTicketId: () => string) {
   const { $socket } = globalStore();
 
   const triageResource = createResource<TicketTriageData>({
-    url: "frappe_helpdesk_xt.ai_triage.api.get_ticket_triage",
+    url: "frappe_helpdesk_essentials.ai_triage.api.get_ticket_triage",
     method: "GET",
     auto: false,
   });
@@ -101,7 +101,7 @@ export function useTicketTriage(getTicketId: () => string) {
   onBeforeUnmount(clearUnlockTimer);
 
   const retriageResource = createResource({
-    url: "frappe_helpdesk_xt.ai_triage.api.retriage_ticket",
+    url: "frappe_helpdesk_essentials.ai_triage.api.retriage_ticket",
     auto: false,
     onSuccess: () => {
       const id = getTicketId();

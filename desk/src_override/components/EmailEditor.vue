@@ -485,7 +485,7 @@ const sendMail = createResource({
 // Sent with the reply in one request, so triggers run once and both succeed or fail together.
 const stagedMacro = useStagedMacro(props.ticketId);
 const sendWithMacro = createResource({
-  url: "frappe_helpdesk_xt.rules.macros.submit_ticket_changes",
+  url: "frappe_helpdesk_essentials.rules.macros.submit_ticket_changes",
   makeParams: () => ({
     ticket_id: props.ticketId,
     macro_name: stagedMacro.value?.name,

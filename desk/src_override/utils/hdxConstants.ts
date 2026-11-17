@@ -1,4 +1,4 @@
-// New file (no stock equivalent): Frappe Helpdesk xt doctype names and shared editor settings.
+// New file (no stock equivalent): Frappe Helpdesk Essentials doctype names and shared editor settings.
 
 export const HDX_DOCTYPES = {
   SETTINGS: "HDX Settings",

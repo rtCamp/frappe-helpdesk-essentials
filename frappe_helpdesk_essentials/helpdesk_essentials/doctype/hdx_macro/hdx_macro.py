@@ -1,0 +1,290 @@
+# Copyright (c) 2026, rtCamp and contributors
+# For license information, please see license.txt
+
+"""HDX Macro: validation of a macro's actions and response, and who may see and change it.
+
+A macro's scope is Global, Team (rows in `teams`) or Personal (its owner). Managers see and manage every macro.
+Other agents read Global macros and Team macros of a team they belong to, and create, edit and delete only their
+own Personal macros.
+"""
+
+from typing import Any
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import get_datetime, getdate, strip_html_tags
+from frappe.utils.jinja import validate_template
+
+from frappe_helpdesk_essentials.common import names
+from frappe_helpdesk_essentials.common.permissions import READ_PTYPES, is_agent, is_manager, user_teams
+
+GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
+
+# HD Ticket fields that neither a macro nor a sidebar edit may set. The SLA engine, merge flow, portal, feedback
+# flow and rules manage them, and direct writes break their invariants. The editors get this list from
+# `common.api.get_ui_context` (`protected_fields.macro`).
+SENSITIVE_MACRO_FIELDS = {
+    # SLA configuration and timestamps: writing them hides SLA breaches and corrupts reporting.
+    "sla",
+    "service_level_agreement_creation",
+    "agreement_status",
+    "response_by",
+    "resolution_by",
+    "first_responded_on",
+    "resolution_date",
+    "last_agent_response",
+    "last_customer_response",
+    "opening_date",
+    "opening_time",
+    "on_hold_since",
+    "raised_outside_working_hours",
+    # Computed SLA metrics: setting them directly corrupts dashboards and reports.
+    "total_hold_time",
+    "first_response_time",
+    "avg_response_time",
+    "resolution_time",
+    "user_resolution_time",
+    # Customer feedback must come from the customer through the feedback flow.
+    "feedback_rating",
+    "feedback",
+    "feedback_extra",
+    names.SATISFACTION_OFFERED,
+    # Rule bookkeeping, written by the status hook and the trigger engine.
+    names.STATUS_CHANGED_ON,
+    names.SOLVED_ON,
+    names.DIRECT_CLOSED_ON,
+    names.CREATED_PASS_PENDING,
+    # Written by the AI triage job only.
+    *names.TRIAGE_READ_ONLY_FIELDS,
+    # Assignment goes through the `_assignee` action (Frappe's assign_to), never the raw JSON.
+    "_assign",
+    # Managed by the merge UI, portal submission, split tracking, the derived status category, the ticket
+    # template and the feedback key.
+    "status_category",
+    "is_merged",
+    "merged_with",
+    "via_customer_portal",
+    "ticket_split_from",
+    "template",
+    "key",
+}
+
+# Field types a macro cannot set: layout types, child tables and Geolocation. Mirrored by `EXCLUDED_FIELDTYPES`
+# in `macroConstants.ts`.
+EXCLUDED_FIELDTYPES = {
+    "Section Break",
+    "Column Break",
+    "Tab Break",
+    "Table",
+    "Table MultiSelect",
+    "HTML",
+    "Button",
+    "Heading",
+    "Fold",
+    "Geolocation",
+}
+
+
+class HDXMacro(Document):
+    # begin: auto-generated types
+    # This code is auto-generated. Do not modify anything in this block.
+
+    from typing import TYPE_CHECKING
+
+    if TYPE_CHECKING:
+        from frappe.types import DF
+
+        from frappe_helpdesk_essentials.helpdesk_essentials.doctype.hdx_macro_action.hdx_macro_action import (
+            HDXMacroAction,
+        )
+        from frappe_helpdesk_essentials.helpdesk_essentials.doctype.hdx_macro_team.hdx_macro_team import HDXMacroTeam
+
+        actions: DF.Table[HDXMacroAction]
+        available_for: DF.Literal["Global", "Team", "Personal"]
+        description: DF.SmallText | None
+        enabled: DF.Check
+        has_response: DF.Check
+        response: DF.TextEditor | None
+        response_type: DF.Literal["Communication", "Comment"]
+        teams: DF.TableMultiSelect[HDXMacroTeam]
+        title: DF.Data
+    # end: auto-generated types
+
+    @staticmethod
+    def default_list_data() -> dict:
+        columns = [
+            {"label": "Title", "type": "Data", "key": "title", "width": "18rem"},
+            {"label": "Description", "type": "Data", "key": "description", "width": "22rem"},
+            {"label": "Scope", "type": "Data", "key": "available_for", "width": "10rem"},
+        ]
+        return {"columns": columns, "rows": ["name", "title", "description", "available_for", "owner"]}
+
+    def validate(self) -> None:
+        self._validate_teams()
+        self._validate_scope_permission()
+        self._validate_actions()
+        self._validate_response()
+
+    def _validate_scope_permission(self) -> None:
+        """Only managers give a macro a shared scope (Global or Team) or change a shared macro's teams."""
+        before = None if self.is_new() else self.get_doc_before_save()
+        if is_manager() or self.available_for == PERSONAL:
+            made_personal = before and before.available_for != PERSONAL and self.available_for == PERSONAL
+            if made_personal and self.owner != frappe.session.user:
+                # A Personal macro has one owner: whoever makes a shared macro Personal owns it from now on, or it
+                # would be invisible to them. Editing someone's Personal macro does not. `owner` is set only once,
+                # so on_update writes it after the save.
+                self.flags.hdx_new_macro_owner = frappe.session.user
+            return
+
+        if before and before.available_for == self.available_for and doc_teams(before) == doc_teams(self):
+            return
+        frappe.throw(
+            _("Only Agent Managers can make a macro {0}.").format(_(self.available_for)),
+            frappe.PermissionError,
+        )
+
+    def on_update(self) -> None:
+        new_owner = self.flags.get("hdx_new_macro_owner")
+        if new_owner:
+            self.db_set("owner", new_owner, update_modified=False)
+
+    def _validate_teams(self) -> None:
+        if self.available_for == TEAM and not self.teams:
+            frappe.throw(_("At least one team is required for a Team macro."))
+
+    def _validate_actions(self) -> None:
+        if not self.has_response and not self.actions:
+            frappe.throw(_("A macro must have at least one action or a response."))
+
+        from frappe_helpdesk_essentials.rules.macros import SPECIAL_MACRO_FIELDS, validate_special_value
+
+        ticket_meta = frappe.get_meta("HD Ticket")
+        seen_fields = set()
+        for action in self.actions:
+            action.field = (action.field or "").strip().lower()
+
+            if action.field in seen_fields:
+                frappe.throw(
+                    _("Duplicate action for field {0}. Each field can only be targeted once.").format(
+                        frappe.bold(action.field)
+                    )
+                )
+            seen_fields.add(action.field)
+
+            if action.field in SPECIAL_MACRO_FIELDS:
+                validate_special_value(action.field, action.value)
+                continue
+
+            if action.field in SENSITIVE_MACRO_FIELDS:
+                frappe.throw(_("{0} cannot be set by a macro.").format(frappe.bold(action.field)))
+
+            # Not in SENSITIVE_MACRO_FIELDS: agents may still set the customer from the ticket sidebar, which
+            # validates against that set.
+            if action.field == "customer":
+                frappe.throw(_("The ticket customer cannot be set by a macro."))
+
+            if not ticket_meta.has_field(action.field):
+                frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(action.field)))
+
+            ticket_field = ticket_meta.get_field(action.field)
+            label = frappe.bold(ticket_field.label or action.field)
+            fieldtype = ticket_field.fieldtype
+            if fieldtype in EXCLUDED_FIELDTYPES:
+                frappe.throw(_("{0} ({1}) cannot be set by a macro.").format(label, fieldtype))
+            if fieldtype == "Select" and ticket_field.options:
+                valid_options = [option for option in ticket_field.options.split("\n") if option]
+                if action.value and action.value not in valid_options:
+                    frappe.throw(
+                        _("{0} is not a valid option for {1}. Valid options: {2}.").format(
+                            frappe.bold(action.value), label, ", ".join(valid_options)
+                        )
+                    )
+            elif fieldtype == "Check" and action.value not in (None, "", 0, 1, "0", "1"):
+                frappe.throw(_("{0} must be 0 or 1.").format(label))
+            elif fieldtype == "Date" and action.value:
+                try:
+                    getdate(action.value)
+                except ValueError, TypeError, frappe.ValidationError:
+                    frappe.throw(_("{0} must be a valid date.").format(label))
+            elif fieldtype == "Datetime" and action.value:
+                try:
+                    get_datetime(action.value)
+                except ValueError, TypeError, frappe.ValidationError:
+                    frappe.throw(_("{0} must be a valid date and time.").format(label))
+            elif fieldtype in {"Int", "Float", "Currency", "Percent"} and action.value not in (None, ""):
+                try:
+                    float(str(action.value))
+                except TypeError, ValueError:
+                    frappe.throw(_("{0} must be a valid number.").format(label))
+            elif fieldtype == "Link" and action.value:
+                if not frappe.db.exists(ticket_field.options, action.value):
+                    frappe.throw(
+                        _("{0} must reference an existing {1} record.").format(label, frappe.bold(ticket_field.options))
+                    )
+
+    def _validate_response(self) -> None:
+        if self.has_response:
+            if not strip_html_tags(self.response or "").strip():
+                frappe.throw(_("Response cannot be empty."))
+            validate_template(self.response)
+
+
+def doc_teams(doc: Document) -> set[str]:
+    return {row.team for row in doc.get("teams") or [] if row.team}
+
+
+def _persisted_scope_and_teams(doc: Document) -> tuple[str, set[str], str]:
+    """The macro's scope, teams and owner as stored in the database.
+
+    has_permission runs on the submitted doc, which for an update already carries the edit. A scope change is
+    authorized by validate, not here.
+    """
+    if doc.is_new():
+        return doc.available_for, doc_teams(doc), doc.owner
+    row = frappe.db.get_value(names.MACRO, doc.name, ["available_for", "owner"], as_dict=True)
+    if not row:
+        return doc.available_for, doc_teams(doc), doc.owner
+    teams = set()
+    if row.available_for == TEAM:
+        teams = set(frappe.get_all(names.MACRO_TEAM, filters={"parent": doc.name}, pluck="team"))
+    return row.available_for, teams, row.owner
+
+
+def has_permission(doc: Document, ptype: str | None = None, user: str | None = None, **kwargs: Any) -> bool:
+    user = user or frappe.session.user
+    if is_manager(user):
+        return True
+    if not is_agent(user):
+        return False
+
+    scope, teams, owner = _persisted_scope_and_teams(doc)
+    if scope == PERSONAL:
+        return ptype == "create" or owner == user
+    if ptype == "create":
+        # A shared scope on a new macro is refused by validate with a clear message.
+        return True
+    if ptype in READ_PTYPES:
+        return scope == GLOBAL or bool(teams & user_teams(user))
+    return False
+
+
+def permission_query(user: str | None = None, doctype: str | None = None) -> str:
+    user = user or frappe.session.user
+    if is_manager(user):
+        return ""
+    if not is_agent(user):
+        return "1=0"
+
+    table = f"`tab{names.MACRO}`"
+    user_escaped = frappe.db.escape(user)
+    return (
+        f"({table}.available_for = '{GLOBAL}'"
+        f" or ({table}.available_for = '{PERSONAL}' and {table}.owner = {user_escaped})"
+        f" or ({table}.available_for = '{TEAM}' and exists ("
+        f"select 1 from `tab{names.MACRO_TEAM}` mt"
+        " join `tabHD Team Member` tm on tm.parent = mt.team"
+        " join `tabHD Team` t on t.name = mt.team and t.disabled = 0"
+        f" where mt.parent = {table}.name and tm.user = {user_escaped})))"
+    )

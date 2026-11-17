@@ -37,14 +37,14 @@ const cssHref = computed(() => {
   for (const link of links) {
     const href = link.getAttribute("href");
     if (
-      href?.includes("/assets/frappe_helpdesk_xt/desk/") &&
+      href?.includes("/assets/frappe_helpdesk_essentials/desk/") &&
       href.endsWith(".css")
     ) {
       return href;
     }
   }
   // Fallback to a reasonable path
-  return "/assets/frappe_helpdesk_xt/desk/index.css";
+  return "/assets/frappe_helpdesk_essentials/desk/index.css";
 });
 
 const parser = new DOMParser();

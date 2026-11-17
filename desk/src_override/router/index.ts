@@ -1,4 +1,4 @@
-// Overrides helpdesk desk/src/router/index.ts: adds the Frappe Helpdesk xt routes
+// Overrides helpdesk desk/src/router/index.ts: adds the Frappe Helpdesk Essentials routes
 // and a guard that opens them only to users who can read their doctype.
 import { useScreenSize } from "@/composables/screen";
 import { canViewPersona, personaInterrupt } from "@/persona";

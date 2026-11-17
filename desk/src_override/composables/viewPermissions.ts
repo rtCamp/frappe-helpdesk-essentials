@@ -1,5 +1,5 @@
 // New file (no stock equivalent): who may change a view, mirroring
-// frappe_helpdesk_xt/views/permissions.py. Managers manage every view;
+// frappe_helpdesk_essentials/views/permissions.py. Managers manage every view;
 // other agents only their own views that are neither public nor team-restricted.
 import { useAuthStore } from "@/stores/auth";
 

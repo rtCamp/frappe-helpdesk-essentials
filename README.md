@@ -1,4 +1,4 @@
-# Frappe Helpdesk xt by rtCamp
+# Frappe Helpdesk Essentials by rtCamp
 
 Triggers, automations, macros, team views and AI triage for [Frappe Helpdesk](https://github.com/frappe/helpdesk),
 built into Helpdesk's agent UI at `/helpdesk`.
@@ -12,8 +12,8 @@ built into Helpdesk's agent UI at `/helpdesk`.
 
 ```bash
 bench get-app <repository URL> --branch develop
-bench --site <site> install-app frappe_helpdesk_xt
-bench build --app frappe_helpdesk_xt
+bench --site <site> install-app frappe_helpdesk_essentials
+bench build --app frappe_helpdesk_essentials
 bench restart
 ```
 
@@ -65,14 +65,14 @@ A "created" trigger cannot match on tags, as Helpdesk tags a ticket after creati
 ## Development
 
 ```
-frappe_helpdesk_xt/
-├── rules/         triggers, automations, macros
-├── views/         view permissions
-├── ai_triage/     providers and the triage job
-├── common/        shared names, permissions, APIs
-├── helpdesk_xt/   doctypes (HDX …)
+frappe_helpdesk_essentials/
+├── rules/                 triggers, automations, macros
+├── views/                 view permissions
+├── ai_triage/             providers and the triage job
+├── common/                shared names, permissions, APIs
+├── helpdesk_essentials/   doctypes (HDX …)
 └── tests/
-desk/              agent UI: Helpdesk's desk/src with desk/src_override laid over it
+desk/                      agent UI: Helpdesk's desk/src with desk/src_override laid over it
 ```
 
 Build the UI with `yarn build` in the app folder (needs Helpdesk's build and `apps/frappe/ui` on the bench).
@@ -82,13 +82,13 @@ Helpdesk, merge stock changes into each override:
 ```bash
 git -C helpdesk show <old tag>:desk/src/<file> > /tmp/base
 git -C helpdesk show <new tag>:desk/src/<file> > /tmp/new
-git merge-file -p frappe_helpdesk_xt/desk/src_override/<file> /tmp/base /tmp/new
+git merge-file -p frappe_helpdesk_essentials/desk/src_override/<file> /tmp/base /tmp/new
 ```
 
 Tests (site needs `allow_tests`; AI tests mock the provider):
 
 ```bash
-bench --site <site> run-tests --app frappe_helpdesk_xt
+bench --site <site> run-tests --app frappe_helpdesk_essentials
 ```
 
 Run `pre-commit install` before contributing. Commits follow Conventional Commits. See `AGENTS.md` and
@@ -183,7 +183,7 @@ hdx_defer_created_pass = ["my_app.module.defer"]        # def defer(ticket) -> b
 hdx_macro_before_apply = ["my_app.module.before_apply"]  # raise frappe.ValidationError to block
 ```
 
-Release a deferred pass with `frappe_helpdesk_xt.common.rules_bridge.run_deferred_created_pass(ticket_name)`.
+Release a deferred pass with `frappe_helpdesk_essentials.common.rules_bridge.run_deferred_created_pass(ticket_name)`.
 
 ## License
 

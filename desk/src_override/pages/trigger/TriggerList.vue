@@ -125,7 +125,7 @@ const deleteTriggers = createResource({
   url: "frappe.desk.reportview.delete_items",
 });
 const deleteCategory = createResource({
-  url: "frappe_helpdesk_xt.rules.api.delete_category",
+  url: "frappe_helpdesk_essentials.rules.api.delete_category",
 });
 
 const category = reactive({

@@ -156,7 +156,7 @@ const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
 // get_doc_with_meta returns { tabs: Record<string, Field[]> }: field metadata
 // with current values, grouped by tab.
 const docWithMeta = createResource({
-  url: "frappe_helpdesk_xt.common.api.get_doc_with_meta",
+  url: "frappe_helpdesk_essentials.common.api.get_doc_with_meta",
   method: "GET",
   params: {
     doctype: "HDX Triage Sub Intent",
@@ -178,7 +178,7 @@ const isCurrent = computed(
 );
 
 const history = createResource({
-  url: "frappe_helpdesk_xt.common.api.get_doc_history",
+  url: "frappe_helpdesk_essentials.common.api.get_doc_history",
   method: "GET",
   params: {
     doctype: "HDX Triage Sub Intent",
