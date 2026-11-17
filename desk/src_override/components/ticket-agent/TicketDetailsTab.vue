@@ -1,4 +1,5 @@
-<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketDetailsTab.vue: adds the AI triage panel after Overview. -->
+<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketDetailsTab.vue: adds the AI triage panel after Overview,
+     and shows a staged macro's changes in the fields, tinted, until they are sent. -->
 <template>
   <div class="flex h-full flex-col">
     <!-- Contact header + SLA, pinned above the scrollable sections. Uniform
@@ -38,7 +39,22 @@
               <div
                 class="-m-1 min-h-[28px] min-w-0 flex-1 items-center overflow-hidden p-1"
               >
-                <AssignTo hide-label ghost />
+                <div
+                  v-if="stagedAssignee"
+                  class="macro-staged flex h-7 items-center gap-1 rounded border ps-2 pe-0.5 text-base"
+                >
+                  <span class="min-w-0 flex-1 truncate">{{
+                    stagedAssignee
+                  }}</span>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon="lucide-x"
+                    :label="__('Keep the current assignee')"
+                    @click="unstage('_assignee')"
+                  />
+                </div>
+                <AssignTo v-else hide-label ghost />
               </div>
             </div>
             <!-- Core fields -->
@@ -47,6 +63,7 @@
                 v-if="field?.visible"
                 :key="field.fieldname"
                 :ref="(el) => setFieldRef(field.fieldname, el)"
+                :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
                 :field="field"
                 :value="field.value"
                 @change="
@@ -71,6 +88,19 @@
                   :tags="ticket.doc?._user_tags"
                   @change="onTagsChange"
                 />
+                <div
+                  v-if="stagedTags.length"
+                  class="mt-1.5 flex flex-wrap gap-1"
+                >
+                  <span
+                    v-for="tag in stagedTags"
+                    :key="tag.label"
+                    class="rounded border px-1.5 py-0.5 text-sm"
+                    :class="tag.kind"
+                  >
+                    {{ tag.label }}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -89,6 +119,7 @@
                 <TicketField
                   v-if="field.visible"
                   :key="field.fieldname"
+                  :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
                   :field="field"
                   :value="field.value"
                   @change="
@@ -165,8 +196,15 @@ import {
   RecentSimilarTicketsSymbol,
   TicketSymbol,
 } from "@/types";
+import {
+  splitTags,
+  stagedUpdate,
+  unstageField,
+  useStagedMacro,
+} from "@/composables/useStagedMacro";
+import { useAuthStore } from "@/stores/auth";
 import { useResizeObserver, useStorage } from "@vueuse/core";
-import { dayjs } from "frappe-ui";
+import { Button, dayjs } from "frappe-ui";
 import { computed, inject, ref } from "vue";
 import FieldLabel from "../FieldLabel.vue";
 import Section from "../Section.vue";
@@ -220,7 +258,7 @@ const customFields = computed(() => {
   let customFields = customizations.value.data?.custom_fields || [];
   const excludedFields = [...CORE_FIELDS, "subject", "status"];
   customFields = customFields.filter(
-    (f) => !excludedFields.includes(f.fieldname)
+    (f) => !excludedFields.includes(f.fieldname),
   );
   let _customFields = customFields
     .map((f) => {
@@ -259,7 +297,7 @@ function neededScrollSpacer(): number {
 function trimScrollSpacer() {
   scrollSpacerHeight.value = Math.min(
     scrollSpacerHeight.value,
-    neededScrollSpacer()
+    neededScrollSpacer(),
   );
 }
 
@@ -273,7 +311,7 @@ const openedSections = useStorage(
     similarTickets: false,
   },
   localStorage,
-  { mergeDefaults: true }
+  { mergeDefaults: true },
 );
 
 const sections = computed(() => {
@@ -318,10 +356,57 @@ function openTicket(name: string) {
   window.open(url, "_blank");
 }
 
+// A staged macro's changes: shown in their fields until sent. Setting a field by
+// hand takes it out of the macro.
+const stagedMacroRef = computed(() =>
+  useStagedMacro(String(ticket.value.name)),
+);
+const stagedMacro = computed(() => stagedMacroRef.value.value);
+
+function isStaged(fieldname: string) {
+  return Boolean(stagedUpdate(stagedMacro.value, fieldname));
+}
+
+function unstage(fieldname: string) {
+  unstageField(stagedMacroRef.value, fieldname);
+}
+
+const authStore = useAuthStore();
+const stagedAssignee = computed(() => {
+  const update = stagedUpdate(stagedMacro.value, "_assignee");
+  if (!update) return "";
+  let users: unknown = update.value;
+  if (typeof users === "string" && users.trim().startsWith("[")) {
+    try {
+      users = JSON.parse(users);
+    } catch {
+      // Not a list: a comma-separated value.
+    }
+  }
+  const list = Array.isArray(users) ? users.map(String) : splitTags(users);
+  if (!list.length) return __("Unassigned");
+  return list
+    .map((user) => (user === "@me" ? authStore.userName || __("You") : user))
+    .join(", ");
+});
+
+const stagedTags = computed(() => {
+  const tags: { label: string; kind: string }[] = [];
+  const add = (field: string, prefix: string, kind: string) => {
+    for (const tag of splitTags(stagedUpdate(stagedMacro.value, field)?.value))
+      tags.push({ label: `${prefix}${tag}`, kind });
+  };
+  add("_set_tags", "= ", "macro-staged-tag-set");
+  add("_add_tags", "+ ", "macro-staged-tag-add");
+  add("_remove_tags", "− ", "macro-staged-tag-remove");
+  return tags;
+});
+
 function getFieldInFormat(fieldTemplate, fieldMeta) {
+  const staged = stagedUpdate(stagedMacro.value, fieldTemplate.fieldname);
   return {
     label: fieldMeta?.label || fieldTemplate.fieldname,
-    value: ticket.value.doc[fieldTemplate.fieldname],
+    value: staged ? staged.value : ticket.value.doc[fieldTemplate.fieldname],
     fieldtype: fieldMeta?.fieldtype,
     doctype: fieldMeta?.options || "",
     options: fieldMeta?.options || "",
@@ -346,8 +431,9 @@ const normalize = (v: string | FieldValue) =>
 function handleFieldUpdate(
   fieldname: string,
   value: FieldValue,
-  isCoreFieldUpdated = false
+  isCoreFieldUpdated = false,
 ) {
+  unstage(fieldname);
   if (normalize(ticket.value.doc[fieldname]) == normalize(value)) return;
   if (isCoreFieldUpdated) {
     const label = getField(fieldname)?.label || fieldname;
@@ -363,7 +449,7 @@ function handleFieldUpdate(
         }
         activities.value.reload();
       },
-    }
+    },
 
     //show error toast
   );
@@ -399,12 +485,31 @@ useShortcut({ key: "t", shift: true }, () => openFieldDropdown("agent_group"));
 // opens on ArrowDown from a focused input (a synthetic click won't open it).
 function openFieldDropdown(fieldname: string) {
   const input = fieldRefs.value?.[fieldname]?.$el?.querySelector(
-    '[role="combobox"]'
+    '[role="combobox"]',
   ) as HTMLElement | null;
   if (!input) return;
   input.focus();
   input.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
   );
 }
 </script>
+
+<style scoped>
+/* A staged macro's value, sent with the next message (as in the macro bar). */
+.macro-staged,
+.macro-staged-field :deep(button),
+.macro-staged-field :deep(input),
+.macro-staged-field :deep([role="combobox"]) {
+  @apply !border-outline-blue-2 !bg-surface-cyan-1 !text-ink-blue-7;
+}
+.macro-staged-tag-add {
+  @apply border-outline-green-2 bg-surface-green-1 text-ink-green-6;
+}
+.macro-staged-tag-remove {
+  @apply border-outline-red-2 bg-surface-red-1 text-ink-red-6 line-through;
+}
+.macro-staged-tag-set {
+  @apply border-outline-blue-2 bg-surface-cyan-1 text-ink-blue-7;
+}
+</style>

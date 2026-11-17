@@ -105,6 +105,7 @@ import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
 import { AttachmentIcon } from "@/components/icons/";
 import { useTyping } from "@/composables/realtime";
 import { useStagedMacro } from "@/composables/useStagedMacro";
+import { reloadTicket } from "@/composables/useTicket";
 import { __ } from "@/translation";
 import { useAgentStore } from "@/stores/agent";
 import { useAuthStore } from "@/stores/auth";
@@ -188,6 +189,7 @@ async function submitComment() {
         ? {
             ticket_id: props.ticketId,
             macro_name: macro.name,
+            skip_fields: macro.skip ?? [],
             comment: {
               content: newComment.value,
               attachments: attachments.value,
@@ -206,6 +208,7 @@ async function submitComment() {
       if (macro) {
         toast.success(__("Added with {0}", [macro.title]));
         stagedMacro.value = null;
+        reloadTicket(props.ticketId);
       }
       if (isManager) {
         updateOnboardingStep("comment_on_ticket");

@@ -51,12 +51,14 @@
       class="mx-6 md:mx-5 mb-2 flex items-center gap-2 rounded-lg border border-outline-gray-1 bg-surface-gray-1 ps-3 pe-1.5 py-1 text-sm"
     >
       <LucideZap class="size-3 shrink-0 text-ink-gray-6" />
-      <Tooltip :text="stagedMacro.changes.join(', ')">
+      <Tooltip
+        :text="stagedMacro.updates.map((update) => update.text).join(', ')"
+      >
         <span class="min-w-0 truncate text-ink-gray-7">
           {{
             __("{0}: {1} change(s) apply when you send", [
               stagedMacro.title,
-              stagedMacro.changes.length,
+              stagedMacro.updates.length,
             ])
           }}
         </span>
@@ -167,7 +169,11 @@ import { useShortcut } from "@/composables/shortcuts";
 import { showCommentBox, showEmailBox } from "@/pages/ticket/modalStates";
 import { onClickOutside } from "@vueuse/core";
 import { Tooltip, call, toast } from "frappe-ui";
-import { useStagedMacro } from "@/composables/useStagedMacro";
+import { reloadTicket } from "@/composables/useTicket";
+import {
+  type StagedUpdate,
+  useStagedMacro,
+} from "@/composables/useStagedMacro";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import LucideZap from "~icons/lucide/zap";
 import MacroSelectorModal from "./MacroSelectorModal.vue";
@@ -220,25 +226,35 @@ function openMacroSelector() {
 
 const applyingNow = ref(false);
 
-function describeChanges(preview: MacroPreviewResult): string[] {
-  return preview.field_updates.map(
-    (update) =>
-      `${update.label}: ${describeMacroValue(update.new_value, __("(clear)"))}`,
-  );
+function stagedUpdates(preview: MacroPreviewResult): StagedUpdate[] {
+  return preview.field_updates.map((update) => ({
+    field: update.field,
+    label: update.label,
+    value: update.new_value,
+    text: `${update.label}: ${describeMacroValue(update.new_value, __("(clear)"))}`,
+  }));
 }
 
+// The macro's changes, without the fields the agent has set by hand since staging it.
 async function applyMacroNow(
   macroName: string,
   title: string,
-  changes: string[],
+  updates: StagedUpdate[],
+  skip: string[] = [],
 ) {
-  await call("frappe_helpdesk_essentials.rules.macros.apply_macro", {
-    macro_name: macroName,
+  await call("frappe_helpdesk_essentials.rules.macros.submit_ticket_changes", {
     ticket_id: props.ticketId,
-    response: "",
+    macro_name: macroName,
+    skip_fields: skip,
   });
-  if (changes.length)
-    toast.success(__("Applied {0}: {1}", [title, changes.join(", ")]));
+  if (updates.length)
+    toast.success(
+      __("Applied {0}: {1}", [
+        title,
+        updates.map((update) => update.text).join(", "),
+      ]),
+    );
+  reloadTicket(props.ticketId);
   emit("update");
 }
 
@@ -246,9 +262,9 @@ async function applyMacroNow(
 async function applyStagedNow() {
   if (!stagedMacro.value) return;
   applyingNow.value = true;
-  const { name, title, changes } = stagedMacro.value;
+  const { name, title, updates, skip } = stagedMacro.value;
   try {
-    await applyMacroNow(name, title, changes);
+    await applyMacroNow(name, title, updates, skip);
     stagedMacro.value = null;
   } catch (error) {
     toast.error(parseFrappeErrorMsg(error, __("Could not apply the macro")));
@@ -266,11 +282,11 @@ async function onMacroPreview(payload: {
   showMacroSelectorModal.value = false;
   if (!props.ticketId) return;
   const { macro, preview } = payload;
-  const changes = describeChanges(preview);
+  const updates = stagedUpdates(preview);
 
   if (!preview.response) {
     try {
-      await applyMacroNow(macro.name, macro.title, changes);
+      await applyMacroNow(macro.name, macro.title, updates);
     } catch (error) {
       toast.error(parseFrappeErrorMsg(error, __("Could not apply the macro")));
     }
@@ -280,7 +296,7 @@ async function onMacroPreview(payload: {
   // One macro's changes wait for the message at a time; staging another would drop the first one's changes
   // while its text stays in the editor.
   if (
-    changes.length &&
+    updates.length &&
     stagedMacro.value &&
     stagedMacro.value.name !== macro.name
   ) {
@@ -292,8 +308,13 @@ async function onMacroPreview(payload: {
     );
     return;
   }
-  if (changes.length)
-    stagedMacro.value = { name: macro.name, title: macro.title, changes };
+  if (updates.length)
+    stagedMacro.value = {
+      name: macro.name,
+      title: macro.title,
+      updates,
+      skip: [],
+    };
   const isComment = preview.response_type === "Comment";
   showCommentBox.value = isComment;
   showEmailBox.value = !isComment;

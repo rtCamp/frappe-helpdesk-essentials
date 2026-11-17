@@ -225,6 +225,7 @@ import { AttachmentIcon } from "@/components/icons";
 import SavedReplyActions from "@/components/SavedReplyActions/SavedReplyActions.vue";
 import { useTyping } from "@/composables/realtime";
 import { useStagedMacro } from "@/composables/useStagedMacro";
+import { reloadTicket } from "@/composables/useTicket";
 import { getUserEmailInfo } from "@/composables/useUserEmailInfo";
 import { replyComposer } from "@/pages/ticket/modalStates";
 import { useAuthStore } from "@/stores/auth";
@@ -489,11 +490,13 @@ const sendWithMacro = createResource({
   makeParams: () => ({
     ticket_id: props.ticketId,
     macro_name: stagedMacro.value?.name,
+    skip_fields: stagedMacro.value?.skip ?? [],
     reply: replyArgs(),
   }),
   onSuccess: () => {
     toast.success(__("Sent with {0}", [stagedMacro.value?.title]));
     stagedMacro.value = null;
+    reloadTicket(props.ticketId);
     onSent();
   },
   debounce: 300,

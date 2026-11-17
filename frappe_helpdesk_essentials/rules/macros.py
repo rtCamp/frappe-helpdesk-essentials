@@ -467,10 +467,12 @@ def submit_ticket_changes(
     field_updates: str | list[dict] | None = None,
     reply: str | dict | None = None,
     comment: str | dict | None = None,
+    skip_fields: str | list[str] | None = None,
 ) -> dict:
     """Apply a staged macro's changes and send the reply, or add the comment, in one request.
 
-    The changes are the macro's actions (`macro_name`), with `field_updates` on top; the message is what
+    The changes are the macro's actions (`macro_name`), with `field_updates` on top and without
+    `skip_fields`, the fields the agent changed by hand after staging the macro; the message is what
     the agent sends from the editor (`reply`: `{"message", "to", "cc", "bcc", "attachments",
     "from_email"}` as reply_via_agent takes them; `comment`: `{"content", "attachments"}`), not the
     macro's response. One trigger run sees the changes and the message together, and a failure anywhere (e.g.
@@ -483,6 +485,7 @@ def submit_ticket_changes(
     if isinstance(field_updates, str):
         field_updates = frappe.parse_json(field_updates)
     _validate_field_updates(field_updates)
+    skipped = {str(field).strip().lower() for field in (frappe.parse_json(skip_fields) or [])} if skip_fields else set()
     reply, comment = _as_dict(reply, _("Reply")), _as_dict(comment, _("Comment"))
     if reply and comment:
         frappe.throw(_("Send a reply or a comment, not both."))
@@ -500,8 +503,11 @@ def submit_ticket_changes(
 
     updated: list[str] = []
     with single_trigger_run(ticket.name):
-        if macro or field_updates:
-            updated = apply_field_updates(ticket, merged_macro_updates(macro, field_updates))
+        updates = {
+            field: value for field, value in merged_macro_updates(macro, field_updates).items() if field not in skipped
+        }
+        if updates:
+            updated = apply_field_updates(ticket, updates)
             # The message goes out from the saved ticket.
             ticket = frappe.get_doc("HD Ticket", ticket.name)
         if reply:

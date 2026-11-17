@@ -356,6 +356,19 @@ class TestMacroAllAtOnce(RulesTestCase):
         )
         self.assertEqual(self.trigger_runs(), 1)
 
+    def test_fields_changed_by_hand_after_staging_are_left_alone(self):
+        """The agent changed the priority after picking the macro; their value wins."""
+        frappe.db.set_value("HD Ticket", self.ticket.name, "priority", "Low")
+        macros.submit_ticket_changes(
+            self.ticket.name,
+            macro_name=self.macro.name,
+            comment={"content": "<p>Note</p>"},
+            skip_fields=["priority"],
+        )
+        self.assertEqual(frappe.db.get_value("HD Ticket", self.ticket.name, "priority"), "Low")
+        self.assertIn("escalated", tags(self.ticket.name))
+        self.assertEqual(assignees(self.ticket.name), [AGENT])
+
     def test_a_macro_with_its_response_in_one_request(self):
         macros.apply_macro(self.macro.name, self.ticket.name)
         self.assertTrue({"saw-reply-and-changes", "saw-changes"} <= tags(self.ticket.name))

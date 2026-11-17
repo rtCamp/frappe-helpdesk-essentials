@@ -1,4 +1,5 @@
-<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketHeader.vue: adds Re-triage and the awaiting-triage banner (AI triage). -->
+<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketHeader.vue: adds Re-triage and the awaiting-triage banner (AI triage),
+     and shows a staged macro's status, tinted, until it is sent. -->
 <template>
   <LayoutHeader>
     <template #left-header>
@@ -46,11 +47,15 @@
         <!-- Status -->
         <Dropdown :options="statusDropdown" placement="right">
           <template #default="{ open }">
-            <Button :label="__(ticket.doc.status)" ref="statusRef">
+            <Button
+              :label="__(shownStatus)"
+              ref="statusRef"
+              :class="{ 'macro-staged-status': stagedStatus }"
+            >
               <template #prefix>
                 <IndicatorIcon
                   :class="
-                    ticketStatusStore.getStatus(ticket.doc.status)?.parsed_color
+                    ticketStatusStore.getStatus(shownStatus)?.parsed_color
                   "
                 />
               </template>
@@ -96,6 +101,11 @@ import { setupCustomizations } from "@/composables/formCustomisation";
 import { useNotifyTicketUpdate } from "@/composables/realtime";
 import { useShortcut } from "@/composables/shortcuts";
 import { useView } from "@/composables/useView";
+import {
+  stagedUpdate,
+  unstageField,
+  useStagedMacro,
+} from "@/composables/useStagedMacro";
 import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
@@ -156,6 +166,19 @@ const activities = inject(ActivitiesSymbol)!;
 const showSubjectDialog = ref(false);
 
 const { notifyTicketUpdate } = useNotifyTicketUpdate(ticket.value?.name);
+
+// A staged macro's status shows until it is sent; picking a status by hand takes it out of the macro.
+const stagedMacroRef = computed(() =>
+  useStagedMacro(String(ticket.value.name)),
+);
+const stagedStatus = computed(() => {
+  const value = stagedUpdate(stagedMacroRef.value.value, "status")?.value;
+  return value ? String(value) : "";
+});
+const shownStatus = computed(
+  () => stagedStatus.value || ticket.value.doc.status,
+);
+
 const statusDropdown = computed(() => {
   const statuses =
     ticketStatusStore.statuses.data?.filter((s) => s.enabled) || [];
@@ -163,6 +186,7 @@ const statusDropdown = computed(() => {
     label: __(o.label_agent),
     value: o.label_agent,
     onClick: () => {
+      unstageField(stagedMacroRef.value, "status");
       notifyTicketUpdate("Status", o.label_agent);
       if (ticket.value.doc.status === o.label_agent) return;
       ticket.value.setValue.submit(
@@ -391,6 +415,9 @@ onMounted(() => {
 </script>
 
 <style>
+.macro-staged-status {
+  @apply !border-outline-blue-2 !bg-surface-cyan-1 !text-ink-blue-7;
+}
 .breadcrumbs button {
   background-color: inherit !important;
   &:hover,
