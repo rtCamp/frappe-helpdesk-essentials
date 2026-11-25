@@ -5,12 +5,18 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted } from "vue";
+import { provide, ref } from "vue";
 import ViewsList from "./ViewsList.vue";
 import ViewDetailView from "./ViewDetailView.vue";
-import { viewsActiveScreen } from "./viewsActiveScreen";
 
-onUnmounted(() => {
-  viewsActiveScreen.value = { screen: "list", data: null };
+export type ViewsActiveScreen = {
+  screen: "list" | "view";
+  data: Record<string, unknown> | null;
+};
+
+const viewsActiveScreen = ref<ViewsActiveScreen>({
+  screen: "list",
+  data: null,
 });
+provide("viewsActiveScreen", viewsActiveScreen);
 </script>

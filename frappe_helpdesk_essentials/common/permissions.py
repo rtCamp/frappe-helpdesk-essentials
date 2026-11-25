@@ -1,39 +1,19 @@
-"""Agent, manager and team membership checks for views and macros, based on stock Helpdesk roles."""
+"""Agent and team membership checks for views, macros and triage logs, based on stock Helpdesk's."""
 
 import frappe
-from pypika.queries import QueryBuilder
-
-MANAGER_ROLES = frozenset({"System Manager", "Agent Manager"})
-
-
-def is_manager(user: str | None = None) -> bool:
-    """Administrator, System Managers and Agent Managers, who see and manage every view and macro."""
-    user = user or frappe.session.user
-    return user == "Administrator" or bool(MANAGER_ROLES & set(frappe.get_roles(user)))
+from helpdesk.utils import get_agents_team, is_agent_manager
+from helpdesk.utils import is_agent as is_helpdesk_agent
 
 
 def is_agent(user: str | None = None) -> bool:
-    """Stock Helpdesk's agent check for any user; helpdesk.utils.is_agent only checks the session user."""
+    """Helpdesk's agent check, which also counts managers (System Managers) without the Agent role."""
     user = user or frappe.session.user
-    return is_manager(user) or "Agent" in frappe.get_roles(user) or bool(frappe.db.exists("HD Agent", {"name": user}))
-
-
-def team_member_subquery(user: str) -> QueryBuilder:
-    """Subquery of the enabled HD Teams `user` belongs to, using stock Helpdesk's membership rule."""
-    Team = frappe.qb.DocType("HD Team")
-    TeamMember = frappe.qb.DocType("HD Team Member")
-    return (
-        frappe.qb.from_(TeamMember)
-        .join(Team)
-        .on(Team.name == TeamMember.parent)
-        .select(TeamMember.parent)
-        .where(TeamMember.user == user)
-        .where(Team.disabled == 0)
-    )
+    return is_helpdesk_agent(user) or is_agent_manager(user)
 
 
 def user_teams(user: str) -> set[str]:
-    return {row[0] for row in team_member_subquery(user).run()}
+    """The enabled HD Teams `user` belongs to."""
+    return {team.team_name for team in get_agents_team(user)}
 
 
 # Permission types that only read a record; a hook that grants read grants these too.

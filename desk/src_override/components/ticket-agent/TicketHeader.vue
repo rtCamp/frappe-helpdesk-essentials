@@ -1,9 +1,9 @@
-<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketHeader.vue: adds Re-triage and the awaiting-triage banner (AI triage),
-     and shows a staged macro's status, tinted, until it is sent. -->
+<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketHeader.vue: adds Re-triage and the
+     awaiting-triage banner (AI triage), and shows a staged macro's status, tinted, until it is sent. -->
 <template>
   <LayoutHeader>
     <template #left-header>
-      <div class="flex flex-col truncate">
+      <div class="flex max-w-[60%] flex-col truncate">
         <Breadcrumbs :items="breadcrumbs" class="breadcrumbs -ms-0.5">
           <template #prefix="{ item }">
             <Icon
@@ -26,7 +26,7 @@
         <div v-if="normalActions.length" class="flex gap-2">
           <Button v-for="action in normalActions" v-bind="action">
             <template v-if="action.icon" #prefix>
-              <FeatherIcon :name="action.icon" class="h-4 w-4" />
+              <Icon :icon="action.icon" class="h-4 w-4" />
             </template>
           </Button>
         </div>
@@ -35,8 +35,8 @@
             <Dropdown v-slot="{ open }" :options="g.action">
               <Button :label="__(g.label)">
                 <template #suffix>
-                  <FeatherIcon
-                    :name="open ? 'chevron-up' : 'chevron-down'"
+                  <component
+                    :is="open ? LucideChevronUp : LucideChevronDown"
                     class="h-4"
                   />
                 </template>
@@ -45,12 +45,12 @@
           </div>
         </div>
         <!-- Status -->
-        <Dropdown :options="statusDropdown" placement="right">
+        <Dropdown :options="statusDropdown" align="end">
           <template #default="{ open }">
             <Button
               :label="__(shownStatus)"
               ref="statusRef"
-              :class="{ 'macro-staged-status': stagedStatus }"
+              :class="{ 'macro-staged': isStaged('status') }"
             >
               <template #prefix>
                 <IndicatorIcon
@@ -64,25 +64,19 @@
         </Dropdown>
         <!-- Core Actions + Custom Actions -->
         <Dropdown
-          v-if="groupedActions[0]?.items?.length >= 1"
+          v-if="groupedActions.length"
           :options="groupedActions"
-          placement="right"
+          align="end"
         >
-          <Button icon="lucide-more-horizontal" />
+          <Button
+            icon="lucide-more-horizontal"
+            :aria-label="__('More actions')"
+          />
         </Dropdown>
       </div>
     </template>
   </LayoutHeader>
-  <!-- Shown until the first triage's deferred "created" triggers have run. -->
-  <div
-    v-if="isTicketAwaitingTriage"
-    class="flex items-center gap-2 border-b border-violet-200 bg-violet-50 px-5 py-2 text-sm text-violet-800 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-400"
-  >
-    <LucideLoaderCircle class="h-3.5 w-3.5 shrink-0 animate-spin" />
-    <span>{{
-      __("AI triage is running. This ticket is read-only until it finishes.")
-    }}</span>
-  </div>
+  <TriageAwaitingBanner class="px-5" />
   <TicketMergeModal
     :ticket="ticket.doc"
     v-if="showMergeModal"
@@ -93,29 +87,25 @@
 </template>
 
 <script setup lang="ts">
+import LucideChevronUp from "~icons/lucide/chevron-up";
+import LucideChevronDown from "~icons/lucide/chevron-down";
+import Icon from "@helpdesk/shared/Icon.vue";
 import { MultipleAvatar } from "@/components";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import TicketMergeModal from "@/components/ticket/TicketMergeModal.vue";
 import { showMergeModal } from "@/pages/ticket/modalStates";
-import { setupCustomizations } from "@/composables/formCustomisation";
+import { setupCustomizations } from "@helpdesk/shared/formScripts";
 import { useNotifyTicketUpdate } from "@/composables/realtime";
-import { useShortcut } from "@/composables/shortcuts";
+import { useShortcut } from "@helpdesk/shared/shortcuts";
+import { reloadTicketFeed } from "@/composables/useTicket";
 import { useView } from "@/composables/useView";
-import {
-  stagedUpdate,
-  unstageField,
-  useStagedMacro,
-} from "@/composables/useStagedMacro";
+import { useTicketStagedMacro } from "@/composables/useStagedMacro";
+import { injectTicketTriage } from "@/composables/useTicketTriage";
 import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
 import { __ } from "@/translation";
-import {
-  ActivitiesSymbol,
-  CustomizationSymbol,
-  TicketSymbol,
-  View,
-} from "@/types";
+import { CustomizationSymbol, TicketSymbol, View } from "@/types";
 import { HDTicketStatus } from "@/types/doctypes";
 import { getIcon } from "@/utils";
 import {
@@ -138,13 +128,11 @@ import {
   watchEffect,
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import LucideMerge from "~icons/lucide/merge";
 import LucideBrain from "~icons/lucide/brain";
-import LucideLoaderCircle from "~icons/lucide/loader-circle";
-import { HDXTriageAwaitingSymbol, HDXTriageRetriageSymbol } from "@/hdx-types";
-import { useHdxPermissions } from "@/stores/hdxPermissions";
+import LucideMerge from "~icons/lucide/merge";
 import { IndicatorIcon } from "../icons";
 import TicketSubjectModal from "./TicketSubjectModal.vue";
+import TriageAwaitingBanner from "./TriageAwaitingBanner.vue";
 const { isAdmin } = useAuthStore();
 const { $dialog } = globalStore();
 
@@ -162,23 +150,17 @@ const ticketStatusStore = useTicketStatusStore();
 
 const ticket = inject(TicketSymbol)!;
 const customizations = inject(CustomizationSymbol)!;
-const activities = inject(ActivitiesSymbol)!;
 const showSubjectDialog = ref(false);
 
 const { notifyTicketUpdate } = useNotifyTicketUpdate(ticket.value?.name);
-
-// A staged macro's status shows until it is sent; picking a status by hand takes it out of the macro.
-const stagedMacroRef = computed(() =>
-  useStagedMacro(String(ticket.value.name)),
+// A staged macro's status shows until it is sent; picking a status by hand leaves the macro.
+const { isStaged, shownValue, unstage } = useTicketStagedMacro(
+  () => ticket.value.name
 );
-const stagedStatus = computed(() => {
-  const value = stagedUpdate(stagedMacroRef.value.value, "status")?.value;
-  return value ? String(value) : "";
-});
 const shownStatus = computed(
-  () => stagedStatus.value || ticket.value.doc.status,
+  () => shownValue("status", ticket.value.doc.status) as string
 );
-
+const triage = injectTicketTriage();
 const statusDropdown = computed(() => {
   const statuses =
     ticketStatusStore.statuses.data?.filter((s) => s.enabled) || [];
@@ -186,16 +168,12 @@ const statusDropdown = computed(() => {
     label: __(o.label_agent),
     value: o.label_agent,
     onClick: () => {
-      unstageField(stagedMacroRef.value, "status");
+      unstage("status");
       notifyTicketUpdate("Status", o.label_agent);
       if (ticket.value.doc.status === o.label_agent) return;
       ticket.value.setValue.submit(
         { status: o.label_agent },
-        {
-          onSuccess() {
-            activities.value.reload();
-          },
-        },
+        { onSuccess: () => reloadTicketFeed(ticket.value.name) }
       );
     },
     icon: () =>
@@ -237,13 +215,13 @@ function handleDeleteTicket() {
   $dialog({
     title: __(`Delete ticket #${ticket?.value?.name}`),
     message: __(
-      "Are you sure you want to delete this ticket? This is an irreversible action and cannot be undone.",
+      "Are you sure you want to delete this ticket? This is an irreversible action and cannot be undone."
     ),
     actions: [
       {
         label: __("Delete"),
         theme: "red",
-        iconLeft: "trash-2",
+        iconLeft: "lucide-trash-2",
         variant: "solid",
         onClick({ close }) {
           call("helpdesk.api.ticket.delete_ticket", {
@@ -281,13 +259,6 @@ const showMergeOption = computed(() => {
     ticketCount.data > 1
   );
 });
-const retriage = inject(HDXTriageRetriageSymbol, null);
-const isTicketAwaitingTriage = inject(
-  HDXTriageAwaitingSymbol,
-  computed(() => false),
-);
-const { perms: hdxPerms } = useHdxPermissions();
-
 const defaultActions = computed(() => {
   let items = [];
 
@@ -300,18 +271,11 @@ const defaultActions = computed(() => {
     });
   }
 
-  // Hidden while the first triage runs: re-triaging then would reset the
-  // record another worker is about to write.
-  if (
-    hdxPerms.ai_enabled &&
-    retriage &&
-    ticket.value.doc.status !== "Closed" &&
-    !isTicketAwaitingTriage.value
-  ) {
+  if (triage?.canRetriage(ticket.value.doc.status)) {
     items.push({
       label: __("Re-triage"),
       icon: LucideBrain,
-      onClick: () => retriage(),
+      onClick: triage.retriage,
     });
   }
 
@@ -319,7 +283,7 @@ const defaultActions = computed(() => {
     {
       group: __("Default actions"),
       hideLabel: true,
-      items,
+      options: items,
     },
   ];
 });
@@ -330,17 +294,12 @@ const deleteAction = computed(() => {
     {
       group: __("Default actions"),
       hideLabel: true,
-      items: [
+      options: [
         {
           label: __("Delete"),
-          component: h(Button, {
-            label: __("Delete"),
-            variant: "ghost",
-            iconLeft: "trash-2",
-            theme: "red",
-            style: "width: 100%; justify-content: flex-start;",
-            onClick: handleDeleteTicket,
-          }),
+          icon: "lucide-trash-2",
+          theme: "red",
+          onClick: handleDeleteTicket,
         },
       ],
     },
@@ -359,7 +318,7 @@ const groupedWithLabelActions = computed(() => {
     .filter((action) => action.buttonLabel && action.group)
     .forEach((action) => {
       let groupIndex = _actions.findIndex(
-        (a) => a.label === action.buttonLabel,
+        (a) => a.label === action.buttonLabel
       );
       if (groupIndex > -1) {
         _actions[groupIndex].action.push(action);
@@ -377,20 +336,20 @@ const groupedActions = computed(() => {
   let _actions = [];
   _actions = _actions.concat(defaultActions.value);
   _actions = _actions.concat(
-    actions.value.filter((action) => action.group && !__(action.buttonLabel)),
+    actions.value.filter((action) => action.group && !__(action.buttonLabel))
   );
   _actions = _actions.concat(deleteAction.value);
-  return _actions;
+  // Drop empty groups so the kebab hides when there is nothing to show. Form
+  // script actions are flat rows with no `options`, so they must survive.
+  return _actions.filter((action) => !action.options || action.options.length);
 });
 
 const customizationCtx = computed(() => ({
   doc: ticket?.value?.doc,
   call,
   router,
-  toast,
   $dialog: globalStore().$dialog,
   updateField,
-  createToast: toast.create,
 }));
 
 // to manage the correct  customization context for actions, happens because of navigation between tickets using buttons
@@ -398,7 +357,7 @@ watchEffect(async () => {
   if (customizations.value?.data) {
     await setupCustomizations(
       customizations.value.data,
-      customizationCtx.value,
+      customizationCtx.value
     );
 
     actions.value = [...(customizations.value?.data?._customActions || [])];
@@ -415,9 +374,6 @@ onMounted(() => {
 </script>
 
 <style>
-.macro-staged-status {
-  @apply !border-outline-blue-2 !bg-surface-cyan-1 !text-ink-blue-7;
-}
 .breadcrumbs button {
   background-color: inherit !important;
   &:hover,

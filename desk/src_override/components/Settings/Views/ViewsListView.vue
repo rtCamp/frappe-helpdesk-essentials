@@ -27,14 +27,17 @@
     </div>
     <div v-else>
       <div class="relative my-2">
-        <Input
+        <TextInput
           :model-value="search"
           :placeholder="__('Search by view name')"
           type="text"
-          icon-left="search"
-          debounce="300"
-          @input="search = $event"
-        />
+          :debounce="300"
+          @update:model-value="search = $event"
+        >
+          <template #prefix>
+            <LucideSearch class="size-4" />
+          </template>
+        </TextInput>
       </div>
       <div
         class="grid grid-cols-12 items-center gap-4 text-sm text-ink-gray-5 pt-4"
@@ -64,8 +67,9 @@
 <script setup lang="ts">
 import { computed, inject, ref } from "vue";
 import { __ } from "@/translation";
-import { Input, LoadingIndicator } from "frappe-ui";
+import { LoadingIndicator, TextInput } from "frappe-ui";
 import LucideLayoutList from "~icons/lucide/layout-list";
+import LucideSearch from "~icons/lucide/search";
 import ViewsListItem from "./ViewsListItem.vue";
 
 const viewsListData = inject("viewsListData");

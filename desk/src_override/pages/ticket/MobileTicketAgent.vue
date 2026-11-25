@@ -1,4 +1,6 @@
-<!-- Overrides helpdesk desk/src/pages/ticket/MobileTicketAgent.vue: adds the AI triage panel to the Details tab, the Re-triage button and the awaiting-triage banner. -->
+<!-- Overrides helpdesk desk/src/pages/ticket/MobileTicketAgent.vue: adds the AI triage panel to the Details
+     tab, the Re-triage button and the awaiting-triage banner, shows a staged macro's status, team and
+     assignee, tinted, until they are sent, and lets a field set by hand leave the macro. -->
 <template>
   <div class="flex flex-col">
     <LayoutHeader v-if="ticket.doc?.name">
@@ -9,18 +11,22 @@
         <div class="absolute end-0 pe-2">
           <Dropdown :options="dropdownOptions">
             <template #default="{ open }">
-              <Button :label="ticket.doc.status">
+              <Button
+                :label="shownValue('status', ticket.doc.status)"
+                :class="{ 'macro-staged': isStaged('status') }"
+              >
                 <template #prefix>
                   <IndicatorIcon
                     :class="
-                      ticketStatusStore.getStatus(ticket.doc.status)
-                        ?.parsed_color
+                      ticketStatusStore.getStatus(
+                        shownValue('status', ticket.doc.status)
+                      )?.parsed_color
                     "
                   />
                 </template>
                 <template #suffix>
-                  <FeatherIcon
-                    :name="open ? 'chevron-up' : 'chevron-down'"
+                  <component
+                    :is="open ? LucideChevronUp : LucideChevronDown"
                     class="h-4"
                   />
                 </template>
@@ -31,55 +37,59 @@
       </template>
     </LayoutHeader>
     <header
-      class="flex h-12 items-center justify-between py-[7px] px-3 border-b"
+      class="flex h-12 items-center justify-between gap-2 py-[7px] px-3 border-b"
       v-if="ticket.doc?.name"
     >
       <!-- left side -->
-      <div class="flex items-center gap-2 max-w-[65%]">
-        <Link
-          class="min-w-0 flex-1"
-          doctype="HD Team"
-          :hide-clear-button="true"
-          :model-value="ticket.doc.agent_group"
-          @update:model-value="(val) => updateField('agent_group', val)"
-        >
-          <!-- Same trigger styling as AssignTo so the header controls match -->
-          <template #target="{ togglePopover }">
-            <Button
-              variant="outline"
-              class="!flex !justify-start w-full active:!bg-inherit hover:shadow-sm [&>span]:w-full"
-              @click="togglePopover()"
-            >
-              <div class="flex items-center min-h-5 gap-2 w-full">
-                <span
-                  class="truncate"
-                  :class="
-                    ticket.doc.agent_group
-                      ? 'text-ink-gray-7'
-                      : 'text-ink-gray-5'
-                  "
-                >
-                  {{ ticket.doc.agent_group || __("Team") }}
-                </span>
-              </div>
-              <template #suffix>
-                <LucideChevronDown class="h-4 w-4 ms-auto text-ink-gray-5" />
-              </template>
-            </Button>
-          </template>
-        </Link>
-        <AssignTo class="min-w-0 flex-1" :hide-label="true" />
+      <div class="flex min-w-0 flex-1 items-center gap-2">
+        <!-- the width lives on the wrapper: a Combobox with its own #trigger
+             slot drops the class it is handed -->
+        <div v-if="showTeamPicker" class="min-w-0 flex-1">
+          <Link
+            doctype="HD Team"
+            :hide-clear-button="true"
+            :model-value="shownValue('agent_group', ticket.doc.agent_group)"
+            @update:model-value="(val) => updateField('agent_group', val)"
+          >
+            <!-- Same trigger styling as AssignTo so the header controls match -->
+            <template #trigger>
+              <Button
+                variant="outline"
+                class="!flex !justify-start w-full active:!bg-inherit hover:shadow-sm [&>span]:w-full"
+                :class="{ 'macro-staged': isStaged('agent_group') }"
+              >
+                <div class="flex items-center min-h-5 gap-2 w-full">
+                  <span
+                    class="truncate"
+                    :class="
+                      isStaged('agent_group')
+                        ? ''
+                        : ticket.doc.agent_group
+                        ? 'text-ink-gray-7'
+                        : 'text-ink-gray-5'
+                    "
+                  >
+                    {{
+                      shownValue("agent_group", ticket.doc.agent_group) ||
+                      __("Team")
+                    }}
+                  </span>
+                </div>
+                <template #suffix>
+                  <LucideChevronDown class="h-4 w-4 ms-auto text-ink-gray-5" />
+                </template>
+              </Button>
+            </template>
+          </Link>
+        </div>
+        <div class="min-w-0 flex-1">
+          <StagedMacroAssignTo :hide-label="true" />
+        </div>
       </div>
       <!-- right side -->
       <div class="flex items-center gap-2">
-        <!-- Hidden while the first triage is still running. -->
         <Button
-          v-if="
-            hdxPerms.ai_enabled &&
-            triage?.status &&
-            ticket.doc.status !== 'Closed' &&
-            !isAwaitingTriage
-          "
+          v-if="triage?.status && canRetriage(ticket.doc.status)"
           :label="__('Re-triage')"
           @click="retriage()"
         >
@@ -93,27 +103,47 @@
         />
       </div>
     </header>
-    <!-- Shown until the first triage's deferred "created" triggers have run. -->
+    <TriageAwaitingBanner v-if="ticket.doc?.name" class="px-3" />
     <div
-      v-if="ticket.doc?.name && isAwaitingTriage"
-      class="flex items-center gap-2 border-b border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-400"
+      v-if="ticket.doc?.name"
+      :key="ticketId"
+      class="flex min-h-0 flex-1 overflow-x-hidden"
     >
-      <LucideLoaderCircle class="h-3.5 w-3.5 shrink-0 animate-spin" />
-      <span>{{
-        __("AI triage is running. This ticket is read-only until it finishes.")
-      }}</span>
-    </div>
-    <div v-if="ticket.doc?.name" class="flex flex-1 overflow-x-hidden">
-      <div class="flex flex-1 flex-col overflow-x-hidden">
-        <div class="flex-1 flex flex-col">
+      <div class="flex min-h-0 flex-1 flex-col overflow-x-hidden">
+        <div class="flex min-h-0 flex-1 flex-col">
           <Tabs
-            :modelValue="tabIndex"
-            :tabs="tabs"
+            :modelValue="activeTab"
             @update:modelValue="changeTabTo"
-            class="[&_[role='tab']]:px-0 [&_[role='tablist']]:px-3 [&_[role='tablist']]:gap-7.5"
+            class="flex flex-col flex-1 overflow-hidden"
           >
-            <template #tab-panel="{ tab }">
-              <div v-if="tab.name === 'details'">
+            <div class="flex shrink-0">
+              <!-- Scroll here so the active underline isn't clipped. -->
+              <div class="min-w-0 flex-1 overflow-x-auto hide-scrollbar">
+                <TabList size="md" class="w-max min-w-full px-3 py-1.5">
+                  <TabTrigger
+                    v-for="tab in visibleTabs"
+                    :key="tab.value"
+                    :value="tab.value"
+                    :label="tab.label"
+                    :icon-left="tab.iconLeft"
+                  />
+                </TabList>
+              </div>
+              <!-- own border, so the tab underline runs on beneath it -->
+              <div
+                v-if="activeTab === 'call'"
+                class="flex items-center border-b border-outline-gray-1 pe-3"
+              >
+                <TicketCallActions />
+              </div>
+            </div>
+            <TabPanel
+              v-for="tab in visibleTabs"
+              :key="tab.value"
+              :value="tab.value"
+              class="min-h-0 flex-1 flex-col overflow-auto data-[state=active]:flex"
+            >
+              <div v-if="tab.value === 'details'">
                 <!-- ticket contact info -->
                 <TicketAgentContact
                   v-if="contact.data"
@@ -156,33 +186,25 @@
                 </h3>
                 <TicketAgentFields
                   :ticket="ticketWithFields"
-                  @update="
-                    ({ field, value }) =>
-                      ticket.setValue.submit({ [field]: value })
-                  "
+                  @update="({ field, value }) => updateField(field, value)"
                   class="!border-0"
                 />
-                <TicketTriageSection v-if="triage?.status" class="px-2" />
+                <TicketTriageSection class="px-2" />
               </div>
 
               <!-- Rest Activities -->
-              <TicketAgentActivities
+              <TicketTimeline
                 v-else
-                ref="ticketAgentActivitiesRef"
-                :activities="filterActivities(tab.name)"
-                :title="tab.label"
-                :ticket-status="ticket.doc?.status"
-                @update="() => reloadTicket(props.ticketId)"
-                @email:reply="
-                  (e) => {
-                    communicationAreaRef.replyToEmail(e);
-                  }
-                "
+                ref="timelineRef"
+                :ticket-id="String(ticket.doc?.name)"
+                :tab="tab.value"
+                :tab-label="tab.label"
+                @email:reply="(e) => communicationAreaRef?.replyToEmail(e)"
               />
-            </template>
+            </TabPanel>
           </Tabs>
           <CommunicationArea
-            class="sticky bottom-0 z-50 bg-surface-base"
+            class="bg-surface-base"
             ref="communicationAreaRef"
             v-model="ticket.doc"
             :ticketId="ticket.doc?.name"
@@ -193,8 +215,7 @@
             @update="
               () => {
                 reloadTicket(props.ticketId);
-                tabIndex !== 0 &&
-                  ticketAgentActivitiesRef?.scrollToLatestActivity();
+                timelineRef[0]?.reload();
               }
             "
           />
@@ -244,6 +265,9 @@
 </template>
 
 <script setup lang="ts">
+import LucideChevronUp from "~icons/lucide/chevron-up";
+import LucideChevronDown from "~icons/lucide/chevron-down";
+import LucideBrain from "~icons/lucide/brain";
 import { __ } from "@/translation";
 import {
   Breadcrumbs,
@@ -252,8 +276,10 @@ import {
   Dialog,
   Dropdown,
   FormControl,
+  TabList,
+  TabPanel,
   Tabs,
-  toast,
+  TabTrigger,
 } from "frappe-ui";
 import {
   computed,
@@ -264,6 +290,7 @@ import {
   PropType,
   provide,
   ref,
+  watch,
   watchEffect,
 } from "vue";
 
@@ -276,30 +303,23 @@ import {
   IndicatorIcon,
   PhoneIcon,
 } from "@/components/icons";
-import { TicketAgentActivities } from "@/components/ticket";
+import TicketCallActions from "@/components/ticket/TicketCallActions.vue";
+import TicketTimeline from "@/components/ticket-agent/timeline/TicketTimeline.vue";
 
-import CustomActions from "@/components/CustomActions.vue";
-import AssignTo from "@/components/ticket-agent/AssignTo.vue";
+// Lives in studio/ so Studio pages can use it as a block too.
+import CustomActions from "../../../../studio/helpdesk/components/header/CustomActions.vue";
+import StagedMacroAssignTo from "@/components/ticket-agent/StagedMacroAssignTo.vue";
+import TicketTriageSection from "@/components/ticket-agent/TicketTriageSection.vue";
+import TriageAwaitingBanner from "@/components/ticket-agent/TriageAwaitingBanner.vue";
 import SetContactPhoneModal from "@/components/ticket/SetContactPhoneModal.vue";
 import TicketSLA from "@/components/ticket-agent/TicketSLA.vue";
 import TicketAgentFields from "@/components/ticket/TicketAgentFields.vue";
-import TicketTriageSection from "@/components/ticket-agent/TicketTriageSection.vue";
-import { useTicketTriage } from "@/composables/useTicketTriage";
-import {
-  HDXTicketTriageSymbol,
-  HDXTriageAwaitingSymbol,
-  HDXTriageReloadSymbol,
-  HDXTriageRetriageSymbol,
-} from "@/hdx-types";
-import { useHdxPermissions } from "@/stores/hdxPermissions";
-import LucideBrain from "~icons/lucide/brain";
-import LucideLoaderCircle from "~icons/lucide/loader-circle";
-import {
-  parseField,
-  setupCustomizations,
-} from "@/composables/formCustomisation";
+import { parseField } from "@/composables/fieldDependsOn";
+import { setupCustomizations } from "@helpdesk/shared/formScripts";
 import { useScreenSize } from "@/composables/screen";
 import { useActiveTabManager } from "@/composables/useActiveTabManager";
+import { useTicketStagedMacro } from "@/composables/useStagedMacro";
+import { provideTicketTriage } from "@/composables/useTicketTriage";
 import {
   reloadTicket,
   revalidateTicket,
@@ -310,17 +330,14 @@ import { getMeta } from "@/stores/meta";
 import { useTelephonyStore } from "@/stores/telephony";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
 import {
-  ActivitiesSymbol,
   AssigneeSymbol,
   Customizations,
   CustomizationSymbol,
-  FeedbackActivity,
   RecentSimilarTicketsSymbol,
   Resource,
   TabObject,
   TicketContactSymbol,
   TicketSymbol,
-  TicketTab,
 } from "@/types";
 import { HDTicketStatus } from "@/types/doctypes";
 import { storeToRefs } from "pinia";
@@ -333,11 +350,9 @@ const ticketStatusStore = useTicketStatusStore();
 const router = useRouter();
 const { $dialog } = globalStore();
 
-const ticketAgentActivitiesRef = ref<InstanceType<
-  typeof TicketAgentActivities
-> | null>(null);
+const timelineRef = ref<InstanceType<typeof TicketTimeline>[]>([]);
 const communicationAreaRef = ref<InstanceType<typeof CommunicationArea> | null>(
-  null,
+  null
 );
 
 const subjectInput = ref(null);
@@ -354,10 +369,13 @@ const props = defineProps({
 });
 
 const ticketComposable = computed(() => useTicket(props.ticketId));
+// A staged macro's status and team show until sent; a field set by hand leaves the macro.
+const { isStaged, shownValue, unstage } = useTicketStagedMacro(
+  () => props.ticketId
+);
 const ticket = computed(() => ticketComposable.value.ticket);
 const assignees = computed(() => ticketComposable.value.assignees);
 const contact = computed(() => ticketComposable.value.contact);
-const activities = computed(() => ticketComposable.value.activities);
 
 const customizations: Resource<Customizations> = createResource({
   url: "helpdesk.helpdesk.doctype.hd_ticket.api.get_ticket_customizations",
@@ -369,6 +387,7 @@ const customizations: Resource<Customizations> = createResource({
 const { getField, getFields } = getMeta("HD Ticket");
 
 function updateField(name: string, value: string) {
+  unstage(name);
   ticket.value.setValue.submit({ [name]: value });
 }
 
@@ -376,14 +395,12 @@ const customizationCtx = computed(() => ({
   doc: ticket.value?.doc,
   call,
   router,
-  toast,
   $dialog,
   updateField,
-  createToast: toast.create,
 }));
 
 watchEffect(async () => {
-  if (customizations.data) {
+  if (customizations.data && ticket.value.doc) {
     await setupCustomizations(customizations.data, customizationCtx.value);
     customActions.value = [...(customizations.data?._customActions || [])];
   }
@@ -397,8 +414,8 @@ const mobileCustomActions = computed(() => {
 
   for (const action of customActions.value) {
     if (action.group) {
-      // Grouped action (with or without buttonLabel) — flatten its items
-      for (const item of action.items || []) {
+      // Grouped action (with or without buttonLabel) — flatten its options
+      for (const item of action.options || []) {
         items.push({ label: item.label, onClick: item.onClick });
       }
     } else {
@@ -409,8 +426,12 @@ const mobileCustomActions = computed(() => {
 
   if (!items.length) return [];
 
-  return [{ group: "Actions", hideLabel: true, items }];
+  return [{ group: "Actions", hideLabel: true, options: items }];
 });
+
+const showTeamPicker = computed(() =>
+  (customizations.data?.fields || []).some((f) => f.fieldname === "agent_group")
+);
 
 const ticketFields = computed(() => {
   if (!customizations.data || !ticket.value.doc) return [];
@@ -425,9 +446,9 @@ const ticketFields = computed(() => {
     "subject",
     "status",
   ];
-  let custom_fields = customizations.data?.custom_fields || [];
+  let custom_fields = customizations.data?.fields || [];
   custom_fields = custom_fields.filter(
-    (f) => !coreFieldNames.includes(f.fieldname),
+    (f) => !coreFieldNames.includes(f.fieldname)
   );
 
   return custom_fields
@@ -462,36 +483,24 @@ const ticketWithFields = computed(() => ({
 }));
 
 provide(TicketSymbol, ticket);
-
-// Triage is fetched only while AI triage is enabled.
-const { perms: hdxPerms, init: initHdx } = useHdxPermissions();
-initHdx();
-const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(
-  () => (hdxPerms.ai_enabled ? props.ticketId : ""),
+const { triage, retriage, canRetriage } = provideTicketTriage(() =>
+  String(props.ticketId)
 );
-provide(HDXTicketTriageSymbol, triage);
-provide(HDXTriageReloadSymbol, reloadTriage);
-provide(HDXTriageRetriageSymbol, retriage);
-provide(HDXTriageAwaitingSymbol, isAwaitingTriage);
 provide(
   AssigneeSymbol,
-  computed(() => ticketComposable.value.assignees),
+  computed(() => ticketComposable.value.assignees)
 );
 provide(
   TicketContactSymbol,
-  computed(() => ticketComposable.value.contact),
+  computed(() => ticketComposable.value.contact)
 );
 provide(
   CustomizationSymbol,
-  computed(() => customizations),
+  computed(() => customizations)
 );
 provide(
   RecentSimilarTicketsSymbol,
-  computed(() => ticketComposable.value.recentSimilarTickets),
-);
-provide(
-  ActivitiesSymbol,
-  computed(() => ticketComposable.value.activities),
+  computed(() => ticketComposable.value.recentSimilarTickets)
 );
 provide("communicationArea", communicationAreaRef);
 provide("makeCall", () => {
@@ -523,192 +532,59 @@ const breadcrumbs = computed(() => {
 });
 
 const dropdownOptions = computed(() =>
-  ticketStatusStore.statuses.data?.map((o: HDTicketStatus) => ({
-    label: o.label_agent,
-    value: o.label_agent,
-    onClick: () => ticket.value.setValue.submit({ status: o.label_agent }),
-    icon: () =>
-      h(IndicatorIcon, {
-        class: o.parsed_color,
-      }),
-  })),
+  ticketStatusStore.statuses.data
+    ?.filter((o: HDTicketStatus) => o.enabled)
+    .map((o: HDTicketStatus) => ({
+      label: o.label_agent,
+      value: o.label_agent,
+      onClick: () => updateField("status", o.label_agent),
+      icon: () =>
+        h(IndicatorIcon, {
+          class: o.parsed_color,
+        }),
+    }))
 );
 
 const tabs: ComputedRef<TabObject[]> = computed(() => {
   const _tabs = [
     {
-      name: "details",
+      value: "details",
       label: __("Details"),
-      icon: DetailsIcon,
+      iconLeft: DetailsIcon,
       condition: () => isMobileView.value,
     },
     {
-      name: "activity",
+      value: "activity",
       label: __("Activity"),
-      icon: ActivityIcon,
+      iconLeft: ActivityIcon,
     },
     {
-      name: "email",
+      value: "email",
       label: __("Emails"),
-      icon: EmailIcon,
+      iconLeft: EmailIcon,
     },
     {
-      name: "comment",
+      value: "comment",
       label: __("Comments"),
-      icon: CommentIcon,
+      iconLeft: CommentIcon,
     },
   ];
 
   if (isCallingEnabled.value) {
     _tabs.push({
-      name: "call",
+      value: "call",
       label: __("Calls"),
-      icon: PhoneIcon,
+      iconLeft: PhoneIcon,
     });
   }
   return _tabs;
 });
 
-const { tabIndex, changeTabTo } = useActiveTabManager(tabs);
+const visibleTabs = computed(() =>
+  tabs.value.filter((tab) => !tab.condition || tab.condition())
+);
 
-const _activities = computed(() => {
-  if (!activities.value?.data) {
-    return [];
-  }
-
-  const emailProps = activities.value.data.communications.map(
-    (email, idx: number) => {
-      return {
-        subject: email.subject,
-        content: email.content,
-        sender: { name: email.user.email, full_name: email.user.name },
-        to: email.recipients,
-        type: "email",
-        key: email.creation,
-        cc: email.cc,
-        bcc: email.bcc,
-        creation: email.communication_date || email.creation,
-        attachments: email.attachments,
-        name: email.name,
-        deliveryStatus: email.delivery_status,
-        isFirstEmail: idx === 0,
-      };
-    },
-  );
-
-  const commentProps = activities.value.data.comments.map((comment) => {
-    return {
-      name: comment.name,
-      type: "comment",
-      key: comment.creation,
-      commentedBy: comment.commented_by,
-      commenter: comment.user.name,
-      creation: comment.creation,
-      content: comment.content,
-      attachments: comment.attachments,
-    };
-  });
-
-  activities.value.data.history.map((h) => {
-    if (h.action && h.owner && h.action.includes(h.owner)) {
-      h.action = h.action.replace(h.owner, "themselves");
-    }
-    return h;
-  });
-
-  const historyProps = [
-    ...activities.value.data.history,
-    ...activities.value.data.views,
-  ].map((h) => {
-    return {
-      type: "history",
-      key: h.creation,
-      content: h.action ? h.action : __("viewed this"),
-      creation: h.creation,
-      user: h.user.name + " ",
-    };
-  });
-
-  const callProps = activities.value.data.calls.map((call) => {
-    return {
-      ...call,
-      type: "call",
-      name: call.name,
-      key: call.creation,
-      call_type: call.type,
-      content: `${call.caller || "Unknown"} made a call to ${
-        call.receiver || "Unknown"
-      }`,
-      duration: call.duration ? call.duration + "s" : "0s",
-    };
-  });
-
-  const sorted = [
-    ...emailProps,
-    ...commentProps,
-    ...historyProps,
-    ...callProps,
-  ].sort(
-    (a, b) => new Date(a.creation).getTime() - new Date(b.creation).getTime(),
-  );
-
-  const data = [];
-  let i = 0;
-
-  while (i < sorted.length) {
-    const currentActivity = sorted[i];
-    if (currentActivity.type === "history") {
-      currentActivity.relatedActivities = [currentActivity];
-      for (let j = i + 1; j < sorted.length + 1; j++) {
-        const nextActivity = sorted[j];
-
-        if (
-          nextActivity &&
-          nextActivity.user === currentActivity.user &&
-          nextActivity.content !== "viewed this" &&
-          !nextActivity.content.includes("assigned") &&
-          !nextActivity.content.includes("unassigned")
-        ) {
-          currentActivity.relatedActivities.push(nextActivity);
-        } else {
-          data.push(currentActivity);
-          i = j - 1;
-          break;
-        }
-      }
-    } else {
-      data.push(currentActivity);
-    }
-    i++;
-  }
-
-  if (ticket.value.doc?.feedback_rating === 0) {
-    return data;
-  }
-  const feedbackActivity: FeedbackActivity[] = [
-    {
-      type: "feedback",
-      key: "feedback-activity",
-      feedback_rating: ticket.value?.doc?.feedback_rating,
-      feedback_extra: ticket.value?.doc?.feedback_extra,
-      feedback: ticket.value?.doc?.feedback,
-      sender: {
-        name: ticket.value?.doc?.raised_by,
-        full_name: ticket.value?.doc?.contact,
-      },
-    },
-  ];
-  data.push(...feedbackActivity);
-
-  return data;
-});
-
-function filterActivities(eventType: TicketTab) {
-  if (eventType === "activity") {
-    return _activities.value;
-  }
-  return _activities.value.filter((activity) => activity.type === eventType);
-}
+const { activeTab, changeTabTo } = useActiveTabManager(tabs);
 
 onMounted(() => {
   document.title = props.ticketId;
@@ -716,6 +592,8 @@ onMounted(() => {
   // in place (mobile has no live socket refresh to keep the cache current).
   revalidateTicket(props.ticketId);
 });
+
+watch(ticket, (ticket) => ticket.markSeen.reload(), { immediate: true });
 
 onUnmounted(() => {
   document.title = "Helpdesk";

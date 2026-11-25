@@ -10,7 +10,7 @@
       <p class="text-p-sm max-w-md text-ink-gray-6">
         {{
           __(
-            "Every saved ticket view. Disabled views are hidden from everyone; team views are offered only to members of their teams.",
+            "Every saved ticket view. Disabled views are hidden from everyone; team views are offered only to members of their teams."
           )
         }}
       </p>
@@ -20,7 +20,7 @@
         :label="__('New')"
         theme="gray"
         variant="solid"
-        icon-left="plus"
+        icon-left="lucide-plus"
         @click="goToNew()"
       />
     </template>
@@ -32,11 +32,13 @@
 
 <script setup lang="ts">
 import { createResource, Button } from "frappe-ui";
-import { provide } from "vue";
+import { inject, provide, type Ref } from "vue";
 import { __ } from "@/translation";
 import ViewsListView from "./ViewsListView.vue";
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
-import { viewsActiveScreen } from "./viewsActiveScreen";
+import type { ViewsActiveScreen } from "./Views.vue";
+
+const viewsActiveScreen = inject<Ref<ViewsActiveScreen>>("viewsActiveScreen")!;
 
 const viewsListData = createResource({
   url: "frappe_helpdesk_essentials.views.api.get_all_views",

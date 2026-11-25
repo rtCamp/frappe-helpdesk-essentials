@@ -2,13 +2,13 @@
 <template>
   <div
     v-if="readonly"
-    class="rounded-lg border border-outline-amber-2 bg-surface-amber-1 px-4 py-3 text-sm text-ink-amber-6"
+    class="rounded-6 border border-outline-amber-2 bg-surface-amber-1 px-4 py-3 text-sm text-ink-amber-6"
   >
     {{ __("You do not have permission to edit this macro.") }}
   </div>
   <!-- The card scrolls internally so added actions never grow the page or dialog. -->
   <div
-    class="border border-outline-gray-1 rounded-lg bg-surface-base flex flex-col flex-1 min-h-0 overflow-hidden"
+    class="border border-outline-gray-1 rounded-6 bg-surface-base flex flex-col flex-1 min-h-0 overflow-hidden"
   >
     <div class="p-4 flex flex-col gap-4 overflow-y-auto min-h-0">
       <div class="flex flex-col gap-5">
@@ -22,7 +22,7 @@
               type="text"
               size="sm"
               variant="subtle"
-              max-length="140"
+              maxlength="140"
               :disabled="readonly"
               @change="$emit('validate', 'title')"
             />
@@ -100,11 +100,14 @@
             v-if="macroData.has_response"
             v-model="macroData.response_type"
             class="w-full sm:w-auto max-sm:[&>div>div]:flex-1 max-sm:[&_button]:w-full"
-            :buttons="[
-              { label: __('Communication'), value: 'Communication' },
-              { label: __('Comment'), value: 'Comment' },
+            :options="[
+              {
+                label: __('Communication'),
+                value: 'Communication',
+                disabled: readonly,
+              },
+              { label: __('Comment'), value: 'Comment', disabled: readonly },
             ]"
-            :disabled="readonly"
           />
         </div>
         <div v-if="macroData.has_response" class="flex flex-col gap-1">
@@ -116,25 +119,14 @@
             }}
             <span class="text-ink-red-6">*</span>
           </span>
-          <TextEditor
-            editor-class="!prose-sm max-w-full bg-surface-gray-2 overflow-auto min-h-80 max-h-80 py-3 px-4"
-            :content="macroData.response"
-            :starterkit-options="{ heading: { levels: [2, 3, 4, 5, 6] } }"
+          <TemplateEditor
+            v-model="macroData.response"
             :placeholder="__('Response body — type {{ to insert variables')"
-            :bubble-menu="false"
-            :extensions="[jinjaExtension]"
             :editable="!readonly"
-            :upload-args="{ private: false }"
-            class="border border-outline-gray-2 rounded-md"
-            @change="(val: string) => $emit('response-change', val)"
-          >
-            <template v-if="!readonly" #bottom>
-              <TextEditorFixedMenu
-                class="overflow-x-auto w-full"
-                :buttons="textEditorMenuButtons"
-              />
-            </template>
-          </TextEditor>
+            editor-class="min-h-80 max-h-80 overflow-auto py-3 px-4 bg-surface-gray-2"
+            class="border border-outline-gray-2 rounded-5"
+            @update:model-value="$emit('validate', 'response')"
+          />
           <!-- Only the edit page passes attachments; the create dialog has none. -->
           <template v-if="attachments !== undefined">
             <div v-if="attachments.length" class="flex flex-wrap gap-2 mt-2">
@@ -145,9 +137,8 @@
                 :url="attachment.file_url"
               >
                 <template v-if="!readonly" #suffix>
-                  <FeatherIcon
+                  <LucideX
                     class="h-3.5 cursor-pointer"
-                    name="x"
                     @click.stop="$emit('remove-attachment', attachment)"
                   />
                 </template>
@@ -158,11 +149,9 @@
               class="mt-2 flex items-center gap-3"
             >
               <FileUploader
-                :upload-args="{
-                  doctype: 'HDX Macro',
-                  docname: macroData.name,
-                  private: true,
-                }"
+                doctype="HDX Macro"
+                :docname="macroData.name"
+                :private="true"
                 :file-types="[
                   '.pdf',
                   '.doc',
@@ -191,7 +180,7 @@
                     @click="openFileSelector()"
                   >
                     <template #prefix>
-                      <FeatherIcon name="paperclip" class="h-3.5 w-3.5" />
+                      <LucidePaperclip class="h-3.5 w-3.5" />
                     </template>
                   </Button>
                 </template>
@@ -226,8 +215,7 @@
               ({{ macroData.actions.length }})
             </span>
           </span>
-          <FeatherIcon
-            name="chevron-down"
+          <LucideChevronDown
             class="h-4 w-4 text-ink-gray-4 transition-transform duration-200"
             :class="{ 'rotate-180': actionsOpen }"
           />
@@ -236,16 +224,16 @@
         <div v-show="actionsOpen" class="flex flex-col gap-3">
           <div
             v-if="macroData.actions.length === 0 && !readonly"
-            class="flex p-4 items-center cursor-pointer justify-center gap-2 text-sm border border-dashed border-outline-gray-2 text-ink-gray-4 rounded-md hover:bg-surface-gray-1 transition"
-            @click="$emit('add-action')"
+            class="flex p-4 items-center cursor-pointer justify-center gap-2 text-sm border border-dashed border-outline-gray-2 text-ink-gray-4 rounded-5 hover:bg-surface-gray-1 transition"
+            @click="addAction"
           >
-            <FeatherIcon name="plus" class="h-4 w-4" />
+            <LucidePlus class="h-4 w-4" />
             {{ __("Add an action") }}
           </div>
 
           <div
             v-else-if="macroData.actions.length === 0 && readonly"
-            class="flex p-4 items-center justify-center gap-2 text-sm border border-dashed border-outline-gray-1 text-ink-gray-4 rounded-md"
+            class="flex p-4 items-center justify-center gap-2 text-sm border border-dashed border-outline-gray-1 text-ink-gray-4 rounded-5"
           >
             {{ __("No field actions") }}
           </div>
@@ -253,7 +241,7 @@
           <div
             v-for="(action, idx) in macroData.actions"
             :key="idx"
-            class="macro-action-row flex flex-col gap-3 border border-outline-gray-1 rounded-lg p-4"
+            class="macro-action-row flex flex-col gap-3 border border-outline-gray-1 rounded-6 p-4"
           >
             <div class="overflow-x-auto">
               <div class="flex items-end gap-2 min-w-[400px]">
@@ -264,14 +252,16 @@
                     <label class="text-xs font-medium text-ink-gray-5">{{
                       __("Field")
                     }}</label>
-                    <Autocomplete
+                    <Combobox
+                      class="w-full"
+                      trigger="button"
                       :options="ticketFieldOptions"
-                      :value="getFieldOption(action.field)"
+                      :model-value="getFieldOption(action.field)?.value ?? null"
                       size="sm"
                       :placeholder="__('Select field')"
                       :disabled="readonly"
-                      @change="
-                        (val: any) => $emit('action-field-change', action, val)
+                      @update:selected-option="
+                        (val: any) => onActionFieldChange(action, val)
                       "
                     />
                   </div>
@@ -288,49 +278,54 @@
                       :disabled="readonly"
                     />
                     <PersonAutocomplete
-                      v-else-if="isAssigneeAction(action.field)"
+                      v-else-if="
+                        isAssigneeAction(action.field) ||
+                        isFollowerAction(action.field)
+                      "
                       :value="action.value"
                       :options="agentOptions"
                       size="sm"
-                      :placeholder="__('Select assignee')"
+                      :placeholder="
+                        isAssigneeAction(action.field)
+                          ? __('Select assignee')
+                          : __('Select agent')
+                      "
                       :disabled="readonly"
                       @change="
                         (opt: { value: string } | null) =>
                           (action.value = opt?.value || '')
                       "
                     />
-                    <Link
-                      v-else-if="isFollowerAction(action.field)"
-                      doctype="HD Agent"
-                      :value="action.value"
-                      :placeholder="__('Select agent')"
-                      :disabled="readonly"
-                      hide-clear-button
-                      hide-me
-                      show-description
-                      @change="(val: string) => (action.value = val || '')"
-                    />
-                    <Autocomplete
+                    <Combobox
                       v-else-if="
                         getFieldMeta(action.field)?.fieldtype === 'Select'
                       "
+                      class="w-full"
+                      trigger="button"
                       :options="getSelectOptions(action.field)"
-                      :value="getSelectOption(action.field, action.value)"
+                      :model-value="
+                        getSelectOption(action.field, action.value)?.value ??
+                        null
+                      "
                       size="sm"
                       :placeholder="__('Value')"
                       :disabled="readonly"
-                      @change="(val: any) => (action.value = val?.value || '')"
+                      @update:selected-option="
+                        (val: any) => (action.value = val?.value || '')
+                      "
                     />
-                    <Autocomplete
+                    <Combobox
                       v-else-if="
                         getFieldMeta(action.field)?.fieldtype === 'Check'
                       "
+                      class="w-full"
+                      trigger="button"
                       :options="checkOptions"
-                      :value="getCheckOption(action.value)"
+                      :model-value="getCheckOption(action.value)?.value ?? null"
                       size="sm"
                       :placeholder="__('Value')"
                       :disabled="readonly"
-                      @change="
+                      @update:selected-option="
                         (val: any) =>
                           (action.value = normalizeCheckValue(val?.value))
                       "
@@ -409,10 +404,10 @@
                 <Button
                   v-if="!readonly"
                   variant="ghost"
-                  icon="trash-2"
+                  icon="lucide-trash-2"
                   size="sm"
                   theme="red"
-                  @click="$emit('remove-action', idx)"
+                  @click="macroData.actions.splice(idx, 1)"
                 />
               </div>
             </div>
@@ -423,10 +418,10 @@
             class="flex items-center gap-2"
           >
             <Button
-              icon-left="plus"
+              icon-left="lucide-plus"
               :label="__('Add action')"
               size="sm"
-              @click="$emit('add-action')"
+              @click="addAction"
             />
           </div>
         </div>
@@ -436,114 +431,63 @@
       </div>
     </div>
   </div>
-
-  <!-- Suggestions for {{ variables typed in the response editor. -->
-  <JinjaDropdown
-    :active="jinjaState.active"
-    :items="jinjaState.items"
-    :selected-index="jinjaState.selectedIndex"
-    :anchor-rect="jinjaState.cursorRect"
-    @select="jinjaInsertVariable"
-    @hover="(i: number) => (jinjaState.selectedIndex = i)"
-  />
 </template>
 
 <script setup lang="ts">
-import { AttachmentItem, Autocomplete } from "@/components";
+import { AttachmentItem } from "@/components";
 import Link from "@/components/frappe-ui/Link.vue";
 import PersonAutocomplete from "@/components/PersonAutocomplete.vue";
+import TemplateEditor from "@/components/rules/TemplateEditor.vue";
 import TagMultiSelect from "@/components/trigger/TagMultiSelect.vue";
 import LinkMultiSelect from "@/components/frappe-ui/LinkMultiSelect.vue";
-import { useJinjaVariables } from "@/composables/useJinjaVariables";
-import { createJinjaSuggestion } from "@/components/trigger/JinjaSuggestion";
-import JinjaDropdown from "@/components/jinja-variables/JinjaDropdown.vue";
+import { usePersonOptions } from "@/composables/usePersonOptions";
 import {
   Button,
+  Combobox,
   DatePicker,
   DateTimePicker,
   ErrorMessage,
-  FeatherIcon,
   FileUploader,
   FormControl,
   Switch,
   TabButtons,
-  TextEditor,
-  TextEditorFixedMenu,
   TimePicker,
 } from "frappe-ui";
 import { computed, nextTick, ref, watch } from "vue";
 import { __ } from "@/translation";
+import { getDateFormat, getTimeFormat } from "@/utils";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
-import { canOfferMacroScope, macroTeamFilter } from "./macroPermissions";
-import UserIcon from "~icons/lucide/user";
-import UsersIcon from "~icons/lucide/users";
-import GlobeIcon from "~icons/lucide/globe";
+import {
+  isMacroAdmin,
+  MACRO_SCOPE_ICONS,
+  useMacroActionFields,
+  type MacroAction,
+  type MacroForm,
+} from "./useMacroForm";
+import LucideChevronDown from "~icons/lucide/chevron-down";
+import LucidePaperclip from "~icons/lucide/paperclip";
+import LucidePlus from "~icons/lucide/plus";
+import LucideX from "~icons/lucide/x";
 
-interface MacroAction {
-  field: string;
-  value: string;
-}
-
-interface FieldOption {
-  label: string;
-  value: string;
-  description?: string;
-}
-
-interface TicketDocField {
-  fieldname: string;
-  label?: string;
-  fieldtype?: string;
-  options?: string | null;
-}
+type Attachment = { name: string; file_name: string; file_url: string };
 
 const props = defineProps<{
-  macroData: {
-    title: string;
-    description: string;
-    available_for: string;
-    enabled: boolean | number;
-    teams: string[];
-    actions: MacroAction[];
-    has_response: boolean | number;
-    response_type: string;
-    response: string;
-    name?: string;
-  };
-  errors: {
-    title: string;
-    teams: string;
-    response: string;
-    actions: string;
-  };
-  agentOptions: FieldOption[];
-  ticketFieldOptions: FieldOption[];
-  ticketFieldMeta: Record<string, TicketDocField>;
+  macroData: MacroForm;
+  errors: Record<"title" | "teams" | "response" | "actions", string>;
   readonly?: boolean;
-  attachments?: { name: string; file_name: string; file_url: string }[];
-  textEditorMenuButtons: string[][];
+  /** The edit page's attachments; the create dialog has none. */
+  attachments?: Attachment[];
 }>();
 
-defineEmits<{
-  validate: [key: string];
-  "add-action": [];
-  "remove-action": [idx: number];
-  "action-field-change": [action: MacroAction, value: FieldOption | null];
-  "response-change": [val: string];
-  "add-attachment": [
-    file: { name: string; file_name: string; file_url: string },
-  ];
-  "remove-attachment": [
-    file: { name: string; file_name: string; file_url: string },
-  ];
+const emit = defineEmits<{
+  validate: [key: "title" | "teams" | "response" | "actions"];
+  "add-attachment": [file: Attachment];
+  "remove-attachment": [file: Attachment];
 }>();
 
-const { filterVars } = useJinjaVariables();
-const {
-  extension: jinjaExtension,
-  state: jinjaState,
-  insertVariable: jinjaInsertVariable,
-} = createJinjaSuggestion(filterVars);
+const { options: ticketFieldOptions, meta: ticketFieldMeta } =
+  useMacroActionFields();
+const { agentOptions } = usePersonOptions();
 
 const actionsCardRef = ref<HTMLElement | null>(null);
 
@@ -554,62 +498,69 @@ watch(
   () => props.errors.actions,
   (message) => {
     if (message) actionsOpen.value = true;
-  },
+  }
 );
 
-defineExpose({ scrollToLastAction });
-
 const { perms } = useHdxPermissions();
+const isAdmin = computed(() => isMacroAdmin(perms.roles || []));
 
-const allScopeOptions = [
-  { label: __("Personal"), value: "Personal", icon: UserIcon },
-  { label: __("Team"), value: "Team", icon: UsersIcon },
-  { label: __("Global"), value: "Global", icon: GlobeIcon },
-];
+const scopeDropdownOptions = computed(() =>
+  [
+    { label: __("Personal"), value: "Personal" },
+    { label: __("Team"), value: "Team" },
+    { label: __("Global"), value: "Global" },
+  ]
+    .map((option) => ({ ...option, icon: MACRO_SCOPE_ICONS[option.value] }))
+    .filter(
+      (option) =>
+        // Shared scopes are for managers; the stored scope always stays listed.
+        isAdmin.value ||
+        option.value === "Personal" ||
+        option.value === props.macroData.available_for
+    )
+);
 
-const scopeDropdownOptions = computed(() => {
-  const roles = perms.roles || [];
-  return allScopeOptions.filter(
-    (option) =>
-      // The stored scope stays selectable even if the user may no longer pick it.
-      option.value === props.macroData.available_for ||
-      canOfferMacroScope(option.value, roles),
-  );
-});
+// Teams are offered to managers only.
+const teamFilters = computed(() =>
+  isAdmin.value ? undefined : { name: ["in", []] }
+);
 
-const teamFilters = computed(() => macroTeamFilter(perms.roles || []));
-
-const TAGS_ACTIONS = new Set(["_add_tags", "_remove_tags", "_set_tags"]);
-const ASSIGNEE_ACTIONS = new Set(["_assignee"]);
-const FOLLOWER_ACTIONS = new Set(["_add_follower"]);
-
-const isTagsAction = (fieldname: string) => TAGS_ACTIONS.has(fieldname);
-const isAssigneeAction = (fieldname: string) => ASSIGNEE_ACTIONS.has(fieldname);
-const isFollowerAction = (fieldname: string) => FOLLOWER_ACTIONS.has(fieldname);
+const isTagsAction = (fieldname: string) =>
+  ["_add_tags", "_remove_tags", "_set_tags"].includes(fieldname);
+const isAssigneeAction = (fieldname: string) => fieldname === "_assignee";
+const isFollowerAction = (fieldname: string) => fieldname === "_add_follower";
 
 const isValidEmail = (value: string) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
-async function scrollToLastAction() {
+async function addAction() {
+  props.macroData.actions.push({ field: "", value: "" });
   actionsOpen.value = true;
   await nextTick();
   const rows = actionsCardRef.value?.querySelectorAll(".macro-action-row");
-  const lastRow = rows?.[rows.length - 1] as HTMLElement | undefined;
-  lastRow?.scrollIntoView({ behavior: "smooth", block: "end" });
+  rows?.[rows.length - 1]?.scrollIntoView({ behavior: "smooth", block: "end" });
 }
 
-const getFieldOption = (fieldname: string) => {
-  return props.ticketFieldOptions.find((f) => f.value === fieldname) || null;
-};
+function onActionFieldChange(
+  action: MacroAction,
+  option: { value?: string } | null
+) {
+  const field = option?.value || "";
+  if (action.field !== field) action.value = "";
+  action.field = field;
+  emit("validate", "actions");
+}
 
-const getFieldMeta = (fieldname: string) => {
-  return props.ticketFieldMeta[fieldname] || null;
-};
+const getFieldOption = (fieldname: string) =>
+  ticketFieldOptions.value.find((f) => f.value === fieldname) || null;
+
+const getFieldMeta = (fieldname: string) =>
+  ticketFieldMeta.value[fieldname] || null;
 
 const getSelectOptions = (fieldname: string) => {
   const meta = getFieldMeta(fieldname);
   if (!meta?.options) return [];
-  return (meta.options as string)
+  return meta.options
     .split("\n")
     .map((option: string) => ({ label: option, value: option }));
 };
@@ -620,12 +571,8 @@ const getSelectOption = (fieldname: string, value: string) => {
   );
 };
 
-const dateFormat =
-  (window as unknown as Record<string, string>).date_format?.toUpperCase?.() ||
-  "YYYY-MM-DD";
-const dateTimeFormat = `${dateFormat} ${
-  (window as unknown as Record<string, string>).time_format || "HH:mm:ss"
-}`;
+const dateFormat = getDateFormat();
+const dateTimeFormat = `${getDateFormat()} ${getTimeFormat()}`;
 
 const checkOptions = [
   { label: __("Yes"), value: "1" },
@@ -654,10 +601,10 @@ const LONG_TEXT_FIELDTYPES = new Set([
 const NUMERIC_FIELDTYPES = new Set(["Int", "Float", "Currency", "Percent"]);
 
 const isLongTextField = (fieldname: string) => {
-  return LONG_TEXT_FIELDTYPES.has(getFieldMeta(fieldname)?.fieldtype);
+  return LONG_TEXT_FIELDTYPES.has(getFieldMeta(fieldname)?.fieldtype || "");
 };
 
 const isNumericField = (fieldname: string) => {
-  return NUMERIC_FIELDTYPES.has(getFieldMeta(fieldname)?.fieldtype);
+  return NUMERIC_FIELDTYPES.has(getFieldMeta(fieldname)?.fieldtype || "");
 };
 </script>

@@ -3,8 +3,9 @@
 from unittest.mock import patch
 
 import frappe
+from helpdesk.utils import is_agent_manager
 
-from frappe_helpdesk_essentials.common import names
+from frappe_helpdesk_essentials.common import names, permissions
 from frappe_helpdesk_essentials.helpdesk_essentials.doctype.hdx_macro.hdx_macro import has_permission
 from frappe_helpdesk_essentials.rules import macros
 
@@ -21,6 +22,7 @@ from .utils import (
     make_team,
     make_ticket,
     make_trigger,
+    note_filters,
     patch_hooks,
     reset_rule_state,
     tags,
@@ -33,6 +35,11 @@ TEAM = f"{PREFIX}macro_team"
 OTHER_TEAM = f"{PREFIX}macro_other_team"
 
 
+def apply_with_response(macro, ticket):
+    """Apply the macro with its own response, as the bulk job does for each ticket."""
+    macros._apply_macro_to_ticket(frappe.get_doc(names.MACRO, macro.name), frappe.get_doc("HD Ticket", ticket.name))
+
+
 def record_before_apply(ticket, macro=None, field_updates=None, source=None):
     frappe.flags.hdx_probe_before = (ticket.name, source)
 
@@ -43,7 +50,7 @@ class TestMacroValidation(RulesTestCase):
             make_macro()
 
     def test_sensitive_and_unknown_fields_are_refused(self):
-        for field in ("sla", "_assign", names.SOLVED_ON, "customer", "no_such_field"):
+        for field in ("sla", "_assign", names.SOLVED_ON, "customer", "entry_point", "utm_source", "no_such_field"):
             with self.subTest(field=field), self.assertRaises(frappe.ValidationError):
                 make_macro([macro_action(field, "x")])
 
@@ -52,6 +59,12 @@ class TestMacroValidation(RulesTestCase):
             make_macro([macro_action("priority", "Nope")])
         self.assertTrue(make_macro([macro_action("priority", "High")]).name)
 
+    def test_a_link_value_must_exist(self):
+        for field in ("ticket_type", "agent_group"):
+            with self.subTest(field=field), self.assertRaises(frappe.ValidationError):
+                make_macro([macro_action(field, "No such record")])
+        self.assertTrue(make_macro([macro_action("ticket_type", "Unspecified")]).name)
+
     def test_duplicate_field_is_refused(self):
         with self.assertRaises(frappe.ValidationError):
             make_macro([macro_action("priority", "High"), macro_action("PRIORITY", "Low")])
@@ -59,6 +72,20 @@ class TestMacroValidation(RulesTestCase):
     def test_team_scope_needs_a_team(self):
         with self.assertRaises(frappe.ValidationError):
             make_macro([macro_action("priority", "High")], scope="Team")
+
+    def test_a_deactivated_agent_cannot_use_or_manage_macros(self):
+        make_agent(AGENT, roles=("Agent", "Agent Manager"))
+        self.assertTrue(permissions.is_agent(AGENT) and is_agent_manager(AGENT))
+        frappe.db.set_value("HD Agent", AGENT, "is_active", 0)
+        self.assertFalse(permissions.is_agent(AGENT) or is_agent_manager(AGENT))
+
+    def test_leaving_team_scope_drops_the_teams(self):
+        make_agent(AGENT)
+        make_team(TEAM, [AGENT])
+        macro = make_macro([macro_action("priority", "High")], scope="Team", teams=[TEAM])
+        macro.available_for = "Global"
+        macro.save()
+        self.assertEqual(frappe.get_doc(names.MACRO, macro.name).teams, [])
 
     def test_empty_response_is_refused(self):
         with self.assertRaises(frappe.ValidationError):
@@ -91,10 +118,14 @@ class TestMacroApply(RulesTestCase):
             response_type="Comment",
             response="<p>Hi {{ ticket.subject }}</p>",
         )
-        macros.apply_macro(macro.name, ticket.name)
+        apply_with_response(macro, ticket)
         self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "High")
         self.assertIn("macro-tag", tags(ticket.name))
-        comments = frappe.get_all("HD Ticket Comment", filters={"reference_ticket": ticket.name}, pluck="content")
+        comments = frappe.get_all(
+            "Comment",
+            filters=note_filters(ticket.name),
+            pluck="content",
+        )
         self.assertTrue(any(ticket.subject in content for content in comments))
 
     def test_tags_survive_a_trigger_fired_by_the_same_macro(self):
@@ -102,7 +133,7 @@ class TestMacroApply(RulesTestCase):
         make_trigger([["Ticket", "priority", "==", "High"]], actions=[add_tag("from-trigger")])
         ticket = make_ticket(priority="Low")
         macro = make_macro([macro_action("priority", "High"), macro_action("_add_tags", "from-macro")])
-        macros.apply_macro(macro.name, ticket.name)
+        macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
         self.assertTrue({"from-macro", "from-trigger"} <= tags(ticket.name))
 
     def test_assignee_replaces_assignment_through_assign_to(self):
@@ -112,10 +143,10 @@ class TestMacroApply(RulesTestCase):
         assign_one = make_macro([macro_action("_assignee", AGENT)], label="one")
         assign_two = make_macro([macro_action("_assignee", f"{AGENT},{AGENT2}")], label="two")
 
-        macros.apply_macro(assign_one.name, ticket.name)
+        macros.submit_ticket_changes(ticket.name, macro_name=assign_one.name)
         self.assertEqual(assignees(ticket.name), [AGENT])
 
-        macros.apply_macro(assign_two.name, ticket.name)
+        macros.submit_ticket_changes(ticket.name, macro_name=assign_two.name)
         self.assertEqual(sorted(assignees(ticket.name)), sorted([AGENT, AGENT2]))
         open_todos = frappe.get_all(
             "ToDo",
@@ -129,20 +160,24 @@ class TestMacroApply(RulesTestCase):
         ticket = make_ticket()
         macro = make_macro([macro_action("_assignee", macros.ME_SENTINEL)])
         with as_user(AGENT):
-            macros.apply_macro(macro.name, ticket.name)
+            macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
         self.assertEqual(assignees(ticket.name), [AGENT])
 
     def test_field_updates_override_the_macro(self):
         ticket = make_ticket(priority="Low")
         macro = make_macro([macro_action("priority", "High")])
-        macros.apply_macro(macro.name, ticket.name, field_updates=[macro_action("priority", "Medium")])
+        macros.submit_ticket_changes(
+            ticket.name, macro_name=macro.name, field_updates=[macro_action("priority", "Medium")]
+        )
         self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Medium")
 
     def test_field_updates_cannot_touch_sensitive_fields(self):
         ticket = make_ticket()
         macro = make_macro([macro_action("priority", "High")])
         with self.assertRaises(frappe.ValidationError):
-            macros.apply_macro(macro.name, ticket.name, field_updates=[macro_action("_assign", "[]")])
+            macros.submit_ticket_changes(
+                ticket.name, macro_name=macro.name, field_updates=[macro_action("_assign", "[]")]
+            )
 
     def test_override_values_must_name_existing_users_before_anything_is_written(self):
         for override in (macro_action("_assignee", "nobody@example.invalid"), macro_action("_add_follower", "")):
@@ -150,7 +185,7 @@ class TestMacroApply(RulesTestCase):
                 ticket = make_ticket(priority="Low")
                 macro = make_macro([macro_action("priority", "High")], label=f"override {override['field']}")
                 with self.assertRaises(frappe.ValidationError):
-                    macros.apply_macro(macro.name, ticket.name, field_updates=[override])
+                    macros.submit_ticket_changes(ticket.name, macro_name=macro.name, field_updates=[override])
                 self.assertEqual(frappe.db.get_value("HD Ticket", ticket.name, "priority"), "Low")
 
     def test_bulk_apply_is_capped(self):
@@ -163,12 +198,12 @@ class TestMacroApply(RulesTestCase):
         macro = make_macro([macro_action("priority", "High")])
         frappe.db.set_value(names.MACRO, macro.name, "enabled", 0)
         with self.assertRaises(frappe.ValidationError):
-            macros.apply_macro(macro.name, ticket.name)
+            macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
 
         frappe.db.set_value(names.MACRO, macro.name, "enabled", 1)
         frappe.db.set_value("HD Ticket", ticket.name, "status", "Closed")
         with self.assertRaises(frappe.PermissionError):
-            macros.apply_macro(macro.name, ticket.name)
+            macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
 
     def test_preview_does_not_write(self):
         ticket = make_ticket(priority="Low")
@@ -198,8 +233,8 @@ class TestMacroApply(RulesTestCase):
         ticket = make_ticket()
         macro = make_macro([macro_action("priority", "High")])
         with patch_hooks(hdx_macro_before_apply=[f"{__name__}.record_before_apply"]):
-            macros.apply_macro(macro.name, ticket.name)
-        self.assertEqual(frappe.flags.hdx_probe_before, (ticket.name, "macro"))
+            macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
+        self.assertEqual(frappe.flags.hdx_probe_before, (ticket.name, "submit"))
 
     def test_bulk_chunk_applies_each_ticket_and_reports(self):
         open_ticket, closed_ticket = make_ticket("open", priority="Low"), make_ticket("closed")
@@ -225,7 +260,10 @@ class TestMacroApply(RulesTestCase):
             for _ in range(2):
                 macros._process_macro_chunk(macro.name, [ticket.name], user="Administrator", bulk_id=bulk_id)
                 reset_rule_state()
-        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+        self.assertEqual(
+            frappe.db.count("Comment", note_filters(ticket.name)),
+            1,
+        )
 
 
 class TestMacroPermissions(RulesTestCase):
@@ -332,7 +370,8 @@ class TestMacroAllAtOnce(RulesTestCase):
 
     def trigger_runs(self):
         return frappe.db.count(
-            "HD Ticket Comment", {"reference_ticket": self.ticket.name, "content": ["like", "%run marker%"]}
+            "Comment",
+            note_filters(self.ticket.name, content=["like", "%run marker%"]),
         )
 
     def test_submit_sends_the_reply_with_the_changes(self):
@@ -352,7 +391,10 @@ class TestMacroAllAtOnce(RulesTestCase):
         macros.submit_ticket_changes(self.ticket.name, macro_name=self.macro.name, comment={"content": "<p>Note</p>"})
         self.assertIn("saw-changes", tags(self.ticket.name))
         self.assertTrue(
-            frappe.db.exists("HD Ticket Comment", {"reference_ticket": self.ticket.name, "content": "<p>Note</p>"})
+            frappe.db.exists(
+                "Comment",
+                note_filters(self.ticket.name, content="<p>Note</p>"),
+            )
         )
         self.assertEqual(self.trigger_runs(), 1)
 
@@ -370,12 +412,12 @@ class TestMacroAllAtOnce(RulesTestCase):
         self.assertEqual(assignees(self.ticket.name), [AGENT])
 
     def test_a_macro_with_its_response_in_one_request(self):
-        macros.apply_macro(self.macro.name, self.ticket.name)
+        apply_with_response(self.macro, self.ticket)
         self.assertTrue({"saw-reply-and-changes", "saw-changes"} <= tags(self.ticket.name))
         self.assertEqual(self.trigger_runs(), 1)
 
-    def test_apply_now_sees_the_assignee_and_tags(self):
-        macros.apply_macro(self.macro.name, self.ticket.name, response="")
+    def test_changes_without_a_message_see_the_assignee_and_tags(self):
+        macros.submit_ticket_changes(self.ticket.name, macro_name=self.macro.name)
         found = tags(self.ticket.name)
         self.assertIn("saw-changes", found)
         self.assertNotIn("saw-reply-and-changes", found)

@@ -27,6 +27,8 @@ MAX_RETRY_WAIT_SECONDS = 10
 ERROR_TEXT_LIMIT = 500
 # An answer is a few hundred bytes; anything near this is not one, and storing it would fail the job.
 MAX_RESPONSE_BYTES = 1_000_000
+# An HTTP header name (RFC 9110 token).
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
 
 def parse_extra_headers(raw: str | None, api_key: str) -> dict[str, str]:
@@ -40,9 +42,12 @@ def parse_extra_headers(raw: str | None, api_key: str) -> dict[str, str]:
         if not line or line.startswith("#"):
             continue
         name, separator, value = line.partition(":")
-        if not separator or not name.strip():
+        name = name.strip()
+        if not separator or not name:
             raise ValueError(_('Extra Headers line {0} is not "Name: value".').format(number))
-        headers[name.strip()] = value.strip().replace(API_KEY_PLACEHOLDER, api_key)
+        if not HEADER_NAME.fullmatch(name):
+            raise ValueError(_('Extra Headers line {0}: "{1}" is not a valid header name.').format(number, name))
+        headers[name] = value.strip().replace(API_KEY_PLACEHOLDER, api_key)
     return headers
 
 

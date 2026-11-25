@@ -13,11 +13,14 @@ from typing import Any
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import get_datetime, getdate, strip_html_tags
+from frappe.utils import strip_html_tags
 from frappe.utils.jinja import validate_template
+from helpdesk.consts import SERVER_COMPUTED_FIELDS
+from helpdesk.utils import is_agent_manager
 
 from frappe_helpdesk_essentials.common import names
-from frappe_helpdesk_essentials.common.permissions import READ_PTYPES, is_agent, is_manager, user_teams
+from frappe_helpdesk_essentials.common.permissions import READ_PTYPES, is_agent, user_teams
+from frappe_helpdesk_essentials.rules.validation import check_value
 
 GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
 
@@ -25,25 +28,16 @@ GLOBAL, TEAM, PERSONAL = "Global", "Team", "Personal"
 # flow and rules manage them, and direct writes break their invariants. The editors get this list from
 # `common.api.get_ui_context` (`protected_fields.macro`).
 SENSITIVE_MACRO_FIELDS = {
-    # SLA configuration and timestamps: writing them hides SLA breaches and corrupts reporting.
-    "sla",
+    # SLA configuration, timestamps and metrics, which Helpdesk derives on save: writing them hides SLA breaches
+    # and corrupts reporting.
+    *SERVER_COMPUTED_FIELDS,
     "service_level_agreement_creation",
     "agreement_status",
-    "response_by",
-    "resolution_by",
-    "first_responded_on",
-    "resolution_date",
-    "last_agent_response",
-    "last_customer_response",
     "opening_date",
     "opening_time",
-    "on_hold_since",
     "raised_outside_working_hours",
-    # Computed SLA metrics: setting them directly corrupts dashboards and reports.
     "total_hold_time",
-    "first_response_time",
     "avg_response_time",
-    "resolution_time",
     "user_resolution_time",
     # Customer feedback must come from the customer through the feedback flow.
     "feedback_rating",
@@ -59,12 +53,15 @@ SENSITIVE_MACRO_FIELDS = {
     *names.TRIAGE_READ_ONLY_FIELDS,
     # Assignment goes through the `_assignee` action (Frappe's assign_to), never the raw JSON.
     "_assign",
-    # Managed by the merge UI, portal submission, split tracking, the derived status category, the ticket
-    # template and the feedback key.
-    "status_category",
+    # Managed by the merge UI, portal submission and its origin tracking, split tracking, the ticket template and
+    # the feedback key.
     "is_merged",
     "merged_with",
     "via_customer_portal",
+    "entry_point",
+    "source_article",
+    "source_search",
+    "utm_source",
     "ticket_split_from",
     "template",
     "key",
@@ -129,7 +126,7 @@ class HDXMacro(Document):
     def _validate_scope_permission(self) -> None:
         """Only managers give a macro a shared scope (Global or Team) or change a shared macro's teams."""
         before = None if self.is_new() else self.get_doc_before_save()
-        if is_manager() or self.available_for == PERSONAL:
+        if is_agent_manager() or self.available_for == PERSONAL:
             made_personal = before and before.available_for != PERSONAL and self.available_for == PERSONAL
             if made_personal and self.owner != frappe.session.user:
                 # A Personal macro has one owner: whoever makes a shared macro Personal owns it from now on, or it
@@ -153,6 +150,9 @@ class HDXMacro(Document):
     def _validate_teams(self) -> None:
         if self.available_for == TEAM and not self.teams:
             frappe.throw(_("At least one team is required for a Team macro."))
+        if self.available_for != TEAM and self.teams:
+            # Teams apply only to a Team macro.
+            self.teams = []
 
     def _validate_actions(self) -> None:
         if not self.has_response and not self.actions:
@@ -189,40 +189,13 @@ class HDXMacro(Document):
                 frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(action.field)))
 
             ticket_field = ticket_meta.get_field(action.field)
-            label = frappe.bold(ticket_field.label or action.field)
-            fieldtype = ticket_field.fieldtype
-            if fieldtype in EXCLUDED_FIELDTYPES:
-                frappe.throw(_("{0} ({1}) cannot be set by a macro.").format(label, fieldtype))
-            if fieldtype == "Select" and ticket_field.options:
-                valid_options = [option for option in ticket_field.options.split("\n") if option]
-                if action.value and action.value not in valid_options:
-                    frappe.throw(
-                        _("{0} is not a valid option for {1}. Valid options: {2}.").format(
-                            frappe.bold(action.value), label, ", ".join(valid_options)
-                        )
+            if ticket_field.fieldtype in EXCLUDED_FIELDTYPES:
+                frappe.throw(
+                    _("{0} ({1}) cannot be set by a macro.").format(
+                        frappe.bold(ticket_field.label or action.field), ticket_field.fieldtype
                     )
-            elif fieldtype == "Check" and action.value not in (None, "", 0, 1, "0", "1"):
-                frappe.throw(_("{0} must be 0 or 1.").format(label))
-            elif fieldtype == "Date" and action.value:
-                try:
-                    getdate(action.value)
-                except ValueError, TypeError, frappe.ValidationError:
-                    frappe.throw(_("{0} must be a valid date.").format(label))
-            elif fieldtype == "Datetime" and action.value:
-                try:
-                    get_datetime(action.value)
-                except ValueError, TypeError, frappe.ValidationError:
-                    frappe.throw(_("{0} must be a valid date and time.").format(label))
-            elif fieldtype in {"Int", "Float", "Currency", "Percent"} and action.value not in (None, ""):
-                try:
-                    float(str(action.value))
-                except TypeError, ValueError:
-                    frappe.throw(_("{0} must be a valid number.").format(label))
-            elif fieldtype == "Link" and action.value:
-                if not frappe.db.exists(ticket_field.options, action.value):
-                    frappe.throw(
-                        _("{0} must reference an existing {1} record.").format(label, frappe.bold(ticket_field.options))
-                    )
+                )
+            check_value(ticket_field, action.value)
 
     def _validate_response(self) -> None:
         if self.has_response:
@@ -254,7 +227,7 @@ def _persisted_scope_and_teams(doc: Document) -> tuple[str, set[str], str]:
 
 def has_permission(doc: Document, ptype: str | None = None, user: str | None = None, **kwargs: Any) -> bool:
     user = user or frappe.session.user
-    if is_manager(user):
+    if is_agent_manager(user):
         return True
     if not is_agent(user):
         return False
@@ -272,7 +245,7 @@ def has_permission(doc: Document, ptype: str | None = None, user: str | None = N
 
 def permission_query(user: str | None = None, doctype: str | None = None) -> str:
     user = user or frappe.session.user
-    if is_manager(user):
+    if is_agent_manager(user):
         return ""
     if not is_agent(user):
         return "1=0"

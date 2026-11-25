@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
 
 # A request stuck longer than this ties up the shared worker for every other job.
 MAX_REQUEST_TIMEOUT = 300
@@ -38,6 +39,14 @@ class HDXSettings(Document):
     # end: auto-generated types
 
     def validate(self) -> None:
+        from frappe_helpdesk_essentials.ai_triage.providers import TIMEOUT_SECONDS
+
+        # A form or set_value can send the numbers as strings. An empty timeout is the default one, stored so the
+        # page shows the value in use.
+        self.request_timeout = cint(self.request_timeout) or TIMEOUT_SECONDS
+        self.lock_timeout_minutes = cint(self.lock_timeout_minutes)
+        for field in ("endpoint", "model", "api_version"):
+            self.set(field, (self.get(field) or "").strip() or None)
         if self.ai_enabled and not (self.endpoint and self.model):
             frappe.throw(_("Set the AI provider's endpoint and model before switching AI triage on."))
         if self.lock_timeout_minutes and self.lock_timeout_minutes < 0:
@@ -49,14 +58,14 @@ class HDXSettings(Document):
         from frappe_helpdesk_essentials.ai_triage.providers import parse_extra_headers
 
         if self.endpoint:
-            url = urlparse(self.endpoint.strip())
+            url = urlparse(self.endpoint)
             if url.scheme not in ("http", "https") or not url.hostname:
                 frappe.throw(_("The endpoint must be an http or https URL."))
-        if self.request_timeout and not 0 < self.request_timeout <= MAX_REQUEST_TIMEOUT:
+        if not 0 < self.request_timeout <= MAX_REQUEST_TIMEOUT:
             frappe.throw(_("Request Timeout must be between 1 and {0} seconds.").format(MAX_REQUEST_TIMEOUT))
-        if self.api_version and not re.fullmatch(r"[A-Za-z0-9.\-]+", self.api_version.strip()):
+        if self.api_version and not re.fullmatch(r"[A-Za-z0-9.\-]+", self.api_version):
             frappe.throw(_("The API version may only contain letters, digits, dots and hyphens."))
-        if self.model and not re.fullmatch(r"[^\s/?#]+(/[^\s/?#]+)*", self.model.strip()):
+        if self.model and not re.fullmatch(r"[^\s/?#]+(/[^\s/?#]+)*", self.model):
             frappe.throw(_("The model name cannot contain spaces, ? or #."))
         try:
             parse_extra_headers(self.extra_headers, "")

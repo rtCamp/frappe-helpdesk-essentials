@@ -4,95 +4,69 @@
      badge, with the error as the tooltip. A staged macro's values show tinted
      until they are sent. -->
 <template>
-  <Section v-if="triage?.status" :collapsible="true" :opened="false">
-    <template #header="{ opened, toggle }">
-      <div class="flex gap-2.5 items-center py-[13px] justify-between">
-        <div class="flex items-center gap-2">
-          <Tooltip :text="__('Manage triage for this ticket')">
-            <span
-              class="text-ink-gray-8 font-medium text-base cursor-pointer select-none"
-              @click="toggle"
-            >
-              {{ __("Triage") }}
-            </span>
-          </Tooltip>
-          <Tooltip v-if="statusBadge" :text="statusBadge.tooltip">
-            <Badge
-              :label="statusBadge.label"
-              :theme="statusBadge.theme"
-              variant="subtle"
-            />
-          </Tooltip>
-        </div>
-        <LucideChevronDown
-          class="size-4 text-ink-gray-6 cursor-pointer"
-          :class="{ 'rotate-180': opened }"
-          @click="toggle"
+  <Section
+    v-if="triage?.status"
+    label="Triage"
+    tooltip="Manage triage for this ticket"
+    :opened="false"
+  >
+    <template #actions>
+      <Tooltip v-if="statusBadge" :text="statusBadge.tooltip">
+        <Badge
+          :label="statusBadge.label"
+          :theme="statusBadge.theme"
+          variant="subtle"
         />
-      </div>
+      </Tooltip>
     </template>
     <!-- TicketField gives these the same look as the other sidebar fields. -->
     <div class="space-y-2.5 pb-4 pt-0.5">
-      <template v-for="field in triageFields" :key="field.fieldname">
-        <TicketField
-          v-if="field.visible"
-          :class="{ 'macro-staged-field': field.staged }"
-          :field="field"
-          :value="field.value"
-          @change="
-            ({ fieldname, value }) => handleFieldUpdate(fieldname, value)
-          "
-        />
-      </template>
+      <TicketField
+        v-for="field in triageFields"
+        :key="field.fieldname"
+        :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
+        :field="field"
+        :value="field.value"
+        @change="({ fieldname, value }) => handleFieldUpdate(fieldname, value)"
+      />
     </div>
   </Section>
 </template>
 
 <script setup lang="ts">
-import {
-  HDXTicketTriageSymbol,
-  HDXTriageAwaitingSymbol,
-  HDXTriageReloadSymbol,
-} from "@/hdx-types";
-import { parseField } from "@/composables/formCustomisation";
+import { parseField } from "@/composables/fieldDependsOn";
+import { useTicketStagedMacro } from "@/composables/useStagedMacro";
+import { injectTicketTriage } from "@/composables/useTicketTriage";
 import { getMeta } from "@/stores/meta";
+import { __ } from "@/translation";
+import { TicketSymbol } from "@/types";
+import { getErrorMessage } from "@/utils";
 import { Badge, call, toast, Tooltip } from "frappe-ui";
 import { computed, inject } from "vue";
-import Section from "@/components/Section.vue";
+import Section from "../Section.vue";
 import TicketField from "../TicketField.vue";
-import { TicketSymbol } from "@/types";
-import {
-  stagedUpdate,
-  unstageField,
-  useStagedMacro,
-} from "@/composables/useStagedMacro";
-import { parseFrappeErrorMsg } from "@/utils/frappeError";
-import { __ } from "@/translation";
-import LucideChevronDown from "~icons/lucide/chevron-down";
 
-const triage = inject(HDXTicketTriageSymbol);
-const reloadTriage = inject(HDXTriageReloadSymbol, () => {});
-const ticket = inject(TicketSymbol);
-const isTicketAwaitingTriage = inject(
-  HDXTriageAwaitingSymbol,
-  computed(() => false),
+const { triage, reloadTriage, isAwaitingTriage } = injectTicketTriage()!;
+const ticket = inject(TicketSymbol)!;
+const { isStaged, shownValue, unstage } = useTicketStagedMacro(
+  () => ticket.value.doc?.name
 );
 
 // Locked while the ticket is closed or still waiting for its first triage.
 const disabled = computed(
-  () => ticket?.value?.doc?.status === "Closed" || isTicketAwaitingTriage.value,
+  () => ticket.value.doc?.status === "Closed" || isAwaitingTriage.value
 );
 
 // A completed triage shows no badge.
 const statusBadge = computed(() => {
-  if (triage?.value?.status === "Pending") {
+  if (triage.value?.status === "Pending") {
     return {
       label: __("Running"),
       theme: "gray",
       tooltip: __("AI triage is running"),
     };
   }
-  if (triage?.value?.status === "Failed") {
+  if (triage.value?.status === "Failed") {
     return {
       label: __("Failed"),
       theme: "red",
@@ -121,29 +95,21 @@ const TITLED_OPTIONS: Record<string, string> = {
     "frappe_helpdesk_essentials.ai_triage.api.get_sub_intent_options",
 };
 
-const { getFields: getTicketFields } = getMeta("HD Ticket");
+const { getFields } = getMeta("HD Ticket");
 
-const stagedMacroRef = computed(() =>
-  useStagedMacro(String(ticket?.value?.doc?.name ?? "")),
-);
-
-const triageFields = computed(() => {
-  const fieldsMeta = getTicketFields();
-  if (!fieldsMeta || fieldsMeta.length === 0) return [];
-
-  return fieldsMeta
+const triageFields = computed(() =>
+  (getFields() || [])
     .filter((field) => field.fieldname in EDITABLE_FIELDS)
     .map((field) => {
-      const parsed = parseField(field, ticket?.value?.doc ?? {});
+      const parsed = parseField(field, ticket.value.doc ?? {});
       // Inside the Triage panel, "AI Intent" reads as "Intent".
       const label = (parsed?.label || field.fieldname).replace(/^AI /, "");
-      const staged = stagedUpdate(stagedMacroRef.value.value, field.fieldname);
       return {
         label,
-        staged: Boolean(staged),
-        value: staged
-          ? staged.value
-          : (triage?.value?.[EDITABLE_FIELDS[field.fieldname]] ?? null),
+        value: shownValue(
+          field.fieldname,
+          triage.value?.[EDITABLE_FIELDS[field.fieldname]] ?? null
+        ),
         fieldtype: parsed?.fieldtype,
         doctype: parsed?.options || "",
         options: parsed?.options || "",
@@ -155,13 +121,13 @@ const triageFields = computed(() => {
         required: false,
         visible: true,
       };
-    });
-});
+    })
+);
 
 async function handleFieldUpdate(fieldname: string, value: unknown) {
-  const ticketId = ticket?.value?.doc?.name;
+  const ticketId = ticket.value.doc?.name;
   if (disabled.value || !ticketId) return;
-  unstageField(stagedMacroRef.value, fieldname);
+  unstage(fieldname);
   try {
     await call("frappe.client.set_value", {
       doctype: "HD Ticket",
@@ -171,18 +137,9 @@ async function handleFieldUpdate(fieldname: string, value: unknown) {
     });
     toast.success(__("Triage updated"));
   } catch (error) {
-    toast.error(parseFrappeErrorMsg(error, __("Could not update the triage")));
+    getErrorMessage(error, true, __("Could not update the triage"));
   } finally {
     reloadTriage();
   }
 }
 </script>
-
-<style scoped>
-.macro-staged-field :deep(button),
-.macro-staged-field :deep(input),
-.macro-staged-field :deep(textarea),
-.macro-staged-field :deep([role="combobox"]) {
-  @apply !border-outline-blue-2 !bg-surface-cyan-1 !text-ink-blue-7;
-}
-</style>

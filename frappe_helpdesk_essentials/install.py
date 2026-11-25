@@ -1,7 +1,8 @@
-"""Install and uninstall: the fields, permission rows and indexes the app adds to Helpdesk's and Frappe's doctypes."""
+"""Install, migrate and uninstall: the fields and indexes the app adds to Helpdesk's and Frappe's doctypes."""
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from helpdesk.consts import TICKET_INTERNAL_FIELD_PERMLEVEL
 
 from frappe_helpdesk_essentials.common import names
 
@@ -14,8 +15,9 @@ def _field(fieldname: str, fieldtype: str, label: str, **extra: str | int) -> di
 
 _TIMESTAMP = {"read_only": 1, "no_copy": 1, "search_index": 1}
 
-# AI triage results sit at permission level 1 (see setup_triage_permissions).
-_TRIAGE = {"permlevel": 1, "no_copy": 1}
+# AI triage results sit at Helpdesk's agent-only permission level: customers read and write their own tickets, but
+# never these fields.
+_TRIAGE = {"permlevel": TICKET_INTERNAL_FIELD_PERMLEVEL, "no_copy": 1}
 _TRIAGE_CONFIDENCE = {**_TRIAGE, "read_only": 1, "precision": "4", "description": "0.0 to 1.0"}
 TRIAGE_FIELDS = [
     _field("hdx_ai_triage_section", "Section Break", "AI Triage", insert_after=names.CREATED_PASS_PENDING),
@@ -151,25 +153,16 @@ INDEXES = (
 )
 
 
-def after_install() -> None:
-    setup()
-
-
-def before_uninstall() -> None:
-    teardown()
-
-
 def setup() -> None:
+    """After install and after every migrate."""
     create_custom_fields(CUSTOM_FIELDS, update=True)
-    setup_triage_permissions()
     backfill_status_timestamps()
     for doctype, index_name, columns in INDEXES:
         frappe.db.add_index(doctype, list(columns), index_name)
 
 
 def teardown() -> None:
-    """Drop the app's permission rows, indexes, custom fields and columns from Helpdesk's and Frappe's tables."""
-    teardown_triage_permissions()
+    """Before uninstall: drop the app's indexes, custom fields and columns from Helpdesk's and Frappe's tables."""
     for doctype, index_name, _columns in INDEXES:
         _drop_index(doctype, index_name)
     for doctype, fields in CUSTOM_FIELDS.items():
@@ -189,15 +182,6 @@ def _drop_index(doctype: str, index_name: str) -> None:
         frappe.db.sql_ddl(f"ALTER TABLE `tab{doctype}` DROP INDEX `{index_name}`")
 
 
-# Customers read and write their own tickets, so the AI triage fields sit at permission level 1, which only these
-# roles get. Helpdesk already keeps HD Ticket's permissions as Custom DocPerm rows; the app adds and removes only
-# its own level-1 rows there, and add_permission creates the custom copy on a site that has none.
-
-TRIAGE_PERMLEVEL = 1
-TRIAGE_ROLES = ("System Manager", "Agent Manager", "Agent")
-TICKET = "HD Ticket"
-
-
 def backfill_status_timestamps() -> None:
     """Give tickets that predate the app the status timestamps it keeps from then on.
 
@@ -212,26 +196,3 @@ def backfill_status_timestamps() -> None:
     frappe.qb.update(ticket).set(getattr(ticket, names.SOLVED_ON), ticket.modified).where(
         getattr(ticket, names.SOLVED_ON).isnull() & (ticket.status_category == "Resolved")
     ).run()
-
-
-def setup_triage_permissions() -> None:
-    from frappe.permissions import add_permission, update_permission_property
-
-    for role in TRIAGE_ROLES:
-        if not frappe.db.exists(
-            "Custom DocPerm", {"parent": TICKET, "role": role, "permlevel": TRIAGE_PERMLEVEL, "if_owner": 0}
-        ):
-            add_permission(TICKET, role, TRIAGE_PERMLEVEL)
-        update_permission_property(TICKET, role, TRIAGE_PERMLEVEL, "write", 1, validate=False)
-    frappe.clear_cache(doctype=TICKET)
-
-
-def teardown_triage_permissions() -> None:
-    for docperm in frappe.get_all(
-        "Custom DocPerm",
-        {"parent": TICKET, "permlevel": TRIAGE_PERMLEVEL, "role": ["in", TRIAGE_ROLES]},
-        pluck="name",
-    ):
-        # Uninstall runs as the bench user; only the app's own level-1 rows are removed.
-        frappe.delete_doc("Custom DocPerm", docperm, ignore_permissions=True, force=True)
-    frappe.clear_cache(doctype=TICKET)

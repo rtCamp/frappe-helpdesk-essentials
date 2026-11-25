@@ -1,7 +1,7 @@
 <!-- New file (no stock equivalent): move triggers to another category. -->
 <template>
-  <Dialog v-model="showDialog" :options="{ title: __('Move To'), actions }">
-    <template #body-content>
+  <Dialog v-model="showDialog" :title="__('Move To')" :actions="actions">
+    <template #default>
       <div class="flex flex-col flex-1 gap-3">
         <Link
           v-model="category"
@@ -39,7 +39,7 @@ const moveToCategoryResource = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to move triggers"),
+      err?.messages?.[0] || err?.message || __("Failed to move triggers")
     );
   },
 });

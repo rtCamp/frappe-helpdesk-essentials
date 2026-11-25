@@ -14,7 +14,7 @@ def before_apply(
     *,
     macro: Document | None = None,
     field_updates: list[dict] | None = None,
-    source: str = "macro",
+    source: str,
 ) -> None:
     """`hdx_macro_before_apply`: refuse a macro while the ticket is frozen for triage.
 

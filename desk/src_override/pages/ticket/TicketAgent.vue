@@ -1,6 +1,6 @@
-<!-- Overrides helpdesk desk/src/pages/ticket/TicketAgent.vue: provides AI triage data and actions to the sidebar and header when AI triage is enabled. -->
+<!-- Overrides helpdesk desk/src/pages/ticket/TicketAgent.vue: provides AI triage to the sidebar and header. -->
 <template>
-  <div v-if="ticket.doc?.name" class="flex-1">
+  <div v-if="ticket.doc?.name && feedReady" :key="ticketId" class="flex-1">
     <TicketHeader :viewers="viewers" />
     <div class="h-full flex overflow-hidden">
       <div class="flex-1 flex flex-col overflow-hidden">
@@ -19,10 +19,10 @@
     />
   </div>
   <div
-    v-else-if="!ticket.doc && !ticket.get?.error"
+    v-else-if="ticket.doc?.name || (!ticket.doc && !ticket.get?.error)"
     class="grid h-full place-items-center"
   >
-    <LoadingIndicator class="w-6 text-ink-gray-4" />
+    <LoadingIndicator class="size-6 text-ink-gray-4" />
   </div>
 
   <div v-else class="grid h-full place-items-center px-4 py-20 text-center">
@@ -30,7 +30,7 @@
       <div class="flex justify-center items-center mx-auto">
         <TicketIcon class="size-10 text-ink-gray-4" />
       </div>
-      <div class="text-lg-medium text-ink-gray-8">
+      <div class="text-md-medium text-ink-gray-8">
         {{ __("Ticket not found") }}
       </div>
       <div class="text-center text-p-base text-ink-gray-6 mt-1">
@@ -39,9 +39,7 @@
         }}
       </div>
       <Button :route="{ name: 'TicketsAgent' }" variant="subtle">
-        <template #prefix
-          ><FeatherIcon name="arrow-left" class="size-4"
-        /></template>
+        <template #prefix><LucideArrowLeft class="size-4" /></template>
         {{ __("Back to Tickets") }}
       </Button>
     </div>
@@ -49,9 +47,12 @@
 </template>
 
 <script setup lang="ts">
+import LucideArrowLeft from "~icons/lucide/arrow-left";
 import { recordTicketVisit } from "@/components/command-palette/recentTickets";
 import TicketIcon from "@/components/icons/TicketIcon.vue";
 import TicketActivityPanel from "@/components/ticket-agent/TicketActivityPanel.vue";
+import { SHARED_VISIBLE_TYPES } from "@/components/ticket-agent/timeline/TicketTimeline.vue";
+import { useActivityTimeline } from "@framework/ui/ActivityTimeline";
 import TicketHeader from "@/components/ticket-agent/TicketHeader.vue";
 import TicketSidebar from "@/components/ticket-agent/TicketSidebar.vue";
 import SetContactPhoneModal from "@/components/ticket/SetContactPhoneModal.vue";
@@ -68,7 +69,6 @@ import {
 import { globalStore } from "@/stores/globalStore";
 import { useTelephonyStore } from "@/stores/telephony";
 import {
-  ActivitiesSymbol,
   AssigneeSymbol,
   Customizations,
   CustomizationSymbol,
@@ -84,16 +84,9 @@ import {
   usePageMeta,
 } from "frappe-ui";
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { useTicketTriage } from "@/composables/useTicketTriage";
-import {
-  HDXTicketTriageSymbol,
-  HDXTriageAwaitingSymbol,
-  HDXTriageReloadSymbol,
-  HDXTriageRetriageSymbol,
-} from "@/hdx-types";
-import { useHdxPermissions } from "@/stores/hdxPermissions";
 import { useRoute } from "vue-router";
 import { showCommentBox, showEmailBox } from "./modalStates";
+import { provideTicketTriage } from "@/composables/useTicketTriage";
 
 const telephonyStore = useTelephonyStore();
 
@@ -108,6 +101,16 @@ const props = defineProps({
 const route = useRoute();
 const showPhoneModal = ref(false);
 
+// Started here, not in the timeline, so it runs alongside the doc fetch and both
+// sit behind one spinner. Every tab shares this one store.
+const { loading: feedLoading } = useActivityTimeline(
+  "HD Ticket",
+  props.ticketId,
+  SHARED_VISIBLE_TYPES
+);
+// latched: a doc_update reloads the feed, and that must not blank the page
+const feedReady = ref(false);
+
 useTicketNavigation();
 
 const ticketComposable = computed(() => useTicket(props.ticketId));
@@ -119,37 +122,23 @@ const customizations: Resource<Customizations> = createResource({
 });
 
 provide(TicketSymbol, ticket);
-
-// Triage is fetched only while AI triage is enabled.
-const { perms: hdxPerms, init: initHdx } = useHdxPermissions();
-initHdx();
-const { triage, reloadTriage, retriage, isAwaitingTriage } = useTicketTriage(
-  () => (hdxPerms.ai_enabled ? props.ticketId : ""),
-);
-provide(HDXTicketTriageSymbol, triage);
-provide(HDXTriageReloadSymbol, reloadTriage);
-provide(HDXTriageRetriageSymbol, retriage);
-provide(HDXTriageAwaitingSymbol, isAwaitingTriage);
+provideTicketTriage(() => props.ticketId);
 
 provide(
   AssigneeSymbol,
-  computed(() => ticketComposable.value.assignees),
+  computed(() => ticketComposable.value.assignees)
 );
 provide(
   TicketContactSymbol,
-  computed(() => ticketComposable.value.contact),
+  computed(() => ticketComposable.value.contact)
 );
 provide(
   CustomizationSymbol,
-  computed(() => customizations),
+  computed(() => customizations)
 );
 provide(
   RecentSimilarTicketsSymbol,
-  computed(() => ticketComposable.value.recentSimilarTickets),
-);
-provide(
-  ActivitiesSymbol,
-  computed(() => ticketComposable.value.activities),
+  computed(() => ticketComposable.value.recentSimilarTickets)
 );
 provide("makeCall", () => {
   if (
@@ -172,7 +161,7 @@ provide("onCallEnded", () => reloadTicket(props.ticketId));
 
 const viewerComposable = computed(() => useActiveViewers(ticket.value.name));
 const viewers = computed(
-  () => viewerComposable.value.currentViewers[props.ticketId] || [],
+  () => viewerComposable.value.currentViewers[props.ticketId] || []
 );
 const { startViewing, stopViewing } = viewerComposable.value;
 
@@ -189,14 +178,25 @@ watch(
     // refresh it in the background in case it changed while we were elsewhere.
     if (oldTicketId) revalidateTicket(newTicketId as string);
   },
-  { immediate: true },
+  { immediate: true }
+);
+
+watch(ticket, (ticket) => ticket.markSeen.reload(), { immediate: true });
+
+// immediate so a store fetched earlier in the session opens the gate right away
+watch(
+  feedLoading,
+  (loading) => {
+    if (!loading) feedReady.value = true;
+  },
+  { immediate: true }
 );
 
 // Feeds the command palette's "Recent" list, which is what an empty Cmd+K shows.
 watch(
   () => ticket.value?.doc?.subject,
   (subject) => subject && recordTicketVisit(props.ticketId, subject),
-  { immediate: true },
+  { immediate: true }
 );
 
 type TicketUpdateData = {
@@ -218,26 +218,9 @@ onMounted(() => {
     },
   });
   ticketsToNavigate.reload();
-  ticket.value.markSeen.reload();
 
-  $socket.on("ticket_update", (data: TicketUpdateData) => {
-    if (data.ticket_id === ticket.value?.name) {
-      // Notify the user about the update
-      toast.info(`User ${data.user} updated ${data.field} to ${data.value}`);
-    }
-  });
-
-  $socket.on("helpdesk:ticket-comment", (data: { ticket_id: string }) => {
-    if (data.ticket_id == props.ticketId) {
-      ticketComposable.value.activities.reload();
-    }
-  });
-
-  $socket.on("helpdesk:ticket-update", (data: { ticket_id: string }) => {
-    if (data.ticket_id == props.ticketId) {
-      reloadTicket(props.ticketId);
-    }
-  });
+  $socket.on("ticket_update", onTicketUpdate);
+  $socket.on("helpdesk:ticket-update", onHelpdeskTicketUpdate);
 });
 
 onBeforeUnmount(() => {
@@ -245,10 +228,21 @@ onBeforeUnmount(() => {
   showEmailBox.value = false;
   showCommentBox.value = false;
 
-  $socket.off("ticket_update");
-  $socket.off("helpdesk:ticket-comment");
-  $socket.off("helpdesk:ticket-update");
+  $socket.off("ticket_update", onTicketUpdate);
+  $socket.off("helpdesk:ticket-update", onHelpdeskTicketUpdate);
 });
+
+function onTicketUpdate(data: TicketUpdateData) {
+  if (data.ticket_id === ticket.value?.name) {
+    toast.info(`User ${data.user} updated ${data.field} to ${data.value}`);
+  }
+}
+
+function onHelpdeskTicketUpdate(data: { ticket_id: string }) {
+  if (data.ticket_id == props.ticketId) {
+    reloadTicket(props.ticketId);
+  }
+}
 usePageMeta(() => {
   if (!ticket.value?.doc?.name) {
     return { title: props.ticketId };

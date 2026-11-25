@@ -1,5 +1,6 @@
-<!-- Overrides helpdesk desk/src/components/CommentTextEditor.vue: with a staged macro, the comment
-     and the macro's changes are saved in one request. -->
+<!-- Overrides helpdesk desk/src/components/CommentTextEditor.vue: with a staged macro, the comment and
+     the macro's changes are saved in one request (useStagedMacroSend). Discard drops a staged macro whose
+     response is a comment. -->
 <template>
   <Editor
     ref="editorRef"
@@ -7,17 +8,22 @@
     :extensions="extensions"
     :editable="editable"
     :placeholder="placeholder"
-    :upload-function="(file: any) => uploadFunction(file, doctype, ticketId)"
+    :upload-function="
+      (file: any, options: any) =>
+        track(uploadFunction(file, doctype, ticketId, true, options))
+    "
   >
     <template #default="{ isEmpty }">
-      <EditorContent
-        :class="[
-          'prose-sm max-w-none',
-          editable &&
-            'min-h-[7rem] mx-5 max-h-[44vh] overflow-y-auto border-t py-3',
-          getFontFamily(newComment),
-        ]"
-      />
+      <!-- Scroll here so selected nodes aren't clipped. -->
+      <div :class="editable && 'max-h-[44vh] overflow-y-auto'">
+        <EditorContent
+          :class="[
+            'prose-sm max-w-none',
+            editable && 'min-h-[7rem] mx-5 border-t py-3',
+            getFontFamily(newComment),
+          ]"
+        />
+      </div>
       <!-- Attachments -->
       <AttachmentList
         class="my-2 ms-5"
@@ -27,21 +33,19 @@
       <div v-if="editable" class="flex flex-col gap-2 border-t">
         <div class="px-4">
           <!-- Fixed Menu -->
-          <div class="flex justify-between overflow-hidden py-2.5">
-            <div class="flex items-center overflow-x-auto w-[60%]">
+          <div class="flex justify-between gap-2 overflow-hidden py-2.5">
+            <div class="flex min-w-0 flex-1 items-center overflow-x-auto">
               <div class="inline-flex items-center gap-1.5 p-1">
                 <FileUploader
-                  :upload-args="{
-                    doctype: doctype,
-                    docname: ticketId,
-                    private: true,
-                  }"
+                  :doctype="doctype"
+                  :docname="ticketId"
+                  private
                   @success="(f) => attachments.push(f)"
                 >
                   <template #default="{ openFileSelector, uploading }">
                     {{ void (loading = uploading) }}
                     <button
-                      class="flex rounded p-1 text-ink-gray-8 transition-colors focus-within:ring-0 hover:bg-surface-gray-2"
+                      class="flex rounded-4 p-1 text-ink-gray-8 transition-colors focus-within:ring-0 hover:bg-surface-gray-3"
                       @click="openFileSelector()"
                       :disabled="uploading"
                     >
@@ -57,31 +61,36 @@
                 <div class="h-4 w-[2px] border-s ms-1" />
               </div>
               <EditorFixedMenu :items="fullToolbar" />
+              <EditorTableMenu />
             </div>
-            <div class="flex items-center justify-end gap-x-2 w-[40%]">
+            <div class="flex shrink-0 items-center justify-end gap-x-2">
               <Button
                 label="Discard"
                 @click="
                   () => {
                     newComment = '';
                     attachments = [];
+                    dropUnused(null);
+                    stagedMacro.discard();
                     emit('discard');
                   }
                 "
               />
-              <Button
-                variant="solid"
-                :label="label"
-                :disabled="isDisabled"
-                :loading="loading"
-                @click="
-                  () => {
-                    loading = true;
-                    submitComment();
-                    newComment = '';
-                  }
-                "
-              />
+              <!-- A disabled button fires no pointer events, so the span
+                   carries the hover for the tooltip -->
+              <Tooltip
+                :text="isUploading ? __('Please wait, media is uploading') : ''"
+              >
+                <span class="inline-flex">
+                  <Button
+                    variant="solid"
+                    :label="label"
+                    :disabled="isDisabled"
+                    :loading="loading"
+                    @click="submitComment()"
+                  />
+                </span>
+              </Tooltip>
             </div>
           </div>
         </div>
@@ -93,22 +102,32 @@
 import {
   FileUploader,
   LoadingIndicator,
+  Tooltip,
   createResource,
+  dayjs,
   toast,
 } from "frappe-ui";
-import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
-import { useOnboarding } from "frappe-ui/frappe";
+import {
+  Editor,
+  EditorContent,
+  EditorFixedMenu,
+  EditorTableMenu,
+} from "frappe-ui/editor";
+import { addPendingActivity } from "@framework/ui/ActivityTimeline";
+import { useOnboarding } from "@framework/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { AttachmentList } from "@/components/";
 import { buildEditorExtensions, fullToolbar } from "@/components/editor/config";
 import { AttachmentIcon } from "@/components/icons/";
 import { useTyping } from "@/composables/realtime";
-import { useStagedMacro } from "@/composables/useStagedMacro";
-import { reloadTicket } from "@/composables/useTicket";
-import { __ } from "@/translation";
+import { useStagedMacroSend } from "@/composables/useStagedMacro";
+import { useUploadTracker } from "@/composables/useUploadTracker";
 import { useAgentStore } from "@/stores/agent";
 import { useAuthStore } from "@/stores/auth";
+import { useUserStore } from "@/stores/user";
+import { __ } from "@/translation";
+import { capture } from "@/telemetry";
 import {
   getFontFamily,
   isContentEmpty,
@@ -118,9 +137,11 @@ import {
 import { useStorage } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
-const { updateOnboardingStep } = useOnboarding("helpdesk");
+const { updateOnboardingStep } = useOnboarding("helpdesk") ?? {};
 const { agents: agentsList, dropdown } = storeToRefs(useAgentStore());
-const { isManager } = useAuthStore();
+const authStore = useAuthStore();
+const { isManager } = authStore;
+const { getUser } = useUserStore();
 
 const props = defineProps({
   ticketId: {
@@ -145,28 +166,29 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(["submit", "discard"]);
-
-// Saved with the comment in one request, so triggers run once and both succeed or fail together.
-const stagedMacro = useStagedMacro(props.ticketId);
+const emit = defineEmits(["submit", "discard", "sending", "restore"]);
 
 const newComment = useStorage("commentBoxContent" + props.ticketId, null);
 
 // Mentions as a reactive getter so the `@` list stays in sync as agents load.
 const extensions = buildEditorExtensions({
-  mentions: () =>
-    (dropdown.value ?? []).map((a: { label: string; value: string }) => ({
-      id: a.value,
-      label: a.label,
-    })),
+  mentions: () => dropdown.value ?? [],
 });
 
 // Initialize typing composable
 const { onUserType, cleanup } = useTyping(props.ticketId);
 
+// Saved with the ticket's staged macro, if any.
+const stagedMacro = useStagedMacroSend(
+  props.ticketId,
+  props.doctype,
+  "comment"
+);
+
 const attachments = ref([]);
+const { isUploading, track, dropUnused } = useUploadTracker();
 const isDisabled = computed(() => {
-  return isContentEmpty(newComment.value) || loading.value;
+  return isContentEmpty(newComment.value) || loading.value || isUploading.value;
 });
 const loading = ref(false);
 
@@ -179,47 +201,62 @@ async function submitComment() {
   if (isContentEmpty(newComment.value)) {
     return false;
   }
-  const macro = props.doctype === "HD Ticket" ? stagedMacro.value : null;
+  // The keyboard shortcut reaches here without passing the disabled button
+  if (isUploading.value || loading.value) return false;
+
+  const content = newComment.value;
+  const sentAttachments = attachments.value;
+  const pendingRow = addPendingActivity(props.doctype, props.ticketId, {
+    type: "comment",
+    timestamp: dayjs().format("YYYY-MM-DD HH:mm:ss"),
+    author: {
+      email: getUser(authStore.userId).email,
+      // the users list may still be a stub with a guessed name and no avatar
+      fullname: authStore.userName,
+      image: authStore.userImage,
+    },
+    data: { name: "", content, attachments: sentAttachments },
+  });
+
+  // drop before clearing, or an unmount mid-send deletes what the comment carries
+  dropUnused(content);
+  newComment.value = null;
+  attachments.value = [];
+  loading.value = true;
+  emit("sending");
+  stagedMacro.take();
+
   const comment = createResource({
-    url: macro
-      ? "frappe_helpdesk_essentials.rules.macros.submit_ticket_changes"
-      : "run_doc_method",
-    makeParams: () =>
-      macro
-        ? {
-            ticket_id: props.ticketId,
-            macro_name: macro.name,
-            skip_fields: macro.skip ?? [],
-            comment: {
-              content: newComment.value,
-              attachments: attachments.value,
-            },
-          }
-        : {
-            dt: props.doctype,
-            dn: props.ticketId,
-            method: "new_comment",
-            args: {
-              content: newComment.value,
-              attachments: attachments.value,
-            },
-          },
-    onSuccess: () => {
-      if (macro) {
-        toast.success(__("Added with {0}", [macro.title]));
-        stagedMacro.value = null;
-        reloadTicket(props.ticketId);
-      }
+    url: "run_doc_method",
+    resourceFetcher: stagedMacro.fetcher,
+    makeParams: () => ({
+      dt: props.doctype,
+      dn: props.ticketId,
+      method: "new_comment",
+      args: { content, attachments: sentAttachments },
+    }),
+    onSuccess: (res: { message?: string } | string) => {
+      // run_doc_method answers with the whole body, since it always carries `docs`
+      const name = typeof res === "string" ? res : res?.message;
+      // the real row replaces the pending one the moment it arrives; unkeyed,
+      // it would outlive it
+      name ? pendingRow.resolve(`comment:${name}`) : pendingRow.drop();
+      capture("comment_added");
       if (isManager) {
-        updateOnboardingStep("comment_on_ticket");
+        updateOnboardingStep?.("comment_on_ticket");
       }
       emit("submit");
       loading.value = false;
-      attachments.value = [];
-      newComment.value = null;
     },
-    onError: () => {
+    onError: (error: unknown) => {
+      toast.error(
+        stagedMacro.errorMessage(error, __("Could not add the comment"))
+      );
+      pendingRow.drop();
+      newComment.value = content;
+      attachments.value = sentAttachments;
       loading.value = false;
+      emit("restore");
     },
   });
 
@@ -249,6 +286,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cleanup();
+  // the saved draft still references what it shows, so only what it dropped goes
+  dropUnused(newComment.value);
   if (isContentEmpty(newComment.value)) {
     localStorage.removeItem("commentBoxContent" + props.ticketId);
   }

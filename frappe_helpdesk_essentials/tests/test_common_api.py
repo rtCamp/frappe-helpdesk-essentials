@@ -44,16 +44,7 @@ class TestUIContext(RulesTestCase):
         self.assertIn(names.CREATED_PASS_PENDING, protected["rule"])
 
 
-class TestAgentsAndHistory(RulesTestCase):
-    def test_get_agents_searches_active_agents(self):
-        make_agent(AGENT)
-        found = [agent["email"] for agent in api.get_agents(search="api.agent")]
-        self.assertIn(AGENT, found)
-
-        frappe.db.set_value("HD Agent", AGENT, "is_active", 0)
-        found = [agent["email"] for agent in api.get_agents(search="api.agent")]
-        self.assertNotIn(AGENT, found)
-
+class TestDocHistory(RulesTestCase):
     def test_doc_history_lists_field_and_action_changes(self):
         macro = make_macro([macro_action("priority", "High")], label="history")
         macro.description = "changed"
@@ -75,26 +66,18 @@ class TestAgentsAndHistory(RulesTestCase):
         self.assertEqual([(entry["old_value"], entry["new_value"]) for entry in changes], [("High", "Low")])
         self.assertIn("changed Value in actions from High to Low", changes[0]["content"])
 
-    def test_link_titles_map_names_to_titles(self):
-        macro = make_macro([macro_action("priority", "High")], label="titles")
-        self.assertEqual(api.get_link_titles(names.MACRO, [macro.name, "missing"]), {macro.name: macro.title})
-        make_user(CUSTOMER, ["HD Customer"], user_type="Website User")
-        with as_user(CUSTOMER), self.assertRaises(frappe.PermissionError):
-            api.get_link_titles(names.MACRO, [macro.name])
-
-    def test_history_and_meta_are_for_agents_and_the_apps_own_doctypes(self):
+    def test_history_is_for_agents_and_the_apps_own_doctypes(self):
         make_agent(AGENT)
         make_user(CUSTOMER, ["HD Customer"], user_type="Website User")
         ticket = make_ticket(raised_by=CUSTOMER)
+        macro = make_macro([macro_action("priority", "High")], label="history access")
         for user in (CUSTOMER, AGENT):
-            with self.subTest(user=user), as_user(user):
-                with self.assertRaises(frappe.PermissionError):
-                    api.get_doc_history("HD Ticket", ticket.name)
-                with self.assertRaises(frappe.PermissionError):
-                    api.get_doc_with_meta("HD Ticket", ticket.name)
-        make_agent(MANAGER, roles=("Agent", "Agent Manager"))
-        with as_user(MANAGER):
-            self.assertIn("tabs", api.get_doc_with_meta(names.SETTINGS))
+            with self.subTest(user=user), as_user(user), self.assertRaises(frappe.PermissionError):
+                api.get_doc_history("HD Ticket", ticket.name)
+        with as_user(CUSTOMER), self.assertRaises(frappe.PermissionError):
+            api.get_doc_history(names.MACRO, macro.name)
+        with as_user(AGENT):
+            self.assertIsInstance(api.get_doc_history(names.MACRO, macro.name), list)
 
     def test_history_leaves_out_fields_the_user_cannot_read(self):
         """An Agent Manager cannot read the AI provider settings, so their history is left out too."""

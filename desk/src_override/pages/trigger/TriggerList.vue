@@ -30,12 +30,9 @@
     <ListViewBuilder
       ref="listViewRef"
       :options="options"
-      @row-click="
-        (row) => $router.push({ name: 'Trigger', params: { triggerId: row } })
-      "
       @empty-state-action="canCreate && (showNewTriggerModal = true)"
     />
-    <NewTriggerModal v-model="showNewTriggerModal" />
+    <NewRuleModal v-model="showNewTriggerModal" kind="trigger" />
     <CategoryModal
       v-model="showCategoryModal"
       v-model:title="category.title"
@@ -55,10 +52,7 @@
       :category-id="category.id"
       @success="handleMergeSuccess"
     />
-    <TriggerReorderModal
-      v-model="showReorderModal"
-      @success="listViewRef?.reload()"
-    />
+    <TriggerReorderModal v-model="showReorderModal" @success="reloadList" />
   </div>
 </template>
 
@@ -68,7 +62,7 @@ import ListViewBuilder from "@/components/ListViewBuilder.vue";
 import CategoryModal from "@/components/trigger/CategoryModal.vue";
 import MergeCategoryModal from "@/components/trigger/MergeCategoryModal.vue";
 import MoveToCategoryModal from "@/components/trigger/MoveToCategoryModal.vue";
-import NewTriggerModal from "@/components/trigger/NewTriggerModal.vue";
+import NewRuleModal from "@/components/rules/NewRuleModal.vue";
 import TriggerReorderModal from "@/components/trigger/TriggerReorderModal.vue";
 import { globalStore } from "@/stores/globalStore";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
@@ -77,13 +71,21 @@ import {
   Button,
   createResource,
   Dropdown,
-  FeatherIcon,
   toast,
   usePageMeta,
 } from "frappe-ui";
-import { computed, h, onMounted, onUnmounted, reactive, ref } from "vue";
+import {
+  computed,
+  h,
+  onMounted,
+  onUnmounted,
+  provide,
+  reactive,
+  ref,
+} from "vue";
 import { useRouter } from "vue-router";
 import { setNavigationContext } from "@/composables/useGenericNavigation";
+import LucideFileText from "~icons/lucide/file-text";
 import LucideMerge from "~icons/lucide/merge";
 import LucidePlus from "~icons/lucide/plus";
 import LucideListOrdered from "~icons/lucide/list-ordered";
@@ -94,23 +96,23 @@ const { perms } = useHdxPermissions();
 const router = useRouter();
 
 const canWrite = computed(
-  () => perms.can_write?.includes("HDX Trigger") ?? false,
+  () => perms.can_write?.includes("HDX Trigger") ?? false
 );
 const canCreate = computed(
-  () => perms.can_create?.includes("HDX Trigger") ?? false,
+  () => perms.can_create?.includes("HDX Trigger") ?? false
 );
 const canDeleteTrigger = computed(
-  () => perms.can_delete?.includes("HDX Trigger") ?? false,
+  () => perms.can_delete?.includes("HDX Trigger") ?? false
 );
 
 const canCreateCategory = computed(
-  () => perms.can_create?.includes("HDX Trigger Category") ?? false,
+  () => perms.can_create?.includes("HDX Trigger Category") ?? false
 );
 const canWriteCategory = computed(
-  () => perms.can_write?.includes("HDX Trigger Category") ?? false,
+  () => perms.can_write?.includes("HDX Trigger Category") ?? false
 );
 const canDeleteCategory = computed(
-  () => perms.can_delete?.includes("HDX Trigger Category") ?? false,
+  () => perms.can_delete?.includes("HDX Trigger Category") ?? false
 );
 
 const removeNavGuard = router.beforeEach((to, from) => {
@@ -120,6 +122,22 @@ const removeNavGuard = router.beforeEach((to, from) => {
   }
 });
 onUnmounted(() => removeNavGuard());
+
+// Categories without triggers have no rows, so the list gets them separately.
+const categories = createResource({
+  url: "frappe.client.get_list",
+  params: {
+    doctype: "HDX Trigger Category",
+    fields: ["name", "category_name"],
+    limit_page_length: 0,
+  },
+  auto: true,
+});
+
+function reloadList() {
+  listViewRef.value?.reload();
+  categories.reload();
+}
 
 const deleteTriggers = createResource({
   url: "frappe.desk.reportview.delete_items",
@@ -149,7 +167,7 @@ const headerOptions = computed(() => [
     ? [
         {
           label: __("New Trigger"),
-          icon: "plus",
+          icon: "lucide-plus",
           onClick: () => {
             showNewTriggerModal.value = true;
           },
@@ -160,7 +178,7 @@ const headerOptions = computed(() => [
     ? [
         {
           label: __("New Category"),
-          icon: "folder",
+          icon: "lucide-folder",
           onClick: () => {
             resetState();
             editTitle.value = false;
@@ -176,7 +194,7 @@ const groupByActions = computed(() => [
     ? [
         {
           label: __("Edit Title"),
-          icon: "edit",
+          icon: "lucide-edit",
           onClick: (groupedRow) => {
             editTitle.value = true;
             showCategoryModal.value = true;
@@ -204,7 +222,8 @@ const groupByActions = computed(() => [
     ? [
         {
           label: __("Delete"),
-          icon: "trash-2",
+          icon: "lucide-trash-2",
+          theme: "red",
           onClick: (groupedRow) => {
             handleCategoryDelete(groupedRow);
           },
@@ -213,13 +232,16 @@ const groupByActions = computed(() => [
     : []),
 ]);
 
+// Grouped rows render through CategoryRow, which reads the ticked categories.
+provide("tickedCategories", reactive(new Set<string>()));
+
 const listSelections = ref(new Set<string>());
 const selectBannerActions = computed(() => [
   ...(canWrite.value
     ? [
         {
           label: __("Move To"),
-          icon: "corner-up-right",
+          icon: "lucide-corner-up-right",
           onClick: (selections: Set<string>) => {
             listSelections.value = new Set(selections);
             moveToModal.value = true;
@@ -231,7 +253,7 @@ const selectBannerActions = computed(() => [
     ? [
         {
           label: __("Delete"),
-          icon: "trash-2",
+          icon: "lucide-trash-2",
           onClick: (selections: Set<string>) => {
             listSelections.value = new Set(selections);
             $dialog({
@@ -262,7 +284,7 @@ function handleMoveSuccess() {
 }
 
 function handleCategorySuccess() {
-  listViewRef.value?.reload();
+  reloadList();
   if (!editTitle.value) {
     toast.success(__("Category created"));
     capture("category_created", { data: { category: category.title } });
@@ -274,7 +296,7 @@ function handleCategorySuccess() {
 }
 
 function handleMergeSuccess() {
-  listViewRef.value?.reload();
+  reloadList();
   toast.success(__("Category merged"));
   resetState();
 }
@@ -283,7 +305,7 @@ function handleCategoryDelete(groupedRow) {
   $dialog({
     title: __("Delete category?"),
     message: __(
-      "All triggers in this category will also be deleted. This cannot be undone.",
+      "All triggers in this category will also be deleted. This cannot be undone."
     ),
     actions: [
       {
@@ -297,17 +319,17 @@ function handleCategoryDelete(groupedRow) {
             {
               onSuccess: () => {
                 toast.success(__("Category deleted"));
-                listViewRef.value.reload();
+                reloadList();
                 close();
               },
               onError: (err: { messages?: string[]; message?: string }) => {
                 toast.error(
                   err?.messages?.[0] ||
                     err?.message ||
-                    __("Failed to delete category"),
+                    __("Failed to delete category")
                 );
               },
-            },
+            }
           );
         },
       },
@@ -328,7 +350,7 @@ function handleDeleteTriggers() {
         listSelections.value?.clear();
         toast.success(__("Triggers deleted"));
       },
-    },
+    }
   );
 }
 
@@ -339,7 +361,7 @@ function resetState() {
 }
 
 const canSelectTriggers = computed(
-  () => canWrite.value || canDeleteTrigger.value,
+  () => canWrite.value || canDeleteTrigger.value
 );
 
 const options = computed(() => ({
@@ -361,8 +383,7 @@ const options = computed(() => ({
   columnConfig: {
     title: {
       prefix: () => {
-        return h(FeatherIcon, {
-          name: "file-text",
+        return h(LucideFileText, {
           class: "h-4 w-4 flex-shrink-0 text-ink-gray-6",
         });
       },
@@ -372,10 +393,15 @@ const options = computed(() => ({
     name: "Trigger",
     prop: "triggerId",
   },
+  emptyGroups: (
+    (categories.data || []) as { name: string; category_name: string }[]
+  ).map((category) => ({
+    label: category.category_name,
+    value: category.name,
+  })),
   groupByActions: groupByActions.value,
   showSelectBanner: canSelectTriggers.value,
   selectBannerActions: selectBannerActions.value,
-  rowLabel: "Trigger",
   default_page_length: 100,
 }));
 

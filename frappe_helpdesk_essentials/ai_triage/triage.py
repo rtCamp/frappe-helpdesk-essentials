@@ -3,6 +3,7 @@ fields and log the run in HDX Triage Log."""
 
 import json
 from datetime import datetime
+from typing import Any
 
 import frappe
 from frappe import _
@@ -57,6 +58,38 @@ def clear_catalogue_cache() -> None:
         text = key.decode(errors="ignore") if isinstance(key, bytes) else str(key)
         if any(marker in text for marker in markers):
             local_cache.pop(key, None)
+
+
+class CatalogueDocument(Document):
+    """An intent, sub-intent or sentiment: a change reaches the cached catalogue once committed."""
+
+    def on_update(self) -> None:
+        frappe.db.after_commit.add(clear_catalogue_cache)
+
+    def on_trash(self) -> None:
+        frappe.db.after_commit.add(clear_catalogue_cache)
+
+    def after_rename(self, *args: Any, **kwargs: Any) -> None:
+        frappe.db.after_commit.add(clear_catalogue_cache)
+
+
+class TitledCatalogueDocument(CatalogueDocument):
+    """An intent or sub-intent, named by its title unless inserted with an explicit name."""
+
+    def autoname(self) -> None:
+        if not self.name:
+            self.name = self.title
+
+    @staticmethod
+    def default_list_data() -> dict:
+        return {
+            "columns": [
+                {"label": "Title", "type": "Data", "key": "title", "width": "20rem"},
+                {"label": "Description", "type": "Data", "key": "description", "width": "20rem"},
+                {"label": "Status", "type": "Check", "key": "enabled", "width": "8rem"},
+            ],
+            "rows": ["name", "title", "description", "enabled"],
+        }
 
 
 def build_triage_schema(intents: list[str], sub_intents: list[str], sentiments: list[str]) -> dict:

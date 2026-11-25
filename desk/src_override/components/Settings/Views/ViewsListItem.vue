@@ -1,7 +1,7 @@
 <!-- New file (no stock equivalent): one row of the Settings > Views list (enable/disable, delete). -->
 <template>
   <div
-    class="grid grid-cols-12 items-center gap-4 rounded cursor-pointer hover:bg-surface-gray-1"
+    class="grid grid-cols-12 items-center gap-4 rounded-4 cursor-pointer hover:bg-surface-gray-1"
     @click="openView"
   >
     <div class="col-span-10 pl-2 h-14 flex items-center gap-2">
@@ -30,7 +30,7 @@
       <!-- Standard views shipped with Helpdesk cannot be deleted. -->
       <Button
         v-if="!data.is_standard"
-        icon="trash-2"
+        icon="lucide-trash-2"
         variant="ghost"
         @click="confirmDelete"
       />
@@ -39,12 +39,12 @@
 </template>
 
 <script setup lang="ts">
-import { inject } from "vue";
-import { Switch, Badge, createResource, toast, Button, call } from "frappe-ui";
+import { inject, type Ref } from "vue";
+import { Switch, Badge, toast, Button, call } from "frappe-ui";
 import { __ } from "@/translation";
-import { getIcon } from "@/utils";
+import { getErrorMessage, getIcon } from "@/utils";
 import { globalStore } from "@/stores/globalStore";
-import { viewsActiveScreen } from "./viewsActiveScreen";
+import type { ViewsActiveScreen } from "./Views.vue";
 import { views } from "@/composables/useView";
 
 const props = defineProps({
@@ -55,6 +55,7 @@ const props = defineProps({
 });
 
 const viewsListData = inject<{ reload: () => void }>("viewsListData");
+const viewsActiveScreen = inject<Ref<ViewsActiveScreen>>("viewsActiveScreen")!;
 
 const { $dialog } = globalStore();
 
@@ -90,21 +91,22 @@ function confirmDelete() {
   });
 }
 
-const onToggle = (enabled: boolean) => {
+const onToggle = async (enabled: boolean) => {
   const newDisabled = !enabled;
-  createResource({
-    url: "frappe.client.set_value",
-    params: {
+  try {
+    await call("frappe.client.set_value", {
       doctype: "HD View",
       name: props.data.name,
       fieldname: "hdx_disabled",
       value: newDisabled ? 1 : 0,
-    },
-    onSuccess: () => {
-      viewsListData?.reload();
-      toast.success(newDisabled ? __("View disabled") : __("View enabled"));
-    },
-    auto: true,
-  });
+    });
+  } catch (error) {
+    getErrorMessage(error, true, __("Failed to update view"));
+    return;
+  }
+  viewsListData?.reload();
+  // The sidebar lists only enabled views.
+  views.reload();
+  toast.success(newDisabled ? __("View disabled") : __("View enabled"));
 };
 </script>

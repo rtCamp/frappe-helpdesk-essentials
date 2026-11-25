@@ -111,10 +111,10 @@ def communication_validate(doc: Document, method: str | None = None) -> None:
 
 
 def comment_before_insert(doc: Document, method: str | None = None) -> None:
-    """Agents' comments wait for triage."""
-    if doc.reference_ticket and settings.is_enabled():
+    """Agents' internal notes wait for triage."""
+    if names.is_ticket_note(doc) and settings.is_enabled():
         validate_ticket_not_awaiting_triage(
-            doc.reference_ticket,
+            doc.reference_name,
             message=_("AI triage is still running on this ticket. Please wait a moment before commenting."),
         )
 

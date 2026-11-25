@@ -5,7 +5,7 @@ built into Helpdesk's agent UI at `/helpdesk`.
 
 ## Requirements
 
-- Frappe v16, Helpdesk v1.30.2, Python 3.14, Node and yarn.
+- Frappe v16, Helpdesk v16.2, Python 3.14, Node and yarn.
 - The scheduler and a `long` queue worker.
 
 ## Install
@@ -38,10 +38,10 @@ the message in one request. Bulk apply runs in the background, up to 1,000 ticke
 
 **AI triage** (off by default) classifies new tickets: intent, sub-intent, sentiment, language, priority and
 summary. Results are ticket fields that rules, macros and filters can use. Agents can correct them or
-re-triage; customers never see them. Optionally, a new ticket's "created" triggers wait for triage, for up to
-the configured timeout. The model must support structured output (`response_format: json_schema`): OpenAI,
-Azure OpenAI, Gemini, Mistral, OpenRouter, vLLM, Ollama and LM Studio work; Bedrock and Vertex need a gateway
-such as LiteLLM.
+re-triage; customers never see them, as the fields sit at Helpdesk's agent-only permission level. Optionally, a
+new ticket's "created" triggers wait for triage, for up to the configured timeout. The model must support
+structured output (`response_format: json_schema`): OpenAI, Azure OpenAI, Gemini, Mistral, OpenRouter, vLLM,
+Ollama and LM Studio work; Bedrock and Vertex need a gateway such as LiteLLM.
 
 ## Permissions
 
@@ -75,7 +75,8 @@ frappe_helpdesk_essentials/
 desk/                      agent UI: Helpdesk's desk/src with desk/src_override laid over it
 ```
 
-Build the UI with `yarn build` in the app folder (needs Helpdesk's build and `apps/frappe/ui` on the bench).
+Build the UI with `bench build --app frappe_helpdesk_essentials` (or `yarn build` in `desk/`). It needs the Helpdesk
+checkout on the bench (its `desk/src`, `shared/` and `studio/`) and `apps/frappe/ui`.
 Each file in `desk/src_override` names the stock file it replaces in its first line. After upgrading
 Helpdesk, merge stock changes into each override:
 
@@ -126,8 +127,8 @@ Categories: `Ticket`, `Requester`, and `Current User` (triggers only).
 | `_ticket_event` | `created` / `updated` | the event (triggers) |
 | `_assignee` | user, sentinel, `set` / `not set` | among the assignees |
 | `_tags` | comma-separated | `in`: any of them; `not in`: none |
-| `_comment` | `added`, `set`, `not set` | `added`: a new comment started this run |
-| `_comment_text` | text | that comment (triggers, `like` only) |
+| `_comment` | `added`, `set`, `not set` | `added`: a new internal note started this run |
+| `_comment_text` | text | that note (triggers, `like` only) |
 | `_communication` | `added`, `received`, `sent`, `set`, `not set` | the email that started this run; `set`: 2+ emails |
 | `_communication_text` | text | that email (triggers, `like` only) |
 | `_ticket_received_on`, `_communication_received_on` | address | recipients of the first / current received email (triggers) |
@@ -153,12 +154,14 @@ Rows `{category, sub_category, value, subject, message}`, run in order. `subject
 |---|---|---|---|
 | `Ticket` | `_add_tags`, `_remove_tags` | comma-separated tags | add / remove tags |
 | `Ticket` | `_assignee` | user or sentinel | replace the assignees |
-| `Ticket` | `_add_comment` | | internal comment from `message` |
+| `Ticket` | `_add_comment` | | internal note from `message` |
 | `Ticket` | `_autoreply` | | email `message` to the requester |
 | `Ticket` | any `HD Ticket` field | value | set the field |
 | `Requester` | `HD Customer` field or `contact.<field>` | value | set it on the customer or contact |
 | `Notify By` | `user_email` | `Requester`, `Requester CC`, `Assigned Agent`, `Current User`, `All Agents`, or an email | email |
 | `Notify By` | `team_email` | `_assigned_team` or a team | email every member |
+
+Internal notes are Helpdesk's: core `Comment` rows with `comment_type` `Comment` that reference the `HD Ticket`.
 
 Protected fields (refused on save): `customer`, `_assign`, Helpdesk's SLA and response fields, the app's own `hdx_`
 fields, `hdx_triage_status` and the confidences.
@@ -170,7 +173,7 @@ Templates are sandboxed (no Frappe globals or includes) and get `ticket`, `custo
 
 Rows `{field, value}`: any non-protected `HD Ticket` field, `_assignee` (users or `@me`), `_add_tags`,
 `_remove_tags`, `_set_tags`, `_add_follower`. With `has_response`, `response` (Jinja) is sent as a reply or
-comment. `rules.macros.submit_ticket_changes` applies a macro's changes with a message in one request.
+internal note. `rules.macros.submit_ticket_changes` applies a macro's changes with a message in one request.
 
 ### 4. Views
 

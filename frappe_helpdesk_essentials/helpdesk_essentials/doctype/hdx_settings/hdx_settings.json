@@ -99,7 +99,7 @@
    "permlevel": 1
   },
   {
-   "description": "Base URL, e.g. https://api.openai.com/v1, https://generativelanguage.googleapis.com/v1beta/openai (Gemini) or https://<resource>.openai.azure.com.",
+   "description": "Base URL, e.g. https://api.openai.com/v1, https://generativelanguage.googleapis.com/v1beta/openai (Gemini) or https://your-resource.openai.azure.com (Azure).",
    "fieldname": "endpoint",
    "fieldtype": "Data",
    "label": "Endpoint",

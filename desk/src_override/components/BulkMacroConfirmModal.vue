@@ -2,21 +2,20 @@
      changes before it is applied to the selected tickets. -->
 <template>
   <Dialog
-    v-model="show"
-    :options="{
-      title: __('Apply Macro'),
-      size: 'sm',
-      actions: [
-        {
-          label: __('Confirm'),
-          variant: 'solid',
-          disabled: applying || actionsResource.loading || !!loadError,
-          onClick: () => emit('confirm'),
-        },
-      ],
-    }"
+    v-model:open="show"
+    :title="__('Apply Macro')"
+    size="sm"
+    :actions="[
+      {
+        label: __('Confirm'),
+        variant: 'solid',
+        disabled:
+          applying || actionsResource.loading || !!actionsResource.error,
+        onClick: () => emit('confirm'),
+      },
+    ]"
   >
-    <template #body-content>
+    <template #default>
       <div class="flex flex-col gap-3 text-p-base text-ink-gray-7">
         <p>
           {{ __("Apply {0} to {1} ticket(s)?", [macro.title, shownCount]) }}
@@ -26,7 +25,7 @@
           <LoadingIndicator :scale="3" />
         </div>
 
-        <p v-else-if="loadError" class="text-ink-red-4">
+        <p v-else-if="actionsResource.error" class="text-ink-red-4">
           {{ __("Could not load this macro's actions. Close and try again.") }}
         </p>
 
@@ -35,7 +34,9 @@
             <p class="text-ink-gray-6">
               {{ __("Ticket fields this macro sets:") }}
             </p>
-            <ul class="flex flex-col gap-1 rounded bg-surface-gray-1 px-3 py-2">
+            <ul
+              class="flex flex-col gap-1 rounded-4 bg-surface-gray-1 px-3 py-2"
+            >
               <li
                 v-for="action in fieldActions"
                 :key="action.field"
@@ -45,7 +46,7 @@
                   action.label
                 }}</span>
                 <span class="font-medium text-ink-gray-8">
-                  {{ describeMacroValue(action.value, __("(clear)")) }}
+                  {{ describeMacroValue(action.value) }}
                 </span>
               </li>
             </ul>
@@ -56,7 +57,7 @@
           <p class="text-sm text-ink-gray-5">
             {{
               __(
-                "Any tag, follower or response actions of this macro are applied as well.",
+                "Any tag, follower or response actions of this macro are applied as well."
               )
             }}
           </p>
@@ -76,8 +77,6 @@ import { __ } from "@/translation";
 interface MacroFieldAction {
   field: string;
   label: string;
-  fieldtype: string;
-  options: string | null;
   value: string | null;
 }
 
@@ -93,10 +92,8 @@ const emit = defineEmits<{
   (event: "confirm"): void;
 }>();
 
-const loadError = ref(false);
 // Frozen while open so the closing dialog does not flash "0 ticket(s)".
 const shownCount = ref(props.ticketCount);
-let fetchSeq = 0;
 
 const actionsResource = createResource({
   url: "frappe_helpdesk_essentials.rules.macros.get_macro_actions",
@@ -104,7 +101,7 @@ const actionsResource = createResource({
 });
 
 const fieldActions = computed<MacroFieldAction[]>(
-  () => actionsResource.data?.actions ?? [],
+  () => actionsResource.data?.actions ?? []
 );
 
 watch(
@@ -112,17 +109,10 @@ watch(
   (open) => {
     if (!open) return;
     shownCount.value = props.ticketCount;
-    loadError.value = false;
-    actionsResource.data = null;
-    const fetchId = ++fetchSeq;
-    // The global error toast reports the failure. A superseded fetch is ignored.
-    actionsResource.fetch().catch(() => {
-      if (fetchId !== fetchSeq) return;
-      // frappe-ui restores the previous data on failure, so clear it again.
-      actionsResource.data = null;
-      loadError.value = true;
-    });
+    actionsResource.reset();
+    // The global error toast reports a failure.
+    actionsResource.fetch().catch(() => {});
   },
-  { immediate: true },
+  { immediate: true }
 );
 </script>

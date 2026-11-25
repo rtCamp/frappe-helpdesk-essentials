@@ -1,7 +1,7 @@
 <!-- New file (no stock equivalent): inline (non-popover) version of the stock
      ColumnSettings, used by the view editor. -->
 <template>
-  <div class="rounded-lg border border-outline-gray-2 bg-surface-base">
+  <div class="rounded-6 border border-outline-gray-2 bg-surface-base">
     <div v-if="!edit">
       <div v-if="columns && columns.length">
         <Draggable
@@ -32,7 +32,9 @@
                   class="!h-5 w-5 !p-1"
                   @click="removeColumn(element)"
                 >
-                  <FeatherIcon name="x" class="h-3.5" />
+                  <template #icon>
+                    <LucideX class="size-3.5" />
+                  </template>
                 </Button>
               </div>
             </div>
@@ -43,20 +45,24 @@
         {{ __("No columns configured") }}
       </div>
       <div class="flex flex-col gap-1 border-t border-outline-gray-2 p-1.5">
-        <Autocomplete value="" :options="fields" @change="addColumn">
-          <template #target="{ togglePopover }">
+        <Combobox
+          :model-value="null"
+          :options="fields"
+          align="start"
+          @update:selected-option="(option) => option && addColumn(option)"
+        >
+          <template #trigger>
             <Button
               class="w-full !justify-start !text-ink-gray-5"
               variant="ghost"
               :label="__('Add Column')"
-              @click="togglePopover()"
             >
               <template #prefix>
-                <FeatherIcon name="plus" class="h-4" />
+                <LucidePlus class="size-4" />
               </template>
             </Button>
           </template>
-        </Autocomplete>
+        </Combobox>
         <Button
           v-if="!is_default"
           class="w-full !justify-start !text-ink-gray-5"
@@ -110,13 +116,14 @@
 
 <script setup>
 import { DragIcon, ReloadIcon, EditIcon } from "@/components/icons";
-import Autocomplete from "@/components/frappe-ui/Autocomplete.vue";
 import { isTouchScreenDevice } from "@/utils";
 import Draggable from "vuedraggable";
-import { computed, ref, inject, isRef } from "vue";
+import { computed, ref, inject } from "vue";
 import { watchOnce } from "@vueuse/core";
-import { Button, FeatherIcon, FormControl } from "frappe-ui";
+import { Button, Combobox, FormControl } from "frappe-ui";
 import { __ } from "@/translation";
+import LucidePlus from "~icons/lucide/plus";
+import LucideX from "~icons/lucide/x";
 
 const oldValues = ref({
   columns: [],
@@ -126,11 +133,6 @@ const oldValues = ref({
 
 const listViewData = inject("listViewData");
 const { list } = listViewData;
-
-const listViewOptions = inject(
-  "listViewOptions",
-  computed(() => ({ hiddenFields: [] }))
-);
 const listViewActions = inject("listViewActions");
 
 const edit = ref(false);
@@ -162,30 +164,22 @@ const rows = computed({
   },
 });
 
-const fields = computed(() => {
-  let allFields = list.data?.fields;
-  if (!allFields) return [];
-
-  const options = isRef(listViewOptions)
-    ? listViewOptions.value
-    : listViewOptions;
-  const hidden = options.hiddenFields || [];
-
-  allFields = allFields.filter((field) => !hidden.includes(field.value));
-
-  if (columns.value === "") return allFields;
-  return allFields.filter((field) => {
-    return !columns.value.find((col) => col.key === field.value);
-  });
-});
+const fields = computed(() =>
+  (list.data?.fields ?? []).filter(
+    (field) => !columns.value.some((col) => col.key === field.value)
+  )
+);
 
 function addColumn(field) {
-  const align = ["Float", "Int", "Percent", "Currency"].includes(field.type)
+  // Combobox replaces the option's `type` with "option", so the fieldtype is
+  // read back from the field list.
+  const type = list.data?.fields?.find((f) => f.value === field.value)?.type;
+  const align = ["Float", "Int", "Percent", "Currency"].includes(type)
     ? "right"
     : "left";
   columns.value.push({
     label: field.label,
-    type: field.type,
+    type,
     key: field.value,
     width: "10rem",
     align,

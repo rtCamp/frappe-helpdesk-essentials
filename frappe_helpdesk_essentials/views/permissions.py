@@ -11,9 +11,10 @@ from typing import Any
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from helpdesk.utils import is_agent_manager
 
 from frappe_helpdesk_essentials.common import names
-from frappe_helpdesk_essentials.common.permissions import READ_PTYPES, is_agent, is_manager, user_teams
+from frappe_helpdesk_essentials.common.permissions import READ_PTYPES, is_agent, user_teams
 
 PUBLIC, TEAM, PRIVATE = "Public", "Team", "Private"
 
@@ -47,7 +48,7 @@ def has_permission(doc: Document, ptype: str | None = None, user: str | None = N
     """Judged on the view as saved: a write that also changes the view's scope, owner or portal flag must not
     grant itself access."""
     user = user or frappe.session.user
-    if is_manager(user):
+    if is_agent_manager(user):
         return True
     stored = doc if ptype in READ_PTYPES else _stored(doc)
     if _stock_rules_apply(stored, user):
@@ -65,7 +66,7 @@ def _stored(doc: Document) -> Document:
 
 def permission_query(user: str | None = None, doctype: str | None = None) -> str:
     user = user or frappe.session.user
-    if not is_agent(user) or is_manager(user):
+    if not is_agent(user) or is_agent_manager(user):
         return ""
 
     user_escaped = frappe.db.escape(user)
@@ -91,7 +92,7 @@ def validate(doc: Document, method: str | None = None) -> None:
             frappe.throw(_("At least one team is required for a team view."))
 
     user = frappe.session.user
-    if is_manager(user):
+    if is_agent_manager(user):
         return
     before = None if doc.is_new() else doc.get_doc_before_save()
     if before and not _stock_rules_apply(before, user) and doc.get("is_customer_portal"):

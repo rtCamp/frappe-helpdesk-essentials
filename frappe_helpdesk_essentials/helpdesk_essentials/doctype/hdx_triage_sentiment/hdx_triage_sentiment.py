@@ -1,15 +1,10 @@
 # Copyright (c) 2026, rtCamp and contributors
 # For license information, please see license.txt
 
-from typing import Any
-
-import frappe
-from frappe.model.document import Document
-
-from frappe_helpdesk_essentials.ai_triage.triage import clear_catalogue_cache
+from frappe_helpdesk_essentials.ai_triage.triage import CatalogueDocument
 
 
-class HDXTriageSentiment(Document):
+class HDXTriageSentiment(CatalogueDocument):
     # begin: auto-generated types
     # This code is auto-generated. Do not modify anything in this block.
 
@@ -20,15 +15,6 @@ class HDXTriageSentiment(Document):
 
         icon: DF.Data | None
     # end: auto-generated types
-
-    def on_update(self) -> None:
-        frappe.db.after_commit.add(clear_catalogue_cache)
-
-    def on_trash(self) -> None:
-        frappe.db.after_commit.add(clear_catalogue_cache)
-
-    def after_rename(self, *args: Any, **kwargs: Any) -> None:
-        frappe.db.after_commit.add(clear_catalogue_cache)
 
     @staticmethod
     def default_list_data() -> dict:

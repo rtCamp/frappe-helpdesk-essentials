@@ -1,4 +1,4 @@
-<!-- New file (no stock equivalent): HDX Settings page, a meta-driven form with an activity tab. -->
+<!-- New file (no stock equivalent): HDX Settings page, the settings form with an activity tab. -->
 <template>
   <div class="flex flex-col h-full">
     <LayoutHeader>
@@ -16,88 +16,41 @@
             v-if="isDirty"
             :label="__('Discard')"
             variant="subtle"
-            @click="cancelEdit"
+            @click="discard"
           />
           <Button
             :label="__('Save')"
             variant="solid"
+            :loading="saving"
             :disabled="!isDirty"
-            @click="() => formViewRef?.submitForm()"
+            @click="onSave"
           />
         </div>
       </template>
     </LayoutHeader>
 
-    <div
-      v-if="docWithMeta.loading"
-      class="flex items-center justify-center flex-1"
-    >
+    <div v-if="loading" class="flex items-center justify-center flex-1">
       <LoadingIndicator :scale="5" />
     </div>
 
-    <div v-else-if="formViewTabs" class="flex-1 overflow-y-auto">
-      <Tabs
-        v-model="tabIndex"
-        :tabs="pageTabs"
-        class="flex flex-col h-full [&_[role='tab']]:px-0 [&_[role='tablist']]:px-6 [&_[role='tablist']]:gap-7.5 [&_[role='tabpanel'][data-state='active']]:flex-1 [&_[role='tabpanel'][data-state='active']]:min-h-0 [&_[role='tabpanel'][data-state='active']]:overflow-y-auto"
-      >
-        <template #tab-panel="{ tab }: { tab: any }">
-          <div v-if="tab.name === 'settings'" class="p-4">
-            <div class="border border-outline-gray-1 rounded-lg p-4">
-              <FormView
-                ref="formViewRef"
-                :docname="HDX_DOCTYPES.SETTINGS"
-                :doctype="HDX_DOCTYPES.SETTINGS"
-                :tabs="formViewTabs"
-                :read-only="!canWrite"
-                :field-config="fieldConfig"
-                tab-body-class-name="border-none"
-                :mutate-data="() => docWithMeta.reload()"
-                @change="onFormChange"
-                @submit="onFormSubmit"
-              />
-            </div>
+    <Tabs
+      v-else-if="doc"
+      v-model="tabIndex"
+      :tabs="tabs"
+      class="flex-1 min-h-0 flex flex-col [&_[role='tab']]:px-0 [&_[role='tablist']]:px-6 [&_[role='tablist']]:gap-7.5 [&_[role='tabpanel'][data-state='active']]:flex [&_[role='tabpanel'][data-state='active']]:flex-1 [&_[role='tabpanel'][data-state='active']]:min-h-0 [&_[role='tabpanel'][data-state='active']]:flex-col"
+    >
+      <template #tab-panel="{ tab }: { tab: { value: string } }">
+        <div v-if="tab.value === 'settings'" class="overflow-y-auto p-4">
+          <!-- break-words: help texts carry long example URLs. -->
+          <div class="border border-outline-gray-1 rounded-6 p-4 break-words">
+            <FormLayout v-model:doc="values" :layout="layout" />
           </div>
-
-          <div v-else-if="tab.name === 'activity'" class="p-4">
-            <div v-if="history.loading" class="flex justify-center mt-10">
-              <LoadingIndicator :scale="5" />
-            </div>
-            <div
-              v-else-if="!history.data?.length"
-              class="text-ink-gray-4 text-center mt-10 text-sm"
-            >
-              {{ __("No activity found") }}
-            </div>
-            <div v-else class="mt-2">
-              <div
-                v-for="(activity, i) in history.data"
-                :key="activity.creation"
-                class="grid grid-cols-[30px_minmax(auto,_1fr)] gap-4"
-              >
-                <div
-                  class="relative flex justify-center after:absolute after:left-[50%] after:top-2 after:-z-10 after:border-l after:border-outline-gray-1"
-                  :class="[
-                    i !== history.data.length - 1
-                      ? 'after:h-full'
-                      : 'after:h-4',
-                  ]"
-                >
-                  <div
-                    class="z-1 flex h-7 w-7 items-center justify-center rounded-full bg-surface-base"
-                  >
-                    <DotIcon class="text-ink-gray-5 absolute left-[7.5px]" />
-                  </div>
-                </div>
-                <div class="mb-4">
-                  <HistoryBox :activity="activity" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </template>
-      </Tabs>
-    </div>
+        </div>
+        <div v-else class="flex flex-col flex-1 min-h-0">
+          <DocActivity :doctype="SETTINGS" :docname="SETTINGS" />
+        </div>
+      </template>
+    </Tabs>
 
     <div v-else class="flex items-center justify-center flex-1">
       <div class="text-ink-gray-4 text-sm">
@@ -108,120 +61,50 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref } from "vue";
+import { Button, LoadingIndicator, Tabs } from "frappe-ui";
+import { FormLayout } from "@framework/ui";
+import { getFieldComponent } from "@framework/ui/FormLayout";
 import { LayoutHeader } from "@/components";
-import HistoryBox from "@/components/HistoryBox.vue";
-import { FormView } from "@/components/form-view";
-import type { Field, FieldConfigType } from "@/components/form-view/types";
-import { DotIcon } from "@/components/icons";
-import { __ } from "@/translation";
-import {
-  Button,
-  call,
-  createResource,
-  LoadingIndicator,
-  Tabs,
-  toast,
-} from "frappe-ui";
-import LucideSettings from "~icons/lucide/settings";
+import DocActivity from "@/components/rules/DocActivity.vue";
+import { useDocForm } from "@/components/form-view/useDocForm";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
-import { HDX_DOCTYPES } from "@/utils/hdxConstants";
-import { parseFrappeErrorMsg } from "@/utils/frappeError";
+import { __ } from "@/translation";
+import LucideSettings from "~icons/lucide/settings";
 
-const { perms, reload: reloadHdxPermissions } = useHdxPermissions();
-const canWrite = computed(
-  () => perms.can_write?.includes("HDX Settings") ?? false,
-);
-const tabIndex = ref(0);
-const isDirty = ref(false);
-const formViewRef = ref<InstanceType<typeof FormView> | null>(null);
+// A Single doctype: its one record is named after it.
+const SETTINGS = "HDX Settings";
 
-// HDX Settings is a Single doctype, so its docname is the doctype name.
-const docWithMeta = createResource({
-  url: "frappe_helpdesk_essentials.common.api.get_doc_with_meta",
-  method: "GET",
-  params: {
-    doctype: HDX_DOCTYPES.SETTINGS,
-    docname: HDX_DOCTYPES.SETTINGS,
-  },
-  auto: true,
-  onSuccess() {
-    isDirty.value = false;
-  },
+const { reload: reloadHdxPermissions } = useHdxPermissions();
+const {
+  doc,
+  values,
+  layout,
+  canWrite,
+  loading,
+  isDirty,
+  saving,
+  save,
+  discard,
+} = useDocForm({
+  doctype: SETTINGS,
+  docname: SETTINGS,
+  // The prompt template (a Jinja Code field) is a plain textarea: the code
+  // editor's HTML highlighting for Jinja fails to load in this build.
+  decorate: (field) =>
+    field.fieldtype === "Code"
+      ? { component: getFieldComponent("Long Text") }
+      : undefined,
 });
 
-const history = createResource({
-  url: "frappe_helpdesk_essentials.common.api.get_doc_history",
-  method: "GET",
-  params: {
-    doctype: HDX_DOCTYPES.SETTINGS,
-    docname: HDX_DOCTYPES.SETTINGS,
-  },
-  auto: true,
-});
+const tabIndex = ref("settings");
+const tabs = [
+  { label: __("Settings"), value: "settings" },
+  { label: __("Activity"), value: "activity" },
+];
 
-const formViewTabs = computed(() => docWithMeta.data?.tabs || null);
-
-const pageTabs = computed(() => [
-  { label: __("Settings"), name: "settings" },
-  { label: __("Activity"), name: "activity" },
-]);
-
-const fieldConfig = computed<FieldConfigType>(() => ({
-  creation: { hidden: true },
-  modified: { hidden: true },
-  modified_by: { hidden: true },
-  owner: { hidden: true },
-  docstatus: { hidden: true },
-  idx: { hidden: true },
-  name: { hidden: true },
-}));
-
-const onFormChange = (values: Record<string, unknown> | null) => {
-  isDirty.value = !!values;
-};
-
-const onFormSubmit = async (diff: Record<string, unknown>) => {
-  await persist(diff);
-};
-
-const cancelEdit = () => {
-  formViewRef.value?.resetForm();
-  isDirty.value = false;
-};
-
-async function persist(diff: Record<string, unknown>) {
-  try {
-    await call("frappe.client.set_value", {
-      doctype: HDX_DOCTYPES.SETTINGS,
-      name: HDX_DOCTYPES.SETTINGS,
-      fieldname: diff,
-    });
-    // Apply the saved diff to the loaded doc so the form baseline updates
-    // without a full reload.
-    if (docWithMeta.data?.tabs) {
-      const tabs = docWithMeta.data.tabs as Record<string, Field[]>;
-      for (const [, fields] of Object.entries(tabs)) {
-        for (const field of fields || []) {
-          if (
-            field &&
-            typeof field.fieldname === "string" &&
-            Object.prototype.hasOwnProperty.call(diff, field.fieldname)
-          ) {
-            field.value = diff[field.fieldname];
-          }
-        }
-      }
-    }
-
-    formViewRef.value?.resetForm();
-    isDirty.value = false;
-    toast.success(__("Settings saved"));
-    history.reload();
-    // Switching AI triage on or off changes which pages and sections the UI offers.
-    reloadHdxPermissions();
-  } catch (error) {
-    toast.error(parseFrappeErrorMsg(error, __("Failed to save settings")));
-  }
+async function onSave() {
+  // Switching AI triage on or off changes which pages and sections the UI offers.
+  if (await save(__("Settings saved"))) reloadHdxPermissions();
 }
 </script>

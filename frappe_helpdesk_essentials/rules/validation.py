@@ -97,15 +97,18 @@ def _check_group(group: list, context: str, label: str) -> None:
                     _("{0}: {1} is not a condition, or a conjunction (and / or).").format(label, frappe.bold(item))
                 )
         elif is_leaf(item):
-            _check_condition(item, context)
+            _check_condition(item, context, label)
         elif isinstance(item, list):
             _check_group(item, context, label)
         else:
             frappe.throw(_("{0}: {1} is not a condition.").format(label, frappe.bold(frappe.as_json(item))))
 
 
-def _check_condition(condition: list, context: str) -> None:
+def _check_condition(condition: list, context: str, label: str) -> None:
     category, field, operator, _value = condition
+    # A Current User condition has no field, as in the engine.
+    if not (category and operator and (field or category == "Current User")):
+        frappe.throw(_("{0} has an incomplete condition. Pick its field and operator, or remove it.").format(label))
     allowed = CONDITION_CATEGORIES[context]
     if category not in allowed:
         frappe.throw(
@@ -119,6 +122,24 @@ def _check_condition(condition: list, context: str) -> None:
         frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(field)))
     if category == "Requester" and not requester_field(field):
         frappe.throw(_("Field {0} does not exist on HD Customer or Contact.").format(frappe.bold(field)))
+
+
+def validate_rule_can_run(doc: Document, kind: str) -> None:
+    """An enabled rule needs a condition and an action, or it would never run. `kind` is translated.
+
+    The create dialog saves a rule without them disabled.
+    """
+    if doc.disabled:
+        return
+    has_conditions = any(_has_conditions(doc.get(fieldname)) for fieldname in ("meet_all", "meet_any"))
+    if not has_conditions or not doc.actions:
+        frappe.throw(_("Add at least one condition and one action, or disable the {0}.").format(kind))
+
+
+def _has_conditions(raw) -> bool:
+    """`raw` has passed validate_conditions, so it parses."""
+    conditions = frappe.parse_json(raw) if raw else []
+    return bool(conditions) and isinstance(conditions, list)
 
 
 def is_ticket_condition_field(field: str, context: str) -> bool:
@@ -157,14 +178,14 @@ def validate_actions(doc: Document) -> None:
             if action.sub_category in ("_add_tags", "_remove_tags"):
                 _check_tags(action.value)
             elif action.sub_category not in SPECIAL_TICKET_ACTIONS:
-                _check_value(ticket_meta.get_field(action.sub_category), action.value)
+                check_value(ticket_meta.get_field(action.sub_category), action.value)
         if action.category == "Requester" and action.sub_category:
             target = requester_field(action.sub_category)
             if not target:
                 frappe.throw(
                     _("Field {0} does not exist on HD Customer or Contact.").format(frappe.bold(action.sub_category))
                 )
-            _check_value(frappe.get_meta(target[0]).get_field(target[1]), action.value)
+            check_value(frappe.get_meta(target[0]).get_field(target[1]), action.value)
         if action.category == "Requester" and not action.sub_category and action.value:
             validate_email_address(action.value, throw=True)
         if action.sub_category in ("_autoreply", "_add_comment"):
@@ -186,8 +207,8 @@ def _check_tags(value: str | None) -> None:
             frappe.throw(_("Tag {0} is longer than {1} characters.").format(frappe.bold(tag.strip()), TAG_LENGTH))
 
 
-def _check_value(df: Any, value: Any) -> None:
-    """A value a rule writes to a field must be one the field can hold, or the ticket's next save would fail."""
+def check_value(df: Any, value: Any) -> None:
+    """A value a rule or macro writes to a field must be one the field can hold, or the save would fail."""
     if df is None or value in (None, ""):
         return
     label = frappe.bold(_(df.label or df.fieldname))

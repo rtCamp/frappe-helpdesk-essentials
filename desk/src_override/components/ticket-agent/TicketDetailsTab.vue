@@ -1,5 +1,5 @@
-<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketDetailsTab.vue: adds the AI triage panel after Overview,
-     and shows a staged macro's changes in the fields, tinted, until they are sent. -->
+<!-- Overrides helpdesk desk/src/components/ticket-agent/TicketDetailsTab.vue: adds the AI triage panel after
+     Overview, and shows a staged macro's changes in the fields, tinted, until they are sent. -->
 <template>
   <div class="flex h-full flex-col">
     <!-- Contact header + SLA, pinned above the scrollable sections. Uniform
@@ -39,31 +39,16 @@
               <div
                 class="-m-1 min-h-[28px] min-w-0 flex-1 items-center overflow-hidden p-1"
               >
-                <div
-                  v-if="stagedAssignee"
-                  class="macro-staged flex h-7 items-center gap-1 rounded border ps-2 pe-0.5 text-base"
-                >
-                  <span class="min-w-0 flex-1 truncate">{{
-                    stagedAssignee
-                  }}</span>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    icon="lucide-x"
-                    :label="__('Keep the current assignee')"
-                    @click="unstage('_assignee')"
-                  />
-                </div>
-                <AssignTo v-else hide-label ghost />
+                <StagedMacroAssignTo hide-label ghost />
               </div>
             </div>
             <!-- Core fields -->
             <template v-for="field in coreFields">
               <TicketField
+                :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
                 v-if="field?.visible"
                 :key="field.fieldname"
                 :ref="(el) => setFieldRef(field.fieldname, el)"
-                :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
                 :field="field"
                 :value="field.value"
                 @change="
@@ -82,31 +67,17 @@
               <!-- 9px = the Link triggers' 8px padding + 1px border, so chips
                  and the add button start on the same column as the values -->
               <div class="min-w-0 flex-1 py-0.5 ps-[9px]">
-                <Tags
+                <StagedMacroTags
                   doctype="HD Ticket"
                   :name="ticket.doc?.name"
                   :tags="ticket.doc?._user_tags"
-                  @change="onTagsChange"
                 />
-                <div
-                  v-if="stagedTags.length"
-                  class="mt-1.5 flex flex-wrap gap-1"
-                >
-                  <span
-                    v-for="tag in stagedTags"
-                    :key="tag.label"
-                    class="rounded border px-1.5 py-0.5 text-sm"
-                    :class="tag.kind"
-                  >
-                    {{ tag.label }}
-                  </span>
-                </div>
               </div>
             </div>
           </div>
         </Section>
 
-        <TicketTriageSection v-if="triage?.status" />
+        <TicketTriageSection />
 
         <!-- Ticket Info (custom fields) -->
         <div v-if="Boolean(customFields.length)">
@@ -117,9 +88,9 @@
             <div class="space-y-2.5 pb-2 pt-0.5">
               <template v-for="field in customFields">
                 <TicketField
+                  :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
                   v-if="field.visible"
                   :key="field.fieldname"
-                  :class="{ 'macro-staged-field': isStaged(field.fieldname) }"
                   :field="field"
                   :value="field.value"
                   @change="
@@ -135,20 +106,23 @@
         <!-- Recent / Similar Tickets -->
         <template v-if="showRecentSimilarTickets">
           <div v-for="section in sections" :key="section.label">
+            <!-- rows carry py-3 for their hover background, so the header and
+                 list give that space back to match the other sections -->
             <Section
               :label="section.label"
               :tooltip="section.tooltipMessage"
               :hideLabel="section.hideLabel"
+              header-class="pb-2.5"
               v-model:opened="openedSections[section.key]"
             >
-              <ul class="divide-y divide-outline-gray-1 pb-4 pt-0">
+              <ul class="divide-y divide-outline-gray-1">
                 <li
                   v-for="t in section.tickets"
                   :key="t.name"
                   @click="openTicket(t.name)"
                 >
                   <div
-                    class="-mx-2 cursor-pointer rounded px-2 py-3 transition-colors hover:bg-surface-gray-2"
+                    class="-mx-2 cursor-pointer rounded-4 px-2 py-3 transition-colors hover:bg-surface-gray-2"
                   >
                     <p
                       class="font-base mb-2 truncate text-sm text-ink-gray-9 max-w-[70%]"
@@ -161,7 +135,7 @@
                         <span class="">{{ "#" + t.name }}</span>
                       </p>
                       <span
-                        class="font-base shrink-0 rounded-sm px-2 py-0.5 text-xs"
+                        class="font-base shrink-0 rounded-1 px-2 py-0.5 text-xs"
                         :class="getStatusColor(t.status as string)"
                       >
                         {{ t.status }}
@@ -182,47 +156,41 @@
 </template>
 
 <script setup lang="ts">
-import { parseField } from "@/composables/formCustomisation";
+import { parseField } from "@/composables/fieldDependsOn";
 import { useNotifyTicketUpdate } from "@/composables/realtime";
-import { useShortcut } from "@/composables/shortcuts";
+import { useShortcut } from "@helpdesk/shared/shortcuts";
+import { useTicketStagedMacro } from "@/composables/useStagedMacro";
 import { getMeta } from "@/stores/meta";
 import { useTicketStatusStore } from "@/stores/ticketStatus";
 import { __ } from "@/translation.ts";
 import {
-  ActivitiesSymbol,
   AssigneeSymbol,
   CustomizationSymbol,
   FieldValue,
   RecentSimilarTicketsSymbol,
   TicketSymbol,
 } from "@/types";
-import {
-  splitTags,
-  stagedUpdate,
-  unstageField,
-  useStagedMacro,
-} from "@/composables/useStagedMacro";
-import { useAuthStore } from "@/stores/auth";
 import { useResizeObserver, useStorage } from "@vueuse/core";
-import { Button, dayjs } from "frappe-ui";
+import { dayjs } from "frappe-ui";
 import { computed, inject, ref } from "vue";
 import FieldLabel from "../FieldLabel.vue";
 import Section from "../Section.vue";
-import Tags from "../tag/Tags.vue";
 import TicketField from "../TicketField.vue";
-import AssignTo from "./AssignTo.vue";
 import TicketContact from "./TicketContact.vue";
 import TicketFeedback from "./TicketFeedback.vue";
+import StagedMacroAssignTo from "./StagedMacroAssignTo.vue";
+import StagedMacroTags from "./StagedMacroTags.vue";
 import TicketSLA from "./TicketSLA.vue";
 import TicketTriageSection from "./TicketTriageSection.vue";
-import { HDXTicketTriageSymbol } from "@/hdx-types";
 
 const ticket = inject(TicketSymbol)!;
-const triage = inject(HDXTicketTriageSymbol, null);
 const assignees = inject(AssigneeSymbol)!;
 const customizations = inject(CustomizationSymbol)!;
-const activities = inject(ActivitiesSymbol)!;
 const recentSimilarTickets = inject(RecentSimilarTicketsSymbol)!;
+// A staged macro's values show in their fields until sent; a field set by hand leaves the macro.
+const { isStaged, shownValue, unstage } = useTicketStagedMacro(
+  () => ticket.value.name
+);
 const { getFields, getField } = getMeta("HD Ticket");
 const { notifyTicketUpdate } = useNotifyTicketUpdate(ticket.value?.name);
 
@@ -236,16 +204,21 @@ const coreFields = computed(() => {
   if (!fieldsMeta || fieldsMeta.length === 0) {
     return [];
   }
-  return CORE_FIELDS.map((fieldname) => {
-    let field = getField(fieldname);
-    if (!field) return null;
-    field = parseField(field, ticket.value.doc);
-    // cant handle required depends on as we directly set the value in DB on change
-    field["required"] = field.reqd;
-    const formatted = getFieldInFormat(field, field);
-    formatted["visible"] = true;
-    return formatted;
-  }).filter(Boolean);
+  const shown = new Set(
+    (customizations.value.data?.fields || []).map((f) => f.fieldname)
+  );
+  return CORE_FIELDS.filter((f) => shown.has(f))
+    .map((fieldname) => {
+      let field = getField(fieldname);
+      if (!field) return null;
+      field = parseField(field, ticket.value.doc);
+      // cant handle required depends on as we directly set the value in DB on change
+      field["required"] = field.reqd;
+      const formatted = getFieldInFormat(field, field);
+      formatted["visible"] = true;
+      return formatted;
+    })
+    .filter(Boolean);
 });
 
 const customFields = computed(() => {
@@ -255,10 +228,10 @@ const customFields = computed(() => {
   }
 
   if (!customizations.value.data || customizations.value.loading) return [];
-  let customFields = customizations.value.data?.custom_fields || [];
+  let customFields = customizations.value.data?.fields || [];
   const excludedFields = [...CORE_FIELDS, "subject", "status"];
   customFields = customFields.filter(
-    (f) => !excludedFields.includes(f.fieldname),
+    (f) => !excludedFields.includes(f.fieldname)
   );
   let _customFields = customFields
     .map((f) => {
@@ -297,7 +270,7 @@ function neededScrollSpacer(): number {
 function trimScrollSpacer() {
   scrollSpacerHeight.value = Math.min(
     scrollSpacerHeight.value,
-    neededScrollSpacer(),
+    neededScrollSpacer()
   );
 }
 
@@ -311,7 +284,7 @@ const openedSections = useStorage(
     similarTickets: false,
   },
   localStorage,
-  { mergeDefaults: true },
+  { mergeDefaults: true }
 );
 
 const sections = computed(() => {
@@ -356,57 +329,13 @@ function openTicket(name: string) {
   window.open(url, "_blank");
 }
 
-// A staged macro's changes: shown in their fields until sent. Setting a field by
-// hand takes it out of the macro.
-const stagedMacroRef = computed(() =>
-  useStagedMacro(String(ticket.value.name)),
-);
-const stagedMacro = computed(() => stagedMacroRef.value.value);
-
-function isStaged(fieldname: string) {
-  return Boolean(stagedUpdate(stagedMacro.value, fieldname));
-}
-
-function unstage(fieldname: string) {
-  unstageField(stagedMacroRef.value, fieldname);
-}
-
-const authStore = useAuthStore();
-const stagedAssignee = computed(() => {
-  const update = stagedUpdate(stagedMacro.value, "_assignee");
-  if (!update) return "";
-  let users: unknown = update.value;
-  if (typeof users === "string" && users.trim().startsWith("[")) {
-    try {
-      users = JSON.parse(users);
-    } catch {
-      // Not a list: a comma-separated value.
-    }
-  }
-  const list = Array.isArray(users) ? users.map(String) : splitTags(users);
-  if (!list.length) return __("Unassigned");
-  return list
-    .map((user) => (user === "@me" ? authStore.userName || __("You") : user))
-    .join(", ");
-});
-
-const stagedTags = computed(() => {
-  const tags: { label: string; kind: string }[] = [];
-  const add = (field: string, prefix: string, kind: string) => {
-    for (const tag of splitTags(stagedUpdate(stagedMacro.value, field)?.value))
-      tags.push({ label: `${prefix}${tag}`, kind });
-  };
-  add("_set_tags", "= ", "macro-staged-tag-set");
-  add("_add_tags", "+ ", "macro-staged-tag-add");
-  add("_remove_tags", "− ", "macro-staged-tag-remove");
-  return tags;
-});
-
 function getFieldInFormat(fieldTemplate, fieldMeta) {
-  const staged = stagedUpdate(stagedMacro.value, fieldTemplate.fieldname);
   return {
     label: fieldMeta?.label || fieldTemplate.fieldname,
-    value: staged ? staged.value : ticket.value.doc[fieldTemplate.fieldname],
+    value: shownValue(
+      fieldTemplate.fieldname,
+      ticket.value.doc[fieldTemplate.fieldname]
+    ),
     fieldtype: fieldMeta?.fieldtype,
     doctype: fieldMeta?.options || "",
     options: fieldMeta?.options || "",
@@ -431,7 +360,7 @@ const normalize = (v: string | FieldValue) =>
 function handleFieldUpdate(
   fieldname: string,
   value: FieldValue,
-  isCoreFieldUpdated = false,
+  isCoreFieldUpdated = false
 ) {
   unstage(fieldname);
   if (normalize(ticket.value.doc[fieldname]) == normalize(value)) return;
@@ -443,20 +372,12 @@ function handleFieldUpdate(
     { [fieldname]: value },
     {
       onSuccess: () => {
-        // TODO: emit the event for notification to listeners
         if (fieldname === "agent_group") {
           assignees.value.reload();
         }
-        activities.value.reload();
       },
-    },
-
-    //show error toast
+    }
   );
-}
-
-function onTagsChange() {
-  activities.value.reload();
 }
 
 const fieldRefs = ref<Record<string, any>>({});
@@ -485,31 +406,12 @@ useShortcut({ key: "t", shift: true }, () => openFieldDropdown("agent_group"));
 // opens on ArrowDown from a focused input (a synthetic click won't open it).
 function openFieldDropdown(fieldname: string) {
   const input = fieldRefs.value?.[fieldname]?.$el?.querySelector(
-    '[role="combobox"]',
+    '[role="combobox"]'
   ) as HTMLElement | null;
   if (!input) return;
   input.focus();
   input.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
   );
 }
 </script>
-
-<style scoped>
-/* A staged macro's value, sent with the next message (as in the macro bar). */
-.macro-staged,
-.macro-staged-field :deep(button),
-.macro-staged-field :deep(input),
-.macro-staged-field :deep([role="combobox"]) {
-  @apply !border-outline-blue-2 !bg-surface-cyan-1 !text-ink-blue-7;
-}
-.macro-staged-tag-add {
-  @apply border-outline-green-2 bg-surface-green-1 text-ink-green-6;
-}
-.macro-staged-tag-remove {
-  @apply border-outline-red-2 bg-surface-red-1 text-ink-red-6 line-through;
-}
-.macro-staged-tag-set {
-  @apply border-outline-blue-2 bg-surface-cyan-1 text-ink-blue-7;
-}
-</style>

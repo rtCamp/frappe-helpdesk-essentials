@@ -1,4 +1,5 @@
-// Stock: apps/helpdesk/desk/vite.config.js, plus the src_override plugin and this app's output paths.
+// Based on helpdesk desk/vite.config.js. Adds helpdeskStudioPlugin and srcOverridePlugin, an @helpdesk/shared
+// alias to Helpdesk's shared/src, and this app's output paths; leaves out localFrappeUIAliases.
 import frameworkUI from "@framework/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import vueJsx from "@vitejs/plugin-vue-jsx";
@@ -62,8 +63,7 @@ function srcOverridePlugin() {
       let target;
       if (id.startsWith("/src/"))
         target = path.join(srcDir, id.slice("/src/".length));
-      else if (inside(srcDir, id))
-        target = id; // "@/..." after the alias
+      else if (inside(srcDir, id)) target = id; // "@/..." after the alias
       else if (importer && (id.startsWith("./") || id.startsWith("../"))) {
         target = path.resolve(path.dirname(importer), id);
         if (inside(overrideDir, target))
@@ -72,12 +72,30 @@ function srcOverridePlugin() {
       if (!target || !inside(srcDir, target)) return;
 
       const override = resolveWithExtensions(
-        path.join(overrideDir, path.relative(srcDir, target)),
+        path.join(overrideDir, path.relative(srcDir, target))
       );
       if (override) return override;
       // An override importing a stock sibling resolves to the desk/src copy.
       if (importer && inside(overrideDir, importer))
         return resolveWithExtensions(target) || undefined;
+    },
+  };
+}
+
+// Stock desk files import Helpdesk's studio/ components by a relative path ("../../../../studio/..."), which from
+// this app's desk/src points into this app instead of Helpdesk; send those imports to Helpdesk's studio/.
+function helpdeskStudioPlugin() {
+  const ownStudio = path.resolve(__dirname, "../studio");
+  const helpdeskStudio = path.resolve(__dirname, "../../helpdesk/studio");
+
+  return {
+    name: "helpdesk-studio",
+    enforce: "pre",
+    resolveId(id, importer) {
+      if (!importer || !(id.startsWith("./") || id.startsWith("../"))) return;
+      const target = path.resolve(path.dirname(importer), id);
+      if (!target.startsWith(ownStudio + path.sep)) return;
+      return path.join(helpdeskStudio, path.relative(ownStudio, target));
     },
   };
 }
@@ -91,6 +109,7 @@ export default defineConfig(async ({ mode }) => {
   const frappeui = await importFrappeUIPlugin({ useLocalFrappeUI });
   const config = {
     plugins: [
+      helpdeskStudioPlugin(),
       srcOverridePlugin(),
       frappeui({
         frappeProxy: true,
@@ -178,6 +197,19 @@ export default defineConfig(async ({ mode }) => {
       alias: {
         "@": path.resolve(__dirname, "src"),
         "tailwind.config.js": path.resolve(__dirname, "tailwind.config.js"),
+        // Helpdesk links its shared/ package from its own root node_modules, which this app's desk/ cannot
+        // see; point at the source in the Helpdesk checkout.
+        "@helpdesk/shared": path.resolve(
+          __dirname,
+          "../../helpdesk/shared/src"
+        ),
+        // @framework/ui imports the `frappe-ui/editor-style.css` subpath, which
+        // frappe-ui does not export (its editor entrypoint pulls in its own
+        // stylesheet). Point it at the stylesheet file.
+        "frappe-ui/editor-style.css": path.resolve(
+          __dirname,
+          "node_modules/frappe-ui/src/molecules/editor/style.css"
+        ),
       },
       // frappe-ui is served from source (excluded from optimizeDeps) and the
       // submodule ships its own node_modules with older tiptap/ProseMirror.
@@ -191,10 +223,17 @@ export default defineConfig(async ({ mode }) => {
         "vue",
         "vue-router",
         "frappe-ui",
+        // studio's NewTicketForm imports it from outside desk/
+        "@framework/ui",
         "dompurify",
         "reka-ui",
         "@tiptap/core",
         "@tiptap/pm",
+        // shared/ imports these from outside desk/
+        "@tiptap/extension-table",
+        "@tiptap/extension-text-align",
+        "@tiptap/extension-text-style",
+        "@tiptap/starter-kit",
         "prosemirror-state",
         "prosemirror-model",
         "prosemirror-transform",
@@ -204,11 +243,12 @@ export default defineConfig(async ({ mode }) => {
         "prosemirror-history",
         "prosemirror-gapcursor",
         "prosemirror-tables",
+        // shared/ imports it from outside desk/
+        "vuedraggable",
       ],
     },
     optimizeDeps: {
       include: [
-        "feather-icons",
         "tailwind.config.js",
         "prosemirror-state",
         "prosemirror-view",
@@ -217,7 +257,7 @@ export default defineConfig(async ({ mode }) => {
         "lowlight",
         "interactjs",
       ],
-      exclude: ["frappe-ui", "@framework/ui"],
+      exclude: ["frappe-ui", "@framework/ui", "@helpdesk/shared"],
     },
   };
   return config;

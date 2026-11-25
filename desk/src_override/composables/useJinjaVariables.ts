@@ -1,11 +1,8 @@
-// New file (no stock equivalent): Jinja variable autocomplete for macros,
-// triggers and automations. Template context: ticket (HD Ticket), customer
-// (HD Customer), requester and current_user (User).
+// New file (no stock equivalent): the template variables of macros, triggers
+// and automations, as paths: ticket (HD Ticket), customer (HD Customer),
+// requester and current_user (User).
 import { getMeta } from "@/stores/meta";
 import { computed } from "vue";
-import { safeUserFields, type JinjaVar } from "./safeFields";
-
-export type { JinjaVar };
 
 const NO_VALUE_TYPES = new Set([
   "Section Break",
@@ -22,6 +19,23 @@ const NO_VALUE_TYPES = new Set([
   "Attach Image",
 ]);
 
+// The User fields templates may render. Must stay in sync with ALLOWED_FIELDS
+// in frappe_helpdesk_essentials/rules/jinja.py.
+const USER_FIELDS = new Set([
+  "first_name",
+  "last_name",
+  "middle_name",
+  "full_name",
+  "username",
+  "email",
+  "email_id",
+  "mobile_no",
+  "phone",
+  "gender",
+  "language",
+  "time_zone",
+]);
+
 interface DocField {
   fieldtype: string;
   hidden: boolean | 0 | 1;
@@ -29,48 +43,38 @@ interface DocField {
   label: string;
 }
 
-function fieldsFromMeta(
-  doctype: string,
+function fieldPaths(
+  fields: DocField[],
   prefix: string,
-  group: string,
-  excludeFieldnames?: Set<string>
-): JinjaVar[] {
-  const { getFields } = getMeta(doctype);
-  return (getFields() as DocField[])
-    .filter(
-      (f) =>
-        !NO_VALUE_TYPES.has(f.fieldtype) &&
-        !f.hidden &&
-        f.fieldname &&
-        f.label &&
-        !excludeFieldnames?.has(f.fieldname)
-    )
-    .map((f) => ({ label: f.label, value: `${prefix}.${f.fieldname}`, group }));
+  include: (field: DocField) => boolean
+): string[] {
+  return fields
+    .filter((f) => f.fieldname && f.label && include(f))
+    .map((f) => `${prefix}.${f.fieldname}`);
 }
 
+const hasValue = (f: DocField) => !NO_VALUE_TYPES.has(f.fieldtype) && !f.hidden;
+const isUserField = (f: DocField) => USER_FIELDS.has(f.fieldname);
+
 export function useJinjaVariables() {
-  // Load the metas; the computed below fills in once they arrive.
-  getMeta("HD Ticket");
-  getMeta("HD Customer");
-  getMeta("User");
+  // The metas load in the background; the list fills in once they arrive.
+  const ticketMeta = getMeta("HD Ticket");
+  const customerMeta = getMeta("HD Customer");
+  const userMeta = getMeta("User");
 
-  const variables = computed<JinjaVar[]>(() => [
-    // Every HD Ticket field is readable in templates. Which fields actions may
-    // write is restricted separately (protected_fields).
-    ...fieldsFromMeta("HD Ticket", "ticket", "Ticket"),
-    ...fieldsFromMeta("HD Customer", "customer", "Customer"),
-    ...safeUserFields("requester", "Requester"),
-    ...safeUserFields("current_user", "Current User"),
-  ]);
-
-  function filterVars(query: string): JinjaVar[] {
-    const q = query.toLowerCase().trim();
-    if (!q) return variables.value;
-    return variables.value.filter(
-      (v) =>
-        v.label.toLowerCase().includes(q) || v.value.toLowerCase().includes(q)
-    );
-  }
-
-  return { variables, filterVars };
+  return computed<string[]>(() => {
+    const userFields = userMeta.getFields() as DocField[];
+    return [
+      // Every HD Ticket field is readable in templates. Which fields actions
+      // may write is restricted separately (protected_fields).
+      ...fieldPaths(ticketMeta.getFields() as DocField[], "ticket", hasValue),
+      ...fieldPaths(
+        customerMeta.getFields() as DocField[],
+        "customer",
+        hasValue
+      ),
+      ...fieldPaths(userFields, "requester", isUserField),
+      ...fieldPaths(userFields, "current_user", isUserField),
+    ];
+  });
 }

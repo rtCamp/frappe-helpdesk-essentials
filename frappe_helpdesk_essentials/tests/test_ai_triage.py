@@ -9,6 +9,7 @@ import frappe.client
 from frappe.utils import add_to_date, now_datetime
 from frappe.utils.password import set_encrypted_password
 from helpdesk.api.doc import get_filterable_fields
+from helpdesk.helpdesk.doctype.hd_ticket.api import get_one
 
 from frappe_helpdesk_essentials.ai_triage import gate, providers, triage
 from frappe_helpdesk_essentials.ai_triage.api import (
@@ -18,7 +19,6 @@ from frappe_helpdesk_essentials.ai_triage.api import (
     retriage_ticket,
 )
 from frappe_helpdesk_essentials.ai_triage.permissions import has_permission, permission_query
-from frappe_helpdesk_essentials.ai_triage.visibility import get_one
 from frappe_helpdesk_essentials.common import names, rules_bridge
 from frappe_helpdesk_essentials.rules import macros as rule_macros
 from frappe_helpdesk_essentials.rules.automation import _build_condition
@@ -37,6 +37,7 @@ from .utils import (
     make_ticket,
     make_trigger,
     make_user,
+    note_filters,
     receive_email,
     reset_rule_state,
     tags,
@@ -490,11 +491,31 @@ class TestProviders(TriageTestCase):
             ("api_version", "2024 preview&x=1"),
             ("model", "my model"),
             ("extra_headers", "no colon here"),
+            ("extra_headers", "Bad Name: value"),
         ):
             settings = frappe.get_doc(names.SETTINGS)
             settings.set(field, value)
             with self.subTest(field=field, value=value), self.assertRaises(frappe.ValidationError):
                 settings.save()
+
+    def test_settings_are_tidied_on_save(self):
+        settings = frappe.get_doc(names.SETTINGS)
+        settings.update({"endpoint": " https://llm.example.invalid/v1 ", "model": "m1 ", "request_timeout": 0})
+        settings.save()
+        saved = frappe.get_doc(names.SETTINGS)
+        self.assertEqual((saved.endpoint, saved.model), ("https://llm.example.invalid/v1", "m1"))
+        self.assertEqual(saved.request_timeout, providers.TIMEOUT_SECONDS)
+
+    def test_numbers_sent_as_strings_are_saved(self):
+        """The settings page sends its number fields as strings."""
+        settings = frappe.get_doc(names.SETTINGS)
+        settings.update({"request_timeout": "31", "lock_timeout_minutes": "4"})
+        settings.save()
+        saved = frappe.get_doc(names.SETTINGS)
+        self.assertEqual((saved.request_timeout, saved.lock_timeout_minutes), (31, 4))
+        settings.request_timeout = "100000"
+        with self.assertRaises(frappe.ValidationError):
+            settings.save()
 
     def test_errors_never_carry_the_key(self):
         set_encrypted_password(names.SETTINGS, names.SETTINGS, "secret-key-123", "api_key")
@@ -572,9 +593,9 @@ class TestFreeze(TriageTestCase):
         return frappe.db.get_value("HD Ticket", self.ticket.name, "priority")
 
     def add_comment(self):
-        frappe.get_doc(
-            {"doctype": "HD Ticket Comment", "reference_ticket": self.ticket.name, "content": "<p>x</p>"}
-        ).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "Comment", **note_filters(self.ticket.name, content="<p>x</p>")}).insert(
+            ignore_permissions=True
+        )
 
     def test_agent_writes_wait_for_triage(self):
         for write in (self.save_ticket, self.add_comment):
@@ -612,7 +633,7 @@ class TestFreeze(TriageTestCase):
     def test_macros_wait_too(self):
         macro = make_macro([macro_action("priority", "High")], label="freeze")
         with self.assertRaises(frappe.ValidationError), as_user(AGENT):
-            rule_macros.apply_macro(macro.name, self.ticket.name)
+            rule_macros.submit_ticket_changes(self.ticket.name, macro_name=macro.name)
 
 
 class TestRulesMacrosViews(TriageTestCase):
@@ -694,7 +715,7 @@ class TestRulesMacrosViews(TriageTestCase):
 
     def test_macros_set_ai_fields_but_not_the_jobs_own(self):
         macro = make_macro([macro_action(names.TRIAGE_LANGUAGE, "German")], label="triage macro")
-        rule_macros.apply_macro(macro.name, self.ticket.name)
+        rule_macros.submit_ticket_changes(self.ticket.name, macro_name=macro.name)
         self.assertEqual(self.triage_values(self.ticket).language, "German")
         with self.assertRaises(frappe.ValidationError):
             make_macro([macro_action(names.TRIAGE_STATUS, "Failed")], label="bad")
@@ -704,10 +725,9 @@ class TestRulesMacrosViews(TriageTestCase):
         triage.mark_pending(self.ticket.name)
         macro = make_macro([macro_action("priority", "High")], label="blocked")
         with self.assertRaises(frappe.ValidationError):
-            rule_macros.apply_macro(macro.name, self.ticket.name)
+            rule_macros.submit_ticket_changes(self.ticket.name, macro_name=macro.name)
 
     def test_views_filter_on_the_fields_and_customers_are_not_offered_them(self):
-        get_filterable_fields.clear_cache()
         agent_fields = {field["fieldname"] for field in get_filterable_fields("HD Ticket")}
         self.assertTrue({names.TRIAGE_INTENT_FIELD, names.TRIAGE_SENTIMENT_FIELD, names.TRIAGE_STATUS} <= agent_fields)
         portal_fields = {
@@ -737,7 +757,7 @@ class TestTriagePermissions(TriageTestCase):
             ticket = frappe.get_doc("HD Ticket", self.ticket.name)
             ticket.apply_fieldlevel_read_permissions()
             listed = frappe.get_list("HD Ticket", {"name": self.ticket.name}, ["name", names.TRIAGE_SUMMARY])
-            portal = get_one(self.ticket.name, is_customer_portal=True)
+            portal = get_one(self.ticket.name)  # Helpdesk's customer portal ticket page
             api_result = get_ticket_triage(self.ticket.name)
 
         self.assertIsNone(ticket.get(names.TRIAGE_SUMMARY))
@@ -751,7 +771,9 @@ class TestTriagePermissions(TriageTestCase):
             ticket = frappe.get_doc("HD Ticket", self.ticket.name)
             ticket.set(names.TRIAGE_SENTIMENT_FIELD, None)
             ticket.set(names.TRIAGE_SUMMARY, "changed by the customer")
-            ticket.save()
+            # Helpdesk refuses a customer's change to a field they cannot write.
+            with self.assertRaises(frappe.PermissionError):
+                ticket.save()
         values = self.triage_values(self.ticket)
         self.assertEqual((values.sentiment, values.summary), (SENTIMENT, SUMMARY))
 

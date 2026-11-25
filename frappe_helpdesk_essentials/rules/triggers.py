@@ -540,7 +540,7 @@ def _eval_comment_text_condition(operator: str, expected: Any, comment: Document
     """Match the text of the comment that started this run; only like / not like are supported."""
     if not comment or operator not in ("like", "not like"):
         return False
-    return compare(comment.content or "", operator, expected, doctype="HD Ticket Comment", fieldname="content")
+    return compare(comment.content or "", operator, expected, doctype="Comment", fieldname="content")
 
 
 def _eval_communication_text_condition(operator: str, expected: Any, communication: Document | None) -> bool:
@@ -745,11 +745,12 @@ def _pop_communication(ticket_name: str | int) -> Document | None:
 
 
 def comment_after_insert(doc: Document, method: str | None = None) -> None:
-    """HD Ticket Comment after_insert: an "updated" pass that knows the comment.
+    """Comment after_insert: an "updated" pass that knows the internal note. Other Comments are ignored.
 
     Not the cached ticket: it can be older than the database, and the pass would act on stale values.
     """
-    process_triggers(frappe.get_doc("HD Ticket", doc.reference_ticket), event="updated", comment=doc)
+    if names.is_ticket_note(doc):
+        process_triggers(frappe.get_doc("HD Ticket", doc.reference_name), event="updated", comment=doc)
 
 
 def _skip_ticket(ticket_name: str | int) -> bool:

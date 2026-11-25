@@ -11,7 +11,18 @@ from frappe_helpdesk_essentials.common import names
 from frappe_helpdesk_essentials.rules import automation
 from frappe_helpdesk_essentials.rules.automation import _build_condition
 
-from .utils import RulesTestCase, action, add_tag, as_user, assignees, make_agent, make_automation, make_ticket, tags
+from .utils import (
+    RulesTestCase,
+    action,
+    add_tag,
+    as_user,
+    assignees,
+    make_agent,
+    make_automation,
+    make_ticket,
+    note_filters,
+    tags,
+)
 
 AGENT = "hdx.auto.agent@example.com"
 EVERY_TICKET = [["Ticket", "_hours_since_created", ">=", "0"]]
@@ -181,7 +192,11 @@ class TestAutomations(RulesTestCase):
             actions=[action("Ticket", "_add_comment", message="Seen by {{ current_user.full_name }}.")],
         )
         automation.execute()
-        contents = frappe.get_all("HD Ticket Comment", {"reference_ticket": ticket.name}, pluck="content")
+        contents = frappe.get_all(
+            "Comment",
+            note_filters(ticket.name),
+            pluck="content",
+        )
         self.assertTrue(contents)
         self.assertFalse([content for content in contents if "Administrator" in content])
 

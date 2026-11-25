@@ -1,15 +1,12 @@
 <!-- New file (no stock equivalent): create/rename a trigger category. -->
 <template>
-  <Dialog
-    v-model="showDialog"
-    :options="{ title: dialogTitle, actions: actionButton }"
-  >
-    <template #body-content>
+  <Dialog v-model="showDialog" :title="dialogTitle" :actions="actionButton">
+    <template #default>
       <div class="flex flex-col flex-1 gap-3">
         <textarea
           ref="titleRef"
           v-model="newTitle"
-          class="text-base rounded py-1.5 px-2 border border-[--surface-gray-2] bg-surface-gray-2 placeholder-ink-gray-4 hover:border-outline-elevation-2 hover:bg-surface-gray-3 focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-sm focus:ring-0 focus-visible:ring-2 focus-visible:ring-outline-gray-3 text-ink-gray-8 transition-colors w-full block"
+          class="text-base rounded-4 py-1.5 px-2 border border-[--surface-gray-2] bg-surface-gray-2 placeholder-ink-gray-4 hover:border-outline-elevation-2 hover:bg-surface-gray-3 focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-sm focus:ring-0 focus-visible:ring-2 focus-visible:ring-outline-gray-3 text-ink-gray-8 transition-colors w-full block"
           :placeholder="__('Support Issues')"
           :rows="1"
           maxlength="50"
@@ -32,14 +29,12 @@ import { createResource, Dialog, toast } from "frappe-ui";
 import { __ } from "@/translation";
 
 interface Props {
-  title?: string;
   edit?: boolean;
   categoryId?: string;
   originalTitle?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  title: "",
   edit: false,
   categoryId: "",
   originalTitle: "",
@@ -51,7 +46,7 @@ const showDialog = defineModel<boolean>();
 const newTitle = defineModel<string>("title");
 
 const dialogTitle = computed(() =>
-  props.edit ? "Edit Category" : "Create Category",
+  props.edit ? __("Edit Category") : __("Create Category")
 );
 
 const titleRef = ref(null);
@@ -60,7 +55,7 @@ watch(
   (textarea) => {
     if (!textarea) return;
     titleRef.value.style.height = textarea.scrollHeight + "px";
-  },
+  }
 );
 
 const createCategory = createResource({
@@ -71,7 +66,7 @@ const createCategory = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to create category"),
+      err?.messages?.[0] || err?.message || __("Failed to create category")
     );
   },
 });
@@ -84,7 +79,7 @@ const updateCategory = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to update category"),
+      err?.messages?.[0] || err?.message || __("Failed to update category")
     );
   },
 });

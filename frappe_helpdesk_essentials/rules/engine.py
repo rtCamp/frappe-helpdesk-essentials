@@ -29,7 +29,9 @@ from frappe.utils import (
     split_emails,
     strip_html_tags,
 )
+from helpdesk.consts import SERVER_COMPUTED_FIELDS
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_default_email_content
+from helpdesk.utils import is_agent
 
 from frappe_helpdesk_essentials.common import names
 from frappe_helpdesk_essentials.common.local import local
@@ -60,19 +62,9 @@ TICKET_MUTATION_DENYLIST = {
     # Helpdesk validates the customer against the contact on save; a rule cannot keep the two consistent.
     "customer",
     # Helpdesk's SLA and response bookkeeping, derived on save from the status and the conversation.
-    "status_category",
-    "sla",
+    *SERVER_COMPUTED_FIELDS,
     "agreement_status",
-    "response_by",
-    "resolution_by",
-    "first_responded_on",
-    "first_response_time",
-    "resolution_date",
-    "resolution_time",
-    "on_hold_since",
     "total_hold_time",
-    "last_agent_response",
-    "last_customer_response",
     # Written only by the AI triage job; the other AI fields (intent, sentiment) stay settable.
     *names.TRIAGE_READ_ONLY_FIELDS,
 }
@@ -636,7 +628,9 @@ def create_communication(
     ccs = ccs or []
     sender_email, email_account = get_notification_sender()
     message_id = get_string_between("<", get_message_id(), ">")
-    in_reply_to = _last_threadable_communication(ticket.name)
+    # As Helpdesk's reply_via_agent threads: onto the newest Communication with a Message-Id. Each rule email gets
+    # its own, so the customer's reply threads onto it.
+    in_reply_to = ticket._last_threadable_communication()
     if to_requester is None:
         to_requester = bool(ticket.raised_by) and ticket.raised_by.lower() in {
             address.lower() for address in [*recipients, *ccs]
@@ -732,20 +726,6 @@ def _rule_communication(
     if email_account:
         comm.email_account = email_account
     return comm
-
-
-def _last_threadable_communication(ticket_name: str | int) -> str | None:
-    """The newest communication on the ticket with a Message-Id; Frappe builds In-Reply-To from it.
-
-    As Helpdesk's reply_via_agent does: a portal reply has no Message-Id, and each rule email gets its own, so
-    the customer's reply threads onto it.
-    """
-    return frappe.db.get_value(
-        "Communication",
-        {"reference_doctype": "HD Ticket", "reference_name": str(ticket_name), "message_id": ["is", "set"]},
-        "name",
-        order_by="creation desc",
-    )
 
 
 def get_notification_sender() -> tuple[str | None, str | None]:
@@ -892,7 +872,11 @@ def split_requester_field(field: str) -> tuple[str, str]:
 
 
 def is_active_agent(user: str | None) -> bool:
-    """Whether the user is an active HD Agent; never for Guest."""
+    """Whether the user has an active HD Agent record, for the `(agent)` / `(end-user)` sentinels.
+
+    Narrower than helpdesk.utils.is_agent, which also counts Administrator and users with only an agent role:
+    mail is pulled as Administrator, and a customer's email must count as the end-user's change.
+    """
     return bool(user) and user != "Guest" and bool(frappe.db.exists("HD Agent", {"user": user, "is_active": 1}))
 
 
@@ -912,7 +896,7 @@ def resolve_user_sentinel(expected: str) -> str | None:
 
 
 def _apply_add_comment(ticket: Document, action: Document | frappe._dict, is_automation: bool = False) -> None:
-    """Add an HD Ticket Comment with the action's message rendered against the ticket."""
+    """Add an internal note with the action's message rendered against the ticket."""
     raw = action.message or ""
     if not raw:
         return
@@ -922,13 +906,13 @@ def _apply_add_comment(ticket: Document, action: Document | frappe._dict, is_aut
     if not strip_html_tags(content).strip():
         return
 
-    comment = frappe.new_doc("HD Ticket Comment")
-    comment.reference_ticket = ticket.name
-    comment.content = content
-    comment.commented_by = frappe.session.user or "Administrator"
-    comment.is_pinned = 0
-    # A rule's internal note is added no matter who triggered it, a customer included.
-    comment.insert(ignore_permissions=True)
+    # The note is credited to the agent whose change ran the rule; a run a customer started is credited to the
+    # system. Helpdesk only lets agents add notes, and a rule's note is the rule's, so it is written as the rule.
+    author = frappe.session.user or "Administrator"
+    if not is_agent(author):
+        author = "Administrator"
+    with as_rule_actor():
+        ticket.add_comment(names.NOTE_TYPE, content, comment_email=author, comment_by=frappe.utils.get_fullname(author))
 
 
 def user_email(user: str) -> str:
@@ -985,8 +969,14 @@ def count_communications(ticket_name: str | int, up_to: int) -> int:
 def eval_comment_condition(ticket: Document, expected: str, comment: Document | None = None) -> bool:
     """`added` matches the comment that started this run; `set` / `not set` test for any comment."""
     if expected == "added":
-        return bool(comment and comment.reference_ticket) and str(comment.reference_ticket) == str(ticket.name)
-    has_comments = frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}) > 0
+        return bool(comment and names.is_ticket_note(comment)) and str(comment.reference_name) == str(ticket.name)
+    has_comments = (
+        frappe.db.count(
+            "Comment",
+            {"reference_doctype": names.TICKET, "reference_name": ticket.name, "comment_type": names.NOTE_TYPE},
+        )
+        > 0
+    )
     if expected == "set":
         return has_comments
     elif expected == "not set":

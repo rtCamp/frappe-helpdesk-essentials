@@ -71,8 +71,6 @@ def retriage_ticket(ticket: str | int) -> dict:
     return {"status": "enqueued"}
 
 
-# The option endpoints are called by stock UniInput/TicketField through `url_method`, which POSTs; both verbs stay
-# accepted.
 def _options(doctype: str) -> list[dict]:
     """Enabled records as {label: title, value: name}, for pickers that store the name but show the title."""
     if not frappe.has_permission(doctype, "read"):
@@ -81,6 +79,7 @@ def _options(doctype: str) -> list[dict]:
     return [{"label": row.title or row.name, "value": row.name} for row in rows]
 
 
+# The option endpoints are called by stock UniInput/TicketField through `url_method`, which POSTs.
 @frappe.whitelist(methods=["GET", "POST"])
 @frappe.read_only()
 def get_intent_options() -> list[dict]:

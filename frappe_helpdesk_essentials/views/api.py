@@ -3,9 +3,9 @@
 import frappe
 from frappe import _
 from frappe.query_builder import DocType
+from helpdesk.utils import is_agent_manager
 
 from frappe_helpdesk_essentials.common import names
-from frappe_helpdesk_essentials.common.permissions import is_manager
 
 
 def _attach_team_rows(views: list[dict]) -> None:
@@ -36,7 +36,7 @@ def _attach_team_rows(views: list[dict]) -> None:
 @frappe.read_only()
 def get_all_views(dt: str | None = None) -> list[dict]:
     """Every agent view with its teams, disabled ones included, for the settings page. Managers only."""
-    if not is_manager():
+    if not is_agent_manager():
         frappe.throw(_("Only Agent Managers can manage views."), frappe.PermissionError)
 
     HDView = DocType("HD View")

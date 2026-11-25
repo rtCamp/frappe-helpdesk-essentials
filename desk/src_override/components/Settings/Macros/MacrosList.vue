@@ -25,10 +25,7 @@
       :options="options"
       @empty-state-action="showNewMacroModal = true"
     />
-    <NewMacroModal
-      v-model="showNewMacroModal"
-      @created="listViewRef?.reload?.()"
-    />
+    <NewMacroModal v-model="showNewMacroModal" />
   </div>
 </template>
 
@@ -37,19 +34,15 @@ import LayoutHeader from "@/components/LayoutHeader.vue";
 import ListViewBuilder from "@/components/ListViewBuilder.vue";
 import NewMacroModal from "./NewMacroModal.vue";
 import { __ } from "@/translation";
-import { toast, call } from "frappe-ui";
 import { globalStore } from "@/stores/globalStore";
-import UserIcon from "~icons/lucide/user";
-import UsersIcon from "~icons/lucide/users";
-import GlobeIcon from "~icons/lucide/globe";
 import LucideZap from "~icons/lucide/zap";
 import LucidePlus from "~icons/lucide/plus";
-import { Button } from "frappe-ui";
-import { computed, h, onUnmounted, ref, type Component } from "vue";
+import { Button, call, toast } from "frappe-ui";
+import { computed, h, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { setNavigationContext } from "@/composables/useGenericNavigation";
 import { useHdxPermissions } from "@/stores/hdxPermissions";
-import { canDeleteAnyMacro } from "./macroPermissions";
+import { isMacroAdmin, MACRO_SCOPE_ICONS } from "./useMacroForm";
 
 const { $dialog } = globalStore();
 const router = useRouter();
@@ -57,7 +50,8 @@ const { perms } = useHdxPermissions();
 const listViewRef = ref<InstanceType<typeof ListViewBuilder> | null>(null);
 const showNewMacroModal = ref(false);
 
-const canDelete = computed(() => canDeleteAnyMacro(perms.roles || []));
+// Bulk delete is for managers only.
+const canDelete = computed(() => isMacroAdmin(perms.roles || []));
 
 const removeNavGuard = router.beforeEach((to, from) => {
   if (to.name === "MacroView" && from.name === "MacrosPage") {
@@ -99,7 +93,7 @@ function handleBulkDelete(selections: Set<string>) {
           }
           if (failed.length > 0) {
             toast.error(
-              __("{0} macro(s) could not be deleted", [failed.length]),
+              __("{0} macro(s) could not be deleted", [failed.length])
             );
           }
         },
@@ -107,15 +101,6 @@ function handleBulkDelete(selections: Set<string>) {
     ],
   });
 }
-
-const getScopeIcon = (scope: string): Component => {
-  const icons: Record<string, Component> = {
-    Personal: UserIcon,
-    Team: UsersIcon,
-    Global: GlobeIcon,
-  };
-  return icons[scope] || GlobeIcon;
-};
 
 const options = computed(() => {
   return {
@@ -126,7 +111,7 @@ const options = computed(() => {
       ? [
           {
             label: __("Delete"),
-            icon: "trash-2",
+            icon: "lucide-trash-2",
             onClick: (selections: Set<string>) => handleBulkDelete(selections),
           },
         ]
@@ -159,13 +144,14 @@ const options = computed(() => {
           return h(
             "div",
             { class: "w-full min-h-5 truncate text-ink-gray-6" },
-            String(item || ""),
+            String(item || "")
           );
         },
       },
       available_for: {
         custom: ({ item }) => {
-          const Icon = getScopeIcon(String(item || ""));
+          const Icon =
+            MACRO_SCOPE_ICONS[String(item)] || MACRO_SCOPE_ICONS.Global;
           return h("div", { class: "flex items-center gap-2" }, [
             h(Icon, { class: "size-4 text-ink-gray-7" }),
             h("span", String(item || "")),

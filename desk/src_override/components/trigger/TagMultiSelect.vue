@@ -1,13 +1,17 @@
 <!-- New file (no stock equivalent): picker for Frappe Tags stored as a comma-separated string; can create new tags. -->
 <template>
   <Popover
-    v-model:show="showPopover"
-    placement="bottom-start"
-    :match-target-width="true"
+    v-model:open="showPopover"
+    trigger="manual"
+    align="start"
+    bare
+    :auto-focus="false"
+    :match-trigger-width="true"
   >
-    <template #target>
+    <template #trigger>
       <div
-        class="flex h-7 items-center gap-1 rounded border bg-surface-gray-2 px-2 py-1 w-full cursor-text overflow-hidden focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-outline-gray-3"
+        class="flex h-7 items-center gap-1 rounded-4 border bg-surface-gray-2 px-2 py-1 w-full overflow-hidden focus:bg-surface-base focus:border-outline-gray-4 focus:shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-outline-gray-3"
+        :class="disabled ? 'cursor-not-allowed opacity-50' : 'cursor-text'"
         @click="focusInput"
       >
         <Badge
@@ -19,6 +23,7 @@
         >
           {{ tag }}
           <button
+            v-if="!disabled"
             type="button"
             class="ml-0.5"
             @mousedown.prevent="removeTag(tag)"
@@ -30,19 +35,19 @@
           ref="inputRef"
           v-model="query"
           :placeholder="selectedTags.length ? '' : __('Search or add tags...')"
-          class="flex-1 min-w-[80px] h-7 border-none bg-transparent text-sm outline-none p-0 focus:ring-0"
+          :disabled="disabled"
+          class="flex-1 min-w-[80px] h-7 border-none bg-transparent text-sm outline-none p-0 focus:ring-0 disabled:cursor-not-allowed"
           @focus="onFocus"
           @keydown.enter.prevent="onEnter"
           @keydown.backspace="onBackspace"
-          @keydown.escape="isOpen = false"
+          @keydown.escape="onEscape"
         />
       </div>
     </template>
-    <template #body>
-      <!-- The #body slot renders unstyled (popover-class has no effect since
-           frappe-ui beta.24), so the list draws its own panel. -->
+    <template #default>
+      <!-- A bare popover renders unstyled, so the list draws its own panel. -->
       <ul
-        class="max-h-48 overflow-hidden overflow-y-auto rounded-lg bg-surface-elevation-2 py-1 shadow-2xl ring-1 ring-black ring-opacity-5"
+        class="max-h-48 overflow-hidden overflow-y-auto rounded-6 bg-surface-elevation-2 py-1 shadow-2xl ring-1 ring-black ring-opacity-5"
       >
         <li
           v-for="option in dropdownOptions"
@@ -63,9 +68,14 @@ import { __ } from "@/translation";
 import { computed, ref, watch } from "vue";
 import LucideX from "~icons/lucide/x";
 
-const props = defineProps<{
-  modelValue: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: string;
+    /** Shows the tags read-only: no typing, list or removing. */
+    disabled?: boolean;
+  }>(),
+  { disabled: false }
+);
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
@@ -78,14 +88,15 @@ const suggestions = ref<string[]>([]);
 
 // Only show the Popover when there are options to display.
 const showPopover = computed({
-  get: () => isOpen.value && dropdownOptions.value.length > 0,
+  get: () =>
+    !props.disabled && isOpen.value && dropdownOptions.value.length > 0,
   set: (open: boolean) => {
     isOpen.value = open;
   },
 });
 
 function focusInput() {
-  inputRef.value?.focus();
+  if (!props.disabled) inputRef.value?.focus();
 }
 
 const selectedTags = computed<string[]>(() => {
@@ -101,17 +112,15 @@ function setTags(tags: string[]) {
   emit("update:modelValue", tags.join(","));
 }
 
-async function selectTag(tag: string) {
-  const isNew = !suggestions.value.includes(tag);
-  if (isNew) {
-    try {
-      await call("frappe.client.insert", {
-        doc: { doctype: "Tag", name: tag },
-      });
-      suggestions.value = [...suggestions.value, tag];
-    } catch {
-      // Another request may have created the tag already; select it anyway.
-    }
+// Selects at once and creates a new tag in the background, so text typed
+// while the request runs starts the next tag.
+function selectTag(tag: string) {
+  if (!suggestions.value.includes(tag)) {
+    suggestions.value = [...suggestions.value, tag];
+    call("frappe.client.insert", { doc: { doctype: "Tag", name: tag } }).catch(
+      // Another request may have created the tag already.
+      () => {}
+    );
   }
   if (!selectedTags.value.includes(tag)) {
     setTags([...selectedTags.value, tag]);
@@ -135,6 +144,14 @@ function onBackspace() {
   if (!query.value && selectedTags.value.length) {
     removeTag(selectedTags.value[selectedTags.value.length - 1]);
   }
+}
+
+// Escape closes only the open list; the event must not reach an enclosing
+// dialog, which closes on Escape too.
+function onEscape(event: KeyboardEvent) {
+  if (!showPopover.value) return;
+  event.stopPropagation();
+  isOpen.value = false;
 }
 
 function onFocus() {

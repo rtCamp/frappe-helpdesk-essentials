@@ -1,4 +1,5 @@
-"""Names of the doctypes and fields the app provides. Code refers to these, not to string literals."""
+"""Names of the doctypes and fields the app provides, and of the Helpdesk ones it relies on. Code refers to these, not
+to string literals."""
 
 # Rules
 TRIGGER_CATEGORY = "HDX Trigger Category"
@@ -33,7 +34,7 @@ VIEW_TEAM_RESTRICTED = "hdx_team_restricted"
 VIEW_TEAMS = "hdx_teams"
 VIEW_DISABLED = "hdx_disabled"
 
-# AI triage results on HD Ticket, at permission level 1 so only agents see them (see install.py)
+# AI triage results on HD Ticket, at Helpdesk's agent-only permission level (see install.py)
 TRIAGE_STATUS = "hdx_triage_status"
 TRIAGE_INTENT_FIELD = "hdx_intent"
 TRIAGE_SUB_INTENT_FIELD = "hdx_sub_intent"
@@ -61,3 +62,17 @@ TRIAGE_TICKET_FIELDS = {
 TRIAGE_READ_ONLY_FIELDS = frozenset(
     {TRIAGE_STATUS, TRIAGE_INTENT_CONFIDENCE, TRIAGE_SENTIMENT_CONFIDENCE, TRIAGE_LANGUAGE_CONFIDENCE}
 )
+
+
+# Helpdesk keeps a ticket's internal notes as core Comments of this type that reference the ticket.
+TICKET = "HD Ticket"
+NOTE_TYPE = "Comment"
+
+
+def is_ticket_note(doc) -> bool:
+    """Whether a Comment is an internal note on a ticket, not another document's comment or a timeline entry."""
+    return (
+        doc.get("reference_doctype") == TICKET
+        and doc.get("comment_type") == NOTE_TYPE
+        and bool(doc.get("reference_name"))
+    )

@@ -8,26 +8,18 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from frappe_helpdesk_essentials.common import names
+from frappe_helpdesk_essentials.rules.triggers import reset_transaction_state
 
 PREFIX = "_hdx_test_"
 REQUESTER = "hdx.requester@example.com"
 
-REQUEST_STATE = (
-    "hdx_triage_inserting",
-    "hdx_triage_inbound",
-    "hdx_trigger_list",
-    "hdx_fired_triggers",
-    "hdx_created_runs",
-    "hdx_state_reset_queued",
-    "hdx_rules_processing",
-    "hdx_inserted_tickets",
-    "hdx_rule_communications",
-    "hdx_trigger_batches",
-)
+# Request-scoped state outside the trigger run's transaction state (rules.triggers.TRANSACTION_STATE).
+REQUEST_STATE = ("hdx_triage_inserting", "hdx_triage_inbound", "hdx_rules_processing", "hdx_trigger_batches")
 
 
 def reset_rule_state() -> None:
     """Forget what the current request already ran, as a new request would."""
+    reset_transaction_state()
     for name in REQUEST_STATE:
         setattr(frappe.local, name, None)
     frappe.flags.hdx_in_rules = False
@@ -217,3 +209,8 @@ def tags(ticket_name) -> set[str]:
 def assignees(ticket_name) -> list[str]:
     raw = frappe.db.get_value("HD Ticket", ticket_name, "_assign")
     return json.loads(raw) if raw else []
+
+
+def note_filters(ticket_name, **fields) -> dict:
+    """Filters for a ticket's internal notes (core Comments), plus any extra field filters."""
+    return {"reference_doctype": names.TICKET, "comment_type": names.NOTE_TYPE, "reference_name": ticket_name, **fields}

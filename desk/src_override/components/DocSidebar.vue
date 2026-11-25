@@ -30,6 +30,7 @@
 <script setup lang="ts">
 import { __ } from "@/translation";
 import { useScreenSize } from "@/composables/screen";
+import { dateFormat } from "@/utils";
 
 defineProps<{
   owner: string;
@@ -40,11 +41,6 @@ defineProps<{
 const { isMobileView } = useScreenSize();
 
 function formatDate(dateStr: string) {
-  if (!dateStr) return "-";
-  return new Date(dateStr).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return dateFormat(dateStr, "MMM D, YYYY") || "-";
 }
 </script>

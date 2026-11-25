@@ -1,5 +1,6 @@
 <!-- Overrides helpdesk desk/src/components/EmailEditor.vue: with a staged macro, Send applies its
-     changes and sends the reply in one request. Discard drops the staged macro. -->
+     changes and sends the reply in one request (useStagedMacroSend). Discard drops a staged macro
+     whose response is a reply. -->
 <template>
   <Editor
     ref="editorRef"
@@ -7,7 +8,10 @@
     :placeholder="placeholder"
     :editable="editable"
     :extensions="extensions"
-    :upload-function="(file: any) => uploadFunction(file, doctype, ticketId)"
+    :upload-function="
+      (file: any, options: any) =>
+        track(uploadFunction(file, doctype, ticketId, true, options))
+    "
   >
     <template #default>
       <div @keydown.capture="handleKeydown">
@@ -144,16 +148,14 @@
         />
         <!-- Fixed Menu -->
         <div
-          class="flex justify-between overflow-scroll px-4 py-2.5 items-center border-t"
+          class="flex justify-between gap-2 overflow-scroll px-4 py-2.5 items-center border-t"
         >
-          <div class="flex items-center overflow-x-auto w-[60%]">
+          <div class="flex min-w-0 flex-1 items-center overflow-x-auto">
             <div class="inline-flex items-center gap-1.5 p-1">
               <FileUploader
-                :upload-args="{
-                  doctype: doctype,
-                  docname: ticketId,
-                  private: true,
-                }"
+                :doctype="doctype"
+                :docname="ticketId"
+                private
                 @success="
                   (f) => {
                     attachments.push(f);
@@ -161,10 +163,10 @@
                 "
               >
                 <template #default="{ openFileSelector, uploading }">
-                  {{ void (isUploading = uploading) }}
+                  {{ void (attachmentUploading = uploading) }}
                   <Tooltip :text="__('Attach file')">
                     <button
-                      class="flex rounded p-1 text-ink-gray-8 transition-colors focus-within:ring-0 hover:bg-surface-gray-3"
+                      class="flex rounded-4 p-1 text-ink-gray-8 transition-colors focus-within:ring-0 hover:bg-surface-gray-3"
                       @click="openFileSelector()"
                       :disabled="uploading"
                     >
@@ -180,7 +182,7 @@
               </FileUploader>
               <Tooltip :text="__('Saved replies')">
                 <button
-                  class="flex rounded p-1 text-ink-gray-8 transition-colors focus-within:ring-0 hover:bg-surface-gray-3"
+                  class="flex rounded-4 p-1 text-ink-gray-8 transition-colors focus-within:ring-0 hover:bg-surface-gray-3"
                   @click="showSavedRepliesSelectorModal = true"
                 >
                   <ZapIcon class="h-4 w-4" />
@@ -189,20 +191,29 @@
               <div class="h-4 w-[2px] border-s ml-1" />
             </div>
             <EditorFixedMenu :items="fullToolbar" />
+            <EditorTableMenu />
           </div>
-          <div class="flex items-center justify-end gap-x-2 sm:mt-0 w-[40%]">
+          <div class="flex shrink-0 items-center justify-end gap-x-2">
             <Button label="Discard" @click="handleDiscard" />
-            <Button
-              variant="solid"
-              :disabled="isDisabled"
-              :loading="isSending"
-              :label="label"
-              @click="
-                () => {
-                  submitMail();
-                }
-              "
-            />
+            <!-- A disabled button fires no pointer events, so the span
+                 carries the hover for the tooltip -->
+            <Tooltip
+              :text="isUploading ? __('Please wait, media is uploading') : ''"
+            >
+              <span class="inline-flex">
+                <Button
+                  variant="solid"
+                  :disabled="isDisabled"
+                  :loading="sendMail.loading"
+                  :label="label"
+                  @click="
+                    () => {
+                      submitMail();
+                    }
+                  "
+                />
+              </span>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -224,11 +235,12 @@ import { createDialog } from "@/components/dialogs";
 import { AttachmentIcon } from "@/components/icons";
 import SavedReplyActions from "@/components/SavedReplyActions/SavedReplyActions.vue";
 import { useTyping } from "@/composables/realtime";
-import { useStagedMacro } from "@/composables/useStagedMacro";
-import { reloadTicket } from "@/composables/useTicket";
+import { useStagedMacroSend } from "@/composables/useStagedMacro";
 import { getUserEmailInfo } from "@/composables/useUserEmailInfo";
+import { useUploadTracker } from "@/composables/useUploadTracker";
 import { replyComposer } from "@/pages/ticket/modalStates";
 import { useAuthStore } from "@/stores/auth";
+import { useUserStore } from "@/stores/user";
 import { __ } from "@/translation";
 import { RenderedSavedReply } from "@/types";
 import {
@@ -245,10 +257,17 @@ import {
   LoadingIndicator,
   Tooltip,
   createResource,
+  dayjs,
   toast,
 } from "frappe-ui";
-import { Editor, EditorContent, EditorFixedMenu } from "frappe-ui/editor";
-import { useOnboarding } from "frappe-ui/frappe";
+import {
+  Editor,
+  EditorContent,
+  EditorFixedMenu,
+  EditorTableMenu,
+} from "frappe-ui/editor";
+import { addPendingActivity } from "@framework/ui/ActivityTimeline";
+import { useOnboarding } from "@framework/ui";
 import {
   computed,
   nextTick,
@@ -295,10 +314,12 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(["submit", "discard"]);
+const emit = defineEmits(["submit", "discard", "sending", "restore"]);
 
-const { updateOnboardingStep } = useOnboarding("helpdesk");
-const { isManager } = useAuthStore();
+const { updateOnboardingStep } = useOnboarding("helpdesk") ?? {};
+const authStore = useAuthStore();
+const { isManager } = authStore;
+const { getUser } = useUserStore();
 const { onUserType, cleanup } = useTyping(props.ticketId);
 
 const extensions = buildEditorExtensions();
@@ -314,7 +335,7 @@ function focusEditorAtStart() {
 
 const cachedEmail = useStorage<null | string>(
   "emailBoxContent" + props.ticketId,
-  null,
+  null
 );
 
 const newEmail = ref<null | string>(cachedEmail.value);
@@ -330,7 +351,7 @@ const userResource = getUserEmailInfo();
 
 const quotedContent = useStorage<null | string>(
   "quotedEmailBoxContent" + props.ticketId,
-  null,
+  null
 );
 const quotedContentRef = ref<HTMLElement | null>(null);
 const isQuoteExpanded = ref(false);
@@ -370,12 +391,12 @@ function toggleBCC() {
 const fromEmail = useStorage<string | "">("from-email", "");
 
 const outgoingEmails = computed<{ email_account: string; email_id: string }[]>(
-  () => userResource.data?.outgoing_emails ?? [],
+  () => userResource.data?.outgoing_emails ?? []
 );
 
 // selected mail from the outgoing emails list
 const selectedFromEmail = computed(() =>
-  outgoingEmails.value.find((e) => e.email_id === fromEmail.value),
+  outgoingEmails.value.find((e) => e.email_id === fromEmail.value)
 );
 
 const from = computed(() => {
@@ -394,7 +415,13 @@ const from = computed(() => {
 const hasMultipleSenders = computed(() => (from?.value.length ?? 0) > 1);
 
 const attachments = ref([]);
-const isUploading = ref(false);
+const attachmentUploading = ref(false);
+const { isUploading: editorUploading, track, dropUnused } = useUploadTracker();
+
+// The paperclip and the editor's own media buttons upload by different routes
+const isUploading = computed(
+  () => attachmentUploading.value || editorUploading.value
+);
 
 async function removeAttachment(attachment) {
   attachments.value = attachments.value.filter((a) => a !== attachment);
@@ -415,7 +442,7 @@ function applySavedReplies(reply: RenderedSavedReply) {
     title: __("Replace saved reply"),
     message: __(
       'Applying "{0}" discards the reply you have now, along with its {1} action(s).',
-      [reply.title, staged.count],
+      [reply.title, staged.count]
     ),
     actions: [
       { label: __("Cancel") },
@@ -446,91 +473,139 @@ function replaceSavedReply(reply: RenderedSavedReply) {
   focusEditorAtStart();
 }
 
-function replyArgs() {
-  return {
-    attachments: attachments.value.map((x) => x.name),
-    from_email: selectedFromEmail.value,
-    to: toEmailsClone.value.join(","),
-    cc: ccEmailsClone.value?.join(","),
-    bcc: bccEmailsClone.value?.join(","),
-    message:
-      newEmail.value +
-      (quotedContentRef.value
-        ? `<p class="reply-to-content"></p><blockquote>${quotedContentRef.value.innerHTML}</blockquote>`
-        : ""),
-  };
-}
+/** Set by submitMail, so the composer can be cleared before the request goes out. */
+let pendingRow: ReturnType<typeof addPendingActivity> | null = null;
+let sentDraft: {
+  content: string | null;
+  attachments: any[];
+  quoted: string | null;
+  quoteExpanded: boolean;
+} | null = null;
 
-function onSent() {
-  savedReplyActionsRef.value?.submit();
-  resetState();
-  emit("submit");
-
-  if (isManager) {
-    updateOnboardingStep("reply_on_ticket");
-  }
-}
+const stagedMacro = useStagedMacroSend(props.ticketId, props.doctype, "reply");
 
 const sendMail = createResource({
   url: "run_doc_method",
-  makeParams: () => ({
-    dt: props.doctype,
-    dn: props.ticketId,
-    method: "reply_via_agent",
-    args: replyArgs(),
-  }),
-  onSuccess: onSent,
-  debounce: 300,
-});
+  makeParams: (params) => params,
+  resourceFetcher: stagedMacro.fetcher,
+  onSuccess: (res: { message?: string } | string) => {
+    // run_doc_method answers with the whole body, since it always carries `docs`
+    const name = typeof res === "string" ? res : res?.message;
+    // the real row replaces the pending one the moment it arrives; unkeyed,
+    // it would outlive it
+    name ? pendingRow?.resolve(`email:${name}`) : pendingRow?.drop();
+    pendingRow = null;
+    sentDraft = null;
+    savedReplyActionsRef.value?.submit();
+    emit("submit");
 
-// Sent with the reply in one request, so triggers run once and both succeed or fail together.
-const stagedMacro = useStagedMacro(props.ticketId);
-const sendWithMacro = createResource({
-  url: "frappe_helpdesk_essentials.rules.macros.submit_ticket_changes",
-  makeParams: () => ({
-    ticket_id: props.ticketId,
-    macro_name: stagedMacro.value?.name,
-    skip_fields: stagedMacro.value?.skip ?? [],
-    reply: replyArgs(),
-  }),
-  onSuccess: () => {
-    toast.success(__("Sent with {0}", [stagedMacro.value?.title]));
-    stagedMacro.value = null;
-    reloadTicket(props.ticketId);
-    onSent();
+    if (isManager) {
+      updateOnboardingStep?.("reply_on_ticket");
+    }
+  },
+  onError: (error: unknown) => {
+    toast.error(
+      stagedMacro.errorMessage(error, __("Could not send the reply"))
+    );
+    pendingRow?.drop();
+    pendingRow = null;
+    if (sentDraft) {
+      newEmail.value = sentDraft.content;
+      attachments.value = sentDraft.attachments;
+      quotedContent.value = sentDraft.quoted;
+      isQuoteExpanded.value = sentDraft.quoteExpanded;
+      sentDraft = null;
+    }
+    emit("restore");
   },
   debounce: 300,
 });
 
-const isSending = computed(() => sendMail.loading || sendWithMacro.loading);
-
-const label = computed(() => (isSending.value ? "Sending..." : props.label));
+const label = computed(() => (sendMail.loading ? "Sending..." : props.label));
 
 const isDisabled = computed(
   () =>
     (isContentEmpty(newEmail.value) && isContentEmpty(quotedContent.value)) ||
-    isSending.value ||
-    isUploading.value,
+    sendMail.loading ||
+    isUploading.value
 );
 
 function submitMail() {
   if (isContentEmpty(newEmail.value) && isContentEmpty(quotedContent.value)) {
     return false;
   }
+  // The keyboard shortcut reaches here without passing the disabled button
+  if (isUploading.value || sendMail.loading) return false;
   if (
     !toEmailsClone.value.length &&
     !ccEmailsClone.value.length &&
     !bccEmailsClone.value.length
   ) {
     toast.warning(
-      "Email has no recipients. Please add at least one recipient (To, Cc, or Bcc) before sending.",
+      "Email has no recipients. Please add at least one recipient (To, Cc, or Bcc) before sending."
     );
     return false;
   }
 
-  if (stagedMacro.value && props.doctype === "HD Ticket")
-    sendWithMacro.submit();
-  else sendMail.submit();
+  const message =
+    newEmail.value +
+    (quotedContentRef.value
+      ? `<p class="reply-to-content"></p><blockquote>${quotedContentRef.value.innerHTML}</blockquote>`
+      : "");
+  const sender = selectedFromEmail.value?.email_id ?? authStore.userId;
+  const ownEmail = getUser(authStore.userId).email;
+
+  pendingRow?.drop();
+  pendingRow = addPendingActivity(props.doctype, props.ticketId, {
+    type: "email",
+    timestamp: dayjs().format("YYYY-MM-DD HH:mm:ss"),
+    author: {
+      email: sender,
+      // the users list may still be a stub with a guessed name and no avatar
+      fullname: authStore.userName,
+      image: sender === ownEmail ? authStore.userImage : undefined,
+    },
+    data: {
+      name: "",
+      sender,
+      to: toEmailsClone.value.join(", "),
+      cc: ccEmailsClone.value?.join(", "),
+      bcc: bccEmailsClone.value?.join(", "),
+      content: message,
+      attachments: attachments.value.map((a) => ({
+        file_url: a.file_url,
+        file_name: a.file_name,
+        is_private: a.is_private,
+      })),
+    },
+  });
+  sentDraft = {
+    content: newEmail.value,
+    attachments: attachments.value,
+    quoted: quotedContent.value,
+    quoteExpanded: isQuoteExpanded.value,
+  };
+
+  const params = {
+    dt: props.doctype,
+    dn: props.ticketId,
+    method: "reply_via_agent",
+    args: {
+      attachments: attachments.value.map((x) => x.name),
+      from_email: selectedFromEmail.value,
+      to: toEmailsClone.value.join(","),
+      cc: ccEmailsClone.value?.join(","),
+      bcc: bccEmailsClone.value?.join(","),
+      message,
+    },
+  };
+
+  // drop before resetState clears, or an unmount mid-send deletes what it carries
+  dropUnused(message);
+  resetState();
+  emit("sending");
+  stagedMacro.take();
+  sendMail.submit(params);
 }
 
 function getInitialContent() {
@@ -541,7 +616,7 @@ function addToReply(
   body: string,
   toEmails: string[],
   ccEmails: string[],
-  bccEmails: string[],
+  bccEmails: string[]
 ) {
   toEmailsClone.value = toEmails;
   ccEmailsClone.value = ccEmails;
@@ -581,7 +656,6 @@ function resetState() {
 function handleDiscard() {
   attachments.value = [];
   savedReplyActionsRef.value?.clear();
-  stagedMacro.value = null;
   newEmail.value = getInitialContent();
   quotedContent.value = null;
   ccEmailsClone.value = [];
@@ -590,6 +664,8 @@ function handleDiscard() {
   showBCC.value = false;
   isQuoteExpanded.value = false;
 
+  dropUnused(null);
+  stagedMacro.discard();
   focusEditorAtStart();
   emit("discard");
 }
@@ -604,6 +680,9 @@ function handleSelectAll(e: KeyboardEvent) {
   if (!editorDom.contains(active) && !(quotedEl && quotedEl.contains(active))) {
     return;
   }
+  // after the focus check: select-all from a recipient field must not unfold
+  // the quoted reply
+  isQuoteExpanded.value = true;
   e.preventDefault();
   editorContext?.commands.selectAll();
   sel.removeAllRanges();
@@ -622,7 +701,8 @@ function handleDelete(e: KeyboardEvent) {
   const sel = window.getSelection();
   const quotedEl = quotedContentRef.value;
   const editorDom = editorRef.value?.editor?.view?.dom as
-    HTMLElement | undefined;
+    | HTMLElement
+    | undefined;
 
   if (!sel || sel.isCollapsed || !quotedEl || !editorDom) return;
 
@@ -644,7 +724,6 @@ function handleKeydown(e: KeyboardEvent) {
   const key = e.key.toLowerCase();
 
   if ((e.metaKey || e.ctrlKey) && key === "a") {
-    isQuoteExpanded.value = true;
     handleSelectAll(e);
     return;
   }
@@ -692,7 +771,7 @@ watch(
       focusEditorAtStart();
     }
   },
-  { immediate: true },
+  { immediate: true }
 );
 
 watch(
@@ -702,7 +781,7 @@ watch(
       fromEmail.value = fromOptions.length ? fromOptions[0].value : "";
     }
   },
-  { immediate: true },
+  { immediate: true }
 );
 
 onMounted(() => {
@@ -721,11 +800,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   replyComposer.value = null;
   cleanup();
+  // the saved draft still references what it shows, so only what it dropped goes
+  dropUnused(`${newEmail.value ?? ""}${quotedContent.value ?? ""}`);
 });
 
 defineExpose({
   addToReply,
   editor,
+  isUploading,
   submitMail,
 });
 </script>

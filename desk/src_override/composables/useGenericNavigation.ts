@@ -66,33 +66,28 @@ export const useRecordNavigation = (
   const navigateTo = (id: string) =>
     router.push({
       name: routeName,
-      params: { [idParam]: encodeURIComponent(id) },
+      params: { [idParam]: id },
     });
 
-  const goToNext = () => {
-    if (!ids.value.length || currentIndex.value >= ids.value.length - 1)
-      return null;
-    currentIndex.value += 1;
-    const next = ids.value[currentIndex.value];
-    navigateTo(next);
-    return next;
-  };
-
-  const goToPrevious = () => {
-    if (currentIndex.value <= 0) return null;
-    currentIndex.value -= 1;
-    const prev = ids.value[currentIndex.value];
-    navigateTo(prev);
-    return prev;
-  };
-
   const getNext = (): string | null =>
-    ids.value.length && currentIndex.value < ids.value.length - 1
-      ? ids.value[currentIndex.value + 1]
-      : null;
+    ids.value[currentIndex.value + 1] ?? null;
 
   const getPrevious = (): string | null =>
     currentIndex.value > 0 ? ids.value[currentIndex.value - 1] : null;
+
+  const goToNext = () => {
+    const next = getNext();
+    if (!next) return;
+    currentIndex.value += 1;
+    navigateTo(next);
+  };
+
+  const goToPrevious = () => {
+    const previous = getPrevious();
+    if (!previous) return;
+    currentIndex.value -= 1;
+    navigateTo(previous);
+  };
 
   // Context comes from memory (opened from the list or via prev/next), then
   // sessionStorage (detail page refreshed). Opened directly, the list is just

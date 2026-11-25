@@ -1,5 +1,6 @@
 """Triggers: what starts a run, every condition key and action category, and the rule hooks."""
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -35,6 +36,7 @@ from .utils import (
     make_ticket,
     make_trigger,
     make_user,
+    note_filters,
     patch_hooks,
     receive_email,
     reset_rule_state,
@@ -178,8 +180,8 @@ class TestLeafConditionsWithIntLinkValues(UnitTestCase):
         communication = self.communication(999)
         self.assertFalse(eval_communication_condition(self.ticket, "received", communication=communication))
 
-    def test_added_comment_matches_int_reference_ticket(self):
-        comment = frappe._dict(reference_ticket=1508564)
+    def test_added_comment_matches_int_reference_name(self):
+        comment = frappe._dict(reference_doctype="HD Ticket", comment_type="Comment", reference_name=1508564)
         self.assertTrue(eval_comment_condition(self.ticket, "added", comment=comment))
 
 
@@ -247,7 +249,10 @@ class TestStockFlows(RulesTestCase):
         )
         ticket = email_ticket()
         self.assertNotIn("updated", tags(ticket.name))
-        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+        self.assertEqual(
+            frappe.db.count("Comment", note_filters(ticket.name)),
+            1,
+        )
 
     def test_created_pass_sees_the_creating_mail(self):
         make_trigger(
@@ -276,15 +281,24 @@ class TestStockFlows(RulesTestCase):
         ticket.raised_by = REQUESTER
         ticket.flags.ignore_mandatory = True
         ticket.insert(ignore_permissions=True)
-        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 0)
+        self.assertEqual(
+            frappe.db.count("Comment", note_filters(ticket.name)),
+            0,
+        )
         frappe.db.before_commit.run()
-        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+        self.assertEqual(
+            frappe.db.count("Comment", note_filters(ticket.name)),
+            1,
+        )
 
     def test_a_ticket_that_had_its_created_pass_gets_no_second_one_at_commit(self):
         make_trigger([ON_CREATED], actions=[action("Ticket", "_add_comment", message="<p>created</p>")])
         ticket = email_ticket()
         frappe.db.before_commit.run()
-        self.assertEqual(frappe.db.count("HD Ticket Comment", {"reference_ticket": ticket.name}), 1)
+        self.assertEqual(
+            frappe.db.count("Comment", note_filters(ticket.name)),
+            1,
+        )
 
     def test_plain_text_mail_text_is_matched(self):
         """A plain-text mail's content is filled in after insert; the created pass reads its text_content."""
@@ -403,9 +417,9 @@ class TestTriggerEvents(RulesTestCase):
             actions=[add_tag("vip-note")],
         )
         ticket = make_ticket()
-        frappe.get_doc(
-            {"doctype": "HD Ticket Comment", "reference_ticket": ticket.name, "content": "<p>VIP customer</p>"}
-        ).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "Comment", **note_filters(ticket.name, content="<p>VIP customer</p>")}).insert(
+            ignore_permissions=True
+        )
         self.assertIn("vip-note", tags(ticket.name))
 
     def test_comment_on_an_assigned_ticket_is_not_an_assignee_change(self):
@@ -413,9 +427,9 @@ class TestTriggerEvents(RulesTestCase):
         ticket = make_ticket()
         assign({"doctype": "HD Ticket", "name": ticket.name, "assign_to": [AGENT]})
         make_trigger([["Ticket", "_assignee", "changed", ""]], actions=[add_tag("reassigned")])
-        frappe.get_doc(
-            {"doctype": "HD Ticket Comment", "reference_ticket": ticket.name, "content": "<p>note</p>"}
-        ).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "Comment", **note_filters(ticket.name, content="<p>note</p>")}).insert(
+            ignore_permissions=True
+        )
         self.assertNotIn("reassigned", tags(ticket.name))
 
     def test_manual_assignment_runs_a_pass_that_sees_the_change(self):
@@ -490,6 +504,7 @@ class TestConditionKeys(RulesTestCase):
             self.assertTrue(self.fires_on(ticket, [["Requester", "contact.email_id", "==", email]]))
 
     def test_current_user_sentinels(self):
+        """Administrator, who pulls mail, is no agent here though Helpdesk counts it as one."""
         ticket = make_ticket()
         self.assertTrue(self.fires_on(ticket, [["Current User", "_current_user", "!=", "(agent)"]]))
 
@@ -598,8 +613,39 @@ class TestActions(RulesTestCase):
 
     def test_add_comment_renders_jinja(self):
         ticket = self.fire(action("Ticket", "_add_comment", message="<p>Hi {{ ticket.subject }}</p>"))
-        content = frappe.db.get_value("HD Ticket Comment", {"reference_ticket": ticket.name}, "content")
+        content = frappe.db.get_value(
+            "Comment",
+            note_filters(ticket.name),
+            "content",
+        )
         self.assertIn(f"{PREFIX}ticket", content)
+
+    def test_a_customers_reply_can_add_a_note(self):
+        """Helpdesk only lets agents add notes; a rule's note is added whoever's change ran it."""
+        customer = make_user("hdx.rules.customer@example.com", ["HD Customer"], user_type="Website User")
+        ticket = make_ticket(raised_by=customer.name)
+        make_trigger(
+            [ON_UPDATED, "and", ["Ticket", "_communication", "is", "received"]],
+            actions=[action("Ticket", "_add_comment", message="<p>Customer replied</p>")],
+        )
+        with as_user(customer.name):
+            receive_email(ticket, sender=customer.name)
+        note = frappe.db.get_value("Comment", note_filters(ticket.name), ["content", "comment_email"], as_dict=True)
+        self.assertEqual(note.content, "<p>Customer replied</p>")
+        self.assertEqual(note.comment_email, "Administrator")
+
+    def test_a_note_is_credited_to_the_agent_whose_change_ran_the_rule(self):
+        make_agent(AGENT)
+        ticket = make_ticket()
+        make_trigger(
+            [ON_UPDATED, "and", ["Ticket", "priority", "changed_to", "Urgent"]],
+            actions=[action("Ticket", "_add_comment", message="<p>Escalated</p>")],
+        )
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        doc.priority = "Urgent"
+        with as_user(AGENT):
+            doc.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("Comment", note_filters(ticket.name), "comment_email"), AGENT)
 
     def test_autoreply_and_notify_by_send_mail(self):
         with patch("frappe_helpdesk_essentials.rules.engine.create_communication") as send:
@@ -670,7 +716,21 @@ class TestAppKeptFields(RulesTestCase):
         doc = frappe.get_doc("HD Ticket", ticket.name)
         doc.set(names.CREATED_PASS_PENDING, 1)
         doc.set(names.SOLVED_ON, "2020-01-01 00:00:00")
-        with as_user(customer.name):
+        # Helpdesk refuses a customer's change to them outright.
+        with as_user(customer.name), self.assertRaises(frappe.PermissionError):
+            doc.save(ignore_permissions=True)
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, [names.CREATED_PASS_PENDING, names.SOLVED_ON]), stored
+        )
+
+    def test_an_agents_save_cannot_set_the_apps_own_fields(self):
+        make_agent(AGENT)
+        ticket = make_ticket()
+        stored = frappe.db.get_value("HD Ticket", ticket.name, [names.CREATED_PASS_PENDING, names.SOLVED_ON])
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        doc.set(names.CREATED_PASS_PENDING, 1)
+        doc.set(names.SOLVED_ON, "2020-01-01 00:00:00")
+        with as_user(AGENT):
             doc.save(ignore_permissions=True)
         self.assertEqual(
             frappe.db.get_value("HD Ticket", ticket.name, [names.CREATED_PASS_PENDING, names.SOLVED_ON]), stored
@@ -681,6 +741,19 @@ class TestStatusTimestamps(RulesTestCase):
     def test_new_ticket_gets_a_status_change_time(self):
         ticket = make_ticket()
         self.assertTrue(frappe.db.get_value("HD Ticket", ticket.name, names.STATUS_CHANGED_ON))
+
+    def test_a_customers_reply_reopens_and_restamps_the_ticket(self):
+        """The app stamps its timestamps after Helpdesk's customer-edit check, so a customer's reply still saves."""
+        customer = make_user("hdx.rules.customer@example.com", ["HD Customer"], user_type="Website User")
+        ticket = make_ticket(raised_by=customer.name)
+        set_status(ticket, "Replied")
+        frappe.db.set_value("HD Ticket", ticket.name, names.STATUS_CHANGED_ON, "2020-01-01 00:00:00")
+        reset_rule_state()
+        with as_user(customer.name):
+            frappe.get_doc("HD Ticket", ticket.name).create_communication_via_contact("<p>Still broken</p>")
+        row = frappe.db.get_value("HD Ticket", ticket.name, ["status", names.STATUS_CHANGED_ON], as_dict=True)
+        self.assertEqual(row.status, "Open")
+        self.assertGreater(str(row[names.STATUS_CHANGED_ON]), "2020-01-01 00:00:00")
 
     def test_resolving_stamps_solved_on(self):
         ticket = make_ticket()
@@ -757,6 +830,30 @@ class TestRuleValidation(RulesTestCase):
         process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
         self.assertIn("good", tags(ticket.name))
         self.assertFalse({tag for tag in tags(ticket.name) if tag.startswith("broken")})
+
+    def test_an_incomplete_condition_is_named_as_such(self):
+        with self.assertRaisesRegex(frappe.ValidationError, "incomplete condition"):
+            make_trigger([["", "", "", ""]], actions=[add_tag("x")])
+
+    def test_a_current_user_condition_needs_no_field(self):
+        make_trigger([["Current User", "", "==", "(end-user)"]], actions=[add_tag("x")])
+
+    def test_an_enabled_rule_needs_a_condition_and_an_action(self):
+        """From the start: the create dialog saves a rule with just a name disabled."""
+        for index, (meet_all, actions) in enumerate((([], [add_tag("x")]), ([ON_UPDATED], []), ([], []))):
+            with self.subTest(meet_all=meet_all, actions=actions), self.assertRaises(frappe.ValidationError):
+                make_trigger(meet_all, actions=actions, label=f"incomplete {index}")
+
+        name = make_trigger(label="draft", disabled=1).name
+        trigger = frappe.get_doc(names.TRIGGER, name)
+        trigger.disabled = 0
+        with self.assertRaises(frappe.ValidationError):
+            trigger.save()
+        trigger = frappe.get_doc(names.TRIGGER, name)
+        trigger.disabled = 0
+        trigger.meet_all = json.dumps([ON_UPDATED])
+        trigger.append("actions", add_tag("x"))
+        trigger.save()
 
     def test_conjunctions_ignore_case(self):
         ticket = make_ticket(priority="Low")

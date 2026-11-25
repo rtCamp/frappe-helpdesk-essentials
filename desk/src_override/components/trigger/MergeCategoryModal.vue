@@ -1,12 +1,7 @@
 <!-- New file (no stock equivalent): merge trigger categories. -->
 <template>
-  <Dialog
-    v-model="showDialog"
-    :options="{
-      title: __('Merge with another category'),
-    }"
-  >
-    <template #body-content>
+  <Dialog v-model="showDialog" :title="__('Merge with another category')">
+    <template #default>
       <p class="text-p-base text-ink-gray-8 mb-4">
         This will move all triggers of the
         <span class="whitespace-nowrap font-semibold">{{ categoryTitle }}</span>
@@ -19,6 +14,7 @@
         :placeholder="__('Select Category')"
         :label="__('Category')"
         :page-length="100"
+        :filters="{ name: ['!=', categoryId] }"
       />
     </template>
     <template #actions>
@@ -56,7 +52,7 @@ const mergeCategoryResource = createResource({
   },
   onError(err: { messages?: string[]; message?: string }) {
     toast.error(
-      err?.messages?.[0] || err?.message || __("Failed to merge category"),
+      err?.messages?.[0] || err?.message || __("Failed to merge category")
     );
   },
 });

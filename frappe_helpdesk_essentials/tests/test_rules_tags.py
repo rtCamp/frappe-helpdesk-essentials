@@ -60,7 +60,7 @@ class TestTagLinks(RulesTestCase):
     def test_macro_tag_actions_sync_tag_links(self):
         ticket = make_ticket()
         macro = make_macro([macro_action("_add_tags", "from-macro")], label="tagger")
-        macros.apply_macro(macro.name, ticket.name)
+        macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
         self.assertIn("from-macro", tag_links(ticket.name))
         self.assertInStep(ticket.name)
 

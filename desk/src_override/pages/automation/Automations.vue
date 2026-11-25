@@ -24,23 +24,16 @@
     <ListViewBuilder
       ref="listViewRef"
       :options="options"
-      @row-click="
-        (row) =>
-          router.push({ name: 'Automation', params: { automationId: row } })
-      "
       @empty-state-action="canCreate && (isDialogVisible = true)"
     />
-    <NewAutomationModal
-      v-model="isDialogVisible"
-      @automation-created="handleAutomation"
-    />
+    <NewRuleModal v-model="isDialogVisible" kind="automation" />
   </div>
 </template>
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import ListViewBuilder from "@/components/ListViewBuilder.vue";
-import NewAutomationModal from "@/components/automation/NewAutomationModal.vue";
+import NewRuleModal from "@/components/rules/NewRuleModal.vue";
 import { globalStore } from "@/stores/globalStore";
 import { usePageMeta, Button, createResource, toast } from "frappe-ui";
 import { computed, onUnmounted, ref } from "vue";
@@ -56,16 +49,11 @@ const isDialogVisible = ref(false);
 const listViewRef = ref(null);
 const { perms } = useHdxPermissions();
 const canCreate = computed(
-  () => perms.can_create?.includes("HDX Automation") ?? false,
+  () => perms.can_create?.includes("HDX Automation") ?? false
 );
 const canDelete = computed(
-  () => perms.can_delete?.includes("HDX Automation") ?? false,
+  () => perms.can_delete?.includes("HDX Automation") ?? false
 );
-
-function handleAutomation() {
-  isDialogVisible.value = false;
-  listViewRef.value?.reload();
-}
 
 const listSelections = ref(new Set<string>());
 const deleteAutomations = createResource({
@@ -85,7 +73,7 @@ function handleDeleteAutomations() {
         listSelections.value?.clear();
         toast.success(__("Automations deleted"));
       },
-    },
+    }
   );
 }
 
@@ -94,7 +82,7 @@ const selectBannerActions = computed(() => [
     ? [
         {
           label: __("Delete"),
-          icon: "trash-2",
+          icon: "lucide-trash-2",
           onClick: (selections: Set<string>) => {
             listSelections.value = new Set(selections);
             $dialog({

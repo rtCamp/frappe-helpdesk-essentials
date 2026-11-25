@@ -5,7 +5,7 @@
       <div class="flex items-center gap-2">
         <Button
           variant="ghost"
-          icon-left="chevron-left"
+          icon-left="lucide-chevron-left"
           :label="view.label || (isNewView ? __('New View') : __('Edit View'))"
           size="md"
           class="cursor-pointer -ml-4 hover:bg-transparent focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:none active:bg-transparent font-semibold text-lg hover:opacity-70 !pr-0 !max-w-96 !justify-start"
@@ -14,7 +14,7 @@
         <Badge
           v-if="isDirty"
           variant="subtle"
-          theme="orange"
+          theme="amber"
           size="sm"
           :label="__('Unsaved')"
         />
@@ -36,14 +36,13 @@
       <div v-else class="flex flex-col gap-6 max-w-2xl">
         <div
           v-if="!canEdit"
-          class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700"
+          class="rounded-6 bg-surface-amber-1 px-4 py-3 text-sm text-ink-amber-8"
         >
           {{ __("You do not have permission to edit this view.") }}
         </div>
         <div>
-          <div class="mb-1.5 block text-base font-medium text-ink-gray-7">
-            {{ __("View Name") }}
-            <span class="text-ink-red-6">*</span>
+          <div class="mb-1.5 text-base text-ink-gray-5">
+            {{ __("View Name") }} <span class="text-ink-red-3">*</span>
           </div>
           <FormControl
             v-model="view.label"
@@ -54,67 +53,9 @@
           />
         </div>
 
-        <div>
-          <div class="mb-1.5 block text-base font-medium text-ink-gray-7">
-            {{ __("Icon") }}
-          </div>
-          <div class="flex items-center gap-2">
-            <div
-              v-if="currentIsEmoji"
-              class="grid size-8 shrink-0 place-items-center rounded bg-surface-gray-3 text-base leading-none"
-              :title="__('Current icon')"
-            >
-              {{ view.icon }}
-            </div>
-            <IconPicker
-              v-model="pickerIcon"
-              :max-icons="1000"
-              class="flex-1"
-              :placeholder="
-                currentIsEmoji
-                  ? __('Replace with an icon...')
-                  : __('Select an icon...')
-              "
-            />
-          </div>
-        </div>
+        <ViewIconField v-model="view.icon" />
 
-        <div>
-          <div class="mb-1.5 block text-base font-medium text-ink-gray-7">
-            {{ __("Visibility") }}
-          </div>
-          <div class="mb-2 flex gap-4">
-            <label
-              v-for="option in visibilityOptions"
-              :key="option.value"
-              class="flex items-center gap-1 cursor-pointer"
-            >
-              <input
-                v-model="visibility"
-                type="radio"
-                :value="option.value"
-                :disabled="!canEdit"
-              />
-              <span>{{ option.label }}</span>
-            </label>
-          </div>
-          <div v-if="visibility === 'team'">
-            <div
-              class="mb-1.5 mt-4 block text-base font-medium text-ink-gray-7"
-            >
-              {{ __("Teams") }}
-              <span class="text-ink-red-6">*</span>
-            </div>
-            <LinkMultiSelect
-              v-model="viewTeams"
-              doctype="HD Team"
-              :filters="{ disabled: 0 }"
-              :placeholder="__('Select Teams')"
-              class="border border-outline-gray-3 rounded px-1 py-1"
-              :disabled="!canEdit"
-            />
-          </div>
-        </div>
+        <ViewVisibilityField v-model="visibility" :disabled="!canEdit" />
 
         <div class="flex gap-6">
           <div class="flex items-center gap-2">
@@ -129,7 +70,7 @@
         </div>
 
         <div>
-          <div class="mb-2 block text-base font-medium text-ink-gray-7">
+          <div class="mb-1.5 text-base text-ink-gray-5">
             {{ __("Filters") }}
           </div>
           <div
@@ -139,11 +80,11 @@
             <LoadingIndicator class="w-3" />
             {{ __("Loading fields…") }}
           </div>
-          <FilterInline v-else />
+          <Filter v-else />
         </div>
 
         <div>
-          <div class="mb-2 block text-base font-medium text-ink-gray-7">
+          <div class="mb-1.5 text-base text-ink-gray-5">
             {{ __("Columns") }}
           </div>
           <div
@@ -160,25 +101,21 @@
   </SettingsLayoutBase>
 
   <Dialog
-    v-model="showBackConfirm"
-    :options="{
-      title: __('Unsaved Changes'),
-      message: __(
-        'You have unsaved changes. Are you sure you want to go back?'
-      ),
-      actions: [
-        {
-          label: __('Discard & Go Back'),
-          variant: 'solid',
-          theme: 'red',
-          onClick: discardAndGoBack,
-        },
-        {
-          label: __('Keep Editing'),
-          onClick: cancelBack,
-        },
-      ],
-    }"
+    v-model:open="showBackConfirm"
+    :title="__('Unsaved Changes')"
+    :message="__('You have unsaved changes. Are you sure you want to go back?')"
+    :actions="[
+      {
+        label: __('Discard & Go Back'),
+        variant: 'solid',
+        theme: 'red',
+        onClick: discardAndGoBack,
+      },
+      {
+        label: __('Keep Editing'),
+        onClick: cancelBack,
+      },
+    ]"
   />
 </template>
 
@@ -191,6 +128,8 @@ import {
   provide,
   inject,
   onMounted,
+  onUnmounted,
+  type Ref,
 } from "vue";
 import {
   Button,
@@ -203,21 +142,28 @@ import {
   toast,
   call,
 } from "frappe-ui";
-import { IconPicker } from "frappe-ui/icons";
+import { Filter, normalizeFilters } from "@helpdesk/shared/filter";
+import type { FilterCondition } from "@helpdesk/shared/filter";
+import ViewIconField from "@helpdesk/shared/ViewIconField.vue";
+import { getErrorMessage } from "@helpdesk/shared/utils";
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
-import LinkMultiSelect from "@/components/frappe-ui/LinkMultiSelect.vue";
-import FilterInline from "@/components/view-controls/FilterInline.vue";
 import ColumnSettingsInline from "@/components/view-controls/ColumnSettingsInline.vue";
+import ViewVisibilityField from "@/components/views/ViewVisibilityField.vue";
 import { __ } from "@/translation";
-import { isEmoji } from "@/utils";
-import { viewsActiveScreen } from "./viewsActiveScreen";
+import type { ViewsActiveScreen } from "./Views.vue";
+import { disableSettingModalOutsideClick } from "../settingsModal";
 import { useAuthStore } from "@/stores/auth";
 import { views } from "@/composables/useView";
-import { canManageView, isViewManager } from "@/composables/viewPermissions";
+import {
+  canManageView,
+  isSharedView,
+  isVisibilityComplete,
+  toViewVisibility,
+  visibilityChoice,
+} from "@/composables/viewPermissions";
+import type { ViewVisibility } from "@/composables/viewPermissions";
 
-type ViewVisibility = "private" | "public" | "team";
-
-const viewsListData = inject("viewsListData");
+const viewsActiveScreen = inject<Ref<ViewsActiveScreen>>("viewsActiveScreen")!;
 const auth = useAuthStore();
 
 const showBackConfirm = ref(false);
@@ -233,49 +179,17 @@ const view = reactive({
   hdx_disabled: false,
 });
 
-// frappe-ui's IconPicker is lucide-only, so an emoji icon is kept until a
-// lucide icon is picked.
-const currentIsEmoji = computed(() => isEmoji(view.icon));
-const pickerIcon = computed({
-  get: () => (!view.icon || isEmoji(view.icon) ? "" : view.icon),
-  set: (value: string) => {
-    view.icon = value || "";
-  },
-});
-
-const visibility = ref<ViewVisibility>("private");
-const viewTeams = ref<string[]>([]);
+const visibility = ref<ViewVisibility>(toViewVisibility("private"));
 
 // Owner and visibility as saved. canEdit reads these instead of the live form
-// state so permission does not change while the user edits the radios.
+// state so permission does not change while the user edits the visibility.
 const docOwner = ref("");
-const originalVisibility = ref<ViewVisibility>("private");
-
-const ALL_VISIBILITY_OPTIONS: { label: string; value: ViewVisibility }[] = [
-  { label: __("Private"), value: "private" },
-  { label: __("Public"), value: "public" },
-  { label: __("Team"), value: "team" },
-];
-
-// Only managers share views. The current visibility stays listed so a stored
-// value never disappears from the radios.
-const visibilityOptions = computed(() =>
-  ALL_VISIBILITY_OPTIONS.filter(
-    (option) =>
-      isViewManager() ||
-      option.value === "private" ||
-      option.value === visibility.value
-  )
-);
+const savedVisibility = ref<ViewVisibility>(visibility.value);
 
 const canEdit = computed(
   () =>
     isNewView.value ||
-    canManageView({
-      user: docOwner.value,
-      public: originalVisibility.value === "public",
-      hdx_team_restricted: originalVisibility.value === "team",
-    })
+    canManageView({ user: docOwner.value, ...savedVisibility.value })
 );
 
 const initialSnapshot = ref("");
@@ -283,21 +197,24 @@ const isDirty = computed(() => {
   if (loading.value) return false;
   return JSON.stringify(getSnapshot()) !== initialSnapshot.value;
 });
+// As in stock's settings editors, a click outside does not close the modal
+// over unsaved changes.
+watch(isDirty, (dirty) => (disableSettingModalOutsideClick.value = dirty));
+onUnmounted(() => (disableSettingModalOutsideClick.value = false));
 
 function getSnapshot() {
   return {
     label: view.label,
     icon: view.icon,
     visibility: visibility.value,
-    teams: [...viewTeams.value].sort(),
     hdx_disabled: view.hdx_disabled,
-    filters: Object.fromEntries(Object.entries(mockList.params.filters).sort()),
+    filters: mockList.params.filters,
     columns: mockList.data?.columns ?? [],
     rows: mockList.data?.rows ?? [],
   };
 }
 
-// FilterInline and ColumnSettingsInline read the injected listViewData, so a
+// Filter and ColumnSettingsInline read the injected listViewData, so a
 // local stand-in list holds this view's filters and columns.
 type MockColumn = {
   label: string;
@@ -306,7 +223,6 @@ type MockColumn = {
   width?: string;
   align?: string;
 };
-type FilterRecord = Record<string, unknown>;
 interface HDField {
   label: string;
   fieldname: string;
@@ -317,7 +233,7 @@ interface HDField {
 }
 
 const mockList = reactive<{
-  params: { filters: FilterRecord };
+  params: { filters: FilterCondition[] };
   data: {
     columns: MockColumn[];
     rows: string[];
@@ -330,7 +246,7 @@ const mockList = reactive<{
     is_default: boolean;
   } | null;
 }>({
-  params: { filters: {} },
+  params: { filters: [] },
   data: null,
 });
 
@@ -370,8 +286,8 @@ watch(
 
 provide("listViewData", { list: mockList, filterableFields });
 provide("listViewActions", {
-  applyFilters(filters: FilterRecord) {
-    mockList.params.filters = { ...filters };
+  applyFilters(filters: unknown) {
+    mockList.params.filters = normalizeFilters(filters);
   },
   applySort: () => {},
   updateColumns({ columns, rows }: { columns: MockColumn[]; rows: string[] }) {
@@ -407,29 +323,22 @@ onMounted(async () => {
     view.icon = doc.icon || "";
     view.hdx_disabled = !!doc.hdx_disabled;
 
-    if (doc.hdx_team_restricted) {
-      visibility.value = "team";
-    } else if (doc.public) {
-      visibility.value = "public";
-    } else {
-      visibility.value = "private";
-    }
-
-    viewTeams.value = (doc.hdx_teams || [])
-      .map((row: { team?: string }) => row.team)
-      .filter((team): team is string => Boolean(team));
-
+    visibility.value = toViewVisibility(
+      visibilityChoice(doc),
+      (doc.hdx_teams || []).map((row: { team: string }) => row.team)
+    );
     docOwner.value = doc.user || "";
-    originalVisibility.value = visibility.value;
+    savedVisibility.value = visibility.value;
 
-    let parsedFilters: FilterRecord = {};
+    let parsedFilters: FilterCondition[] = [];
     let parsedColumns: MockColumn[] = [];
     let parsedRows: string[] = [];
 
+    // Saved filters are either a dict or a list of conditions; both are read as conditions.
     try {
-      parsedFilters = (JSON.parse(doc.filters || "{}") as FilterRecord) || {};
+      parsedFilters = normalizeFilters(JSON.parse(doc.filters || "[]"));
     } catch {
-      parsedFilters = {};
+      parsedFilters = [];
     }
     try {
       parsedColumns = (JSON.parse(doc.columns || "[]") as MockColumn[]) || [];
@@ -452,9 +361,7 @@ onMounted(async () => {
       is_default: false,
     };
   } catch (err) {
-    toast.error(
-      (err as { message?: string }).message || __("Failed to load view")
-    );
+    toast.error(getErrorMessage(err, false, __("Failed to load view")));
   } finally {
     loading.value = false;
     initialSnapshot.value = JSON.stringify(getSnapshot());
@@ -470,7 +377,7 @@ async function saveView() {
     toast.error(__("View name is required."));
     return;
   }
-  if (visibility.value === "team" && viewTeams.value.length === 0) {
+  if (!isVisibilityComplete(visibility.value)) {
     toast.error(__("Please select at least one team."));
     return;
   }
@@ -486,29 +393,23 @@ async function saveView() {
           dt: "HD Ticket",
           type: "list",
           route_name: "TicketsAgent",
-          public: visibility.value === "public" ? 1 : 0,
-          pinned: visibility.value === "private" ? 1 : 0,
-          hdx_team_restricted: visibility.value === "team" ? 1 : 0,
-          hdx_teams:
-            visibility.value === "team"
-              ? viewTeams.value.map((team) => ({ team }))
-              : [],
+          ...visibility.value,
+          pinned: isSharedView(visibility.value) ? 0 : 1,
           hdx_disabled: view.hdx_disabled ? 1 : 0,
           is_customer_portal: 0,
           user: auth.userId,
-          filters: JSON.stringify(mockList.params.filters || {}),
+          filters: JSON.stringify(mockList.params.filters || []),
           columns: JSON.stringify(mockList.data?.columns || []),
           rows: JSON.stringify(mockList.data?.rows || []),
         },
       });
       toast.success(__("View created"));
-      viewsListData?.reload();
       views.reload();
       // The screen is already "view", so setting data does not remount and
       // onMounted does not rerun. Seed the saved state here for canEdit.
       viewsActiveScreen.value = { screen: "view", data: newDoc };
       docOwner.value = newDoc.user || "";
-      originalVisibility.value = visibility.value;
+      savedVisibility.value = visibility.value;
       initialSnapshot.value = JSON.stringify(getSnapshot());
       return;
     }
@@ -522,31 +423,24 @@ async function saveView() {
 
     doc.label = view.label;
     doc.icon = view.icon;
-    doc.public = visibility.value === "public" ? 1 : 0;
-    doc.pinned = visibility.value === "private" ? 1 : 0;
-    doc.hdx_team_restricted = visibility.value === "team" ? 1 : 0;
-    doc.hdx_teams =
-      visibility.value === "team"
-        ? viewTeams.value.map((team) => ({ team }))
-        : [];
+    Object.assign(doc, visibility.value, {
+      pinned: isSharedView(visibility.value) ? 0 : 1,
+    });
     doc.hdx_disabled = view.hdx_disabled ? 1 : 0;
-    doc.filters = JSON.stringify(mockList.params.filters || {});
+    doc.filters = JSON.stringify(mockList.params.filters || []);
     doc.columns = JSON.stringify(mockList.data?.columns || []);
     doc.rows = JSON.stringify(mockList.data?.rows || []);
 
     await call("frappe.client.save", { doc });
 
     // The saved visibility is the new baseline for canEdit.
-    originalVisibility.value = visibility.value;
+    savedVisibility.value = visibility.value;
 
     toast.success(__("View updated"));
     initialSnapshot.value = JSON.stringify(getSnapshot());
-    viewsListData?.reload();
     views.reload();
   } catch (err) {
-    toast.error(
-      (err as { message?: string }).message || __("Failed to save view")
-    );
+    toast.error(getErrorMessage(err, false, __("Failed to save view")));
   } finally {
     saving.value = false;
   }

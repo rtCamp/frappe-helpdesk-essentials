@@ -2,17 +2,19 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
 from frappe_helpdesk_essentials.common.names import TRIGGER
-from frappe_helpdesk_essentials.rules.validation import validate_actions, validate_conditions
+from frappe_helpdesk_essentials.rules.validation import validate_actions, validate_conditions, validate_rule_can_run
 
 
 class HDXTrigger(Document):
     def validate(self) -> None:
         validate_conditions(self, "trigger")
         validate_actions(self)
+        validate_rule_can_run(self, _("trigger"))
 
     def before_insert(self) -> None:
         if not self.trigger_order:

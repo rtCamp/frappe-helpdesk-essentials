@@ -1,13 +1,7 @@
 <!-- New file (no stock equivalent): drag-and-drop dialog that orders trigger categories and the triggers in them. -->
 <template>
-  <Dialog
-    v-model="show"
-    :options="{
-      title: __('Reorder Triggers'),
-      size: 'xl',
-    }"
-  >
-    <template #body-content>
+  <Dialog v-model="show" :title="__('Reorder Triggers')" size="xl">
+    <template #default>
       <div v-if="loading" class="flex justify-center py-10">
         <LoadingIndicator :scale="5" />
       </div>
@@ -21,7 +15,7 @@
         <p class="text-xs text-ink-gray-4 mb-1">
           {{
             __(
-              "Drag categories and triggers to set the execution order. Triggers run top to bottom. Uncategorized triggers can be dragged into a category.",
+              "Drag categories and triggers to set the execution order. Triggers run top to bottom. Uncategorized triggers can be dragged into a category."
             )
           }}
         </p>
@@ -35,10 +29,10 @@
         >
           <template #item="{ element: cat }">
             <div
-              class="border border-outline-gray-1 rounded-lg bg-surface-base mb-2"
+              class="border border-outline-gray-1 rounded-6 bg-surface-base mb-2"
             >
               <div
-                class="flex items-center gap-2 px-3 py-2 bg-surface-gray-1 rounded-t-lg border-b border-outline-gray-1"
+                class="flex items-center gap-2 px-3 py-2 bg-surface-gray-1 rounded-t-6 border-b border-outline-gray-1"
               >
                 <span
                   class="category-handle text-ink-gray-4 hover:text-ink-gray-5"
@@ -90,7 +84,7 @@
                     </span>
                     <span
                       v-if="trigger.disabled"
-                      class="text-xs text-ink-gray-4 bg-surface-gray-2 rounded px-1.5 py-0.5"
+                      class="text-xs text-ink-gray-4 bg-surface-gray-2 rounded-4 px-1.5 py-0.5"
                     >
                       {{ __("Disabled") }}
                     </span>
@@ -207,7 +201,7 @@ async function handleSave() {
   } catch (err: unknown) {
     const error = err as { messages?: string[]; message?: string };
     toast.error(
-      error?.messages?.[0] || error?.message || __("Failed to save order"),
+      error?.messages?.[0] || error?.message || __("Failed to save order")
     );
   } finally {
     saving.value = false;

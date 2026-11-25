@@ -4,8 +4,8 @@
     <Tooltip
       :text="
         getPrevious()
-          ? `Go to previous: ${getPrevious()}`
-          : 'No previous record'
+          ? __('Go to previous: {0}', [getPrevious()])
+          : __('No previous record')
       "
       :disabled="disableLeft"
     >
@@ -17,7 +17,9 @@
       />
     </Tooltip>
     <Tooltip
-      :text="getNext() ? `Go to next: ${getNext()}` : 'No next record'"
+      :text="
+        getNext() ? __('Go to next: {0}', [getNext()]) : __('No next record')
+      "
       :disabled="disableRight"
     >
       <Button
@@ -35,8 +37,9 @@ import { computed, onMounted, watch } from "vue";
 import { Button, Tooltip } from "frappe-ui";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
-import { useShortcut } from "@/composables/shortcuts";
+import { useShortcut } from "@helpdesk/shared/shortcuts";
 import { useRecordNavigation } from "@/composables/useGenericNavigation";
+import { __ } from "@/translation";
 
 const props = defineProps<{
   doctype: string;
