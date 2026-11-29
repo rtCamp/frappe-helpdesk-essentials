@@ -1,7 +1,109 @@
+<div align="center">
+
 # Frappe Helpdesk Essentials by rtCamp
 
 Triggers, automations, macros, team views and AI triage for [Frappe Helpdesk](https://github.com/frappe/helpdesk),
-built into Helpdesk's agent UI at `/helpdesk`.
+built into the agent UI at `/helpdesk`.
+
+[![Frappe v16](https://img.shields.io/badge/Frappe-v16-0089ff)](https://github.com/frappe/frappe)
+[![Helpdesk 16.2](https://img.shields.io/badge/Helpdesk-16.2-7c3aed)](https://github.com/frappe/helpdesk)
+[![Python 3.14](https://img.shields.io/badge/Python-3.14-3776ab)](https://www.python.org)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-16a34a)](license.txt)
+
+[Features](#features) · [Install](#install) · [Documentation](https://github.com/rtCamp/frappe-helpdesk-essentials/wiki) · [Data contract](#data-contract)
+
+<img src="docs/images/ticket-macro-staged.png" alt="A ticket with the Approve refund macro staged: status, priority and tags are tinted, and the reply is ready to send" width="100%">
+
+<sub>A macro staged on a ticket. Its changes are tinted until the reply goes out with them.</sub>
+
+</div>
+
+## Features
+
+### Macros
+
+One click sets fields, assignees and tags and drafts the reply or internal comment. On the ticket page the changes
+are staged, not saved: they show tinted in the header and sidebar, the agent can adjust them, and they are saved
+together with the message. Macros can be global, shared with teams or personal, and bulk-applied from the ticket list
+in the background.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/macro-picker.png" alt="Macro picker on a ticket"></td>
+    <td width="50%"><img src="docs/images/bulk-macro.png" alt="Applying a macro to three selected tickets"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Pick a macro on any ticket</sub></td>
+    <td align="center"><sub>Or apply one to many tickets at once</sub></td>
+  </tr>
+</table>
+
+### Triggers
+
+Rules that run the moment a ticket is created or updated: by a save, reply, comment, tag or assignment change. They
+route tickets, set fields, add tags, reply to the requester and email agents or teams. Triggers are grouped into
+ordered categories, and each fires at most once per change.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/triggers.png" alt="Triggers grouped into Routing, Escalation and Customer updates"></td>
+    <td width="50%"><img src="docs/images/trigger-editor.png" alt="Trigger editor with conditions and actions"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Triggers in ordered categories</sub></td>
+    <td align="center"><sub>Conditions and actions, no code</sub></td>
+  </tr>
+</table>
+
+### Automations
+
+Time-based rules checked every hour on tickets that are not Closed: close resolved tickets after three days, check in
+on customers who went quiet, flag urgent tickets nobody owns.
+
+<img src="docs/images/automation-editor.png" alt="Automation that tags unassigned urgent tickets and emails the team" width="100%">
+
+### Team views
+
+Saved ticket lists that are private, public or shared with specific teams. A view can be turned off without deleting
+it, and every view can show the AI triage fields as columns and filters.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/view-team-settings.png" alt="A view shared with the Billing team"></td>
+    <td width="50%"><img src="docs/images/view-negative-sentiment.png" alt="A view of open tickets with negative sentiment"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Share a view with a team</sub></td>
+    <td align="center"><sub>Filter and sort by triage results</sub></td>
+  </tr>
+</table>
+
+### AI triage
+
+Off by default. When on, each new ticket is classified by intent, sub-intent, sentiment, language and priority, with
+a one-line summary. Results are ordinary ticket fields: rules, macros, views and filters can use them, agents can
+correct them or re-run triage, and customers never see them, as the fields sit at Helpdesk's agent-only permission
+level. A new ticket's "created" triggers can wait for triage, up to a set timeout. Intents, sub-intents and sentiments
+are your own lists. Works with any model that supports structured output (`response_format: json_schema`): OpenAI, Azure OpenAI, Gemini,
+Mistral, OpenRouter, vLLM, Ollama and LM Studio, and Bedrock or Vertex through a gateway such as LiteLLM.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/ticket-ai-triage.png" alt="Triage results in the ticket sidebar"></td>
+    <td width="50%"><img src="docs/images/ai-intents.png" alt="The list of intents used for classification"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Results in the ticket sidebar</sub></td>
+    <td align="center"><sub>Your own intents, sub-intents and sentiments</sub></td>
+  </tr>
+</table>
+
+### How rules behave
+
+- Rule changes are saved like an agent's edit, so SLA, resolution dates and history stay correct.
+- Rule emails come from the support address. Those to the requester appear in the conversation, those to agents do not.
+- A failing rule is rolled back and logged, and a rule is checked when it is saved.
+- Templates are sandboxed: no Frappe globals or includes.
 
 ## Requirements
 
@@ -11,37 +113,25 @@ built into Helpdesk's agent UI at `/helpdesk`.
 ## Install
 
 ```bash
-bench get-app <repository URL> --branch develop
+bench get-app https://github.com/rtCamp/frappe-helpdesk-essentials --branch develop
 bench --site <site> install-app frappe_helpdesk_essentials
 bench build --app frappe_helpdesk_essentials
 bench restart
 ```
 
-Install before importing tickets: the app adds columns and indexes to `HD Ticket`.
-Configure it under **Extended Settings** in the sidebar. Uninstalling removes everything it added.
+Install before importing tickets: the app adds columns and indexes to `HD Ticket`. Then open **Extended Settings** in
+the agent sidebar to turn on automations and AI triage. Uninstalling removes everything the app added.
 
-## Features
+<details>
+<summary>Extended Settings</summary>
+<br>
+<img src="docs/images/extended-settings.png" alt="Extended Settings: rules, AI triage and provider" width="100%">
+</details>
 
-**Triggers** run when a ticket is created or updated (save, reply, comment, tag or assignment change), in
-category and trigger order. Each fires at most once per change.
+## Documentation
 
-**Automations** run hourly on tickets that are not Closed and match time-based conditions.
-
-Rule changes are saved like an agent's edit, so SLA, resolution dates and history stay correct. Rule emails
-come from the support address; those to the requester appear in the conversation, those to agents do not.
-A failing rule is rolled back and logged. Rules that cannot work are refused on save.
-
-**Macros** apply field changes and an optional reply or comment. On the ticket page the changes are sent with
-the message in one request. Bulk apply runs in the background, up to 1,000 tickets.
-
-**Views** are Private, Public or shared with teams, and can be disabled.
-
-**AI triage** (off by default) classifies new tickets: intent, sub-intent, sentiment, language, priority and
-summary. Results are ticket fields that rules, macros and filters can use. Agents can correct them or
-re-triage; customers never see them, as the fields sit at Helpdesk's agent-only permission level. Optionally, a
-new ticket's "created" triggers wait for triage, for up to the configured timeout. The model must support
-structured output (`response_format: json_schema`): OpenAI, Azure OpenAI, Gemini, Mistral, OpenRouter, vLLM,
-Ollama and LM Studio work; Bedrock and Vertex need a gateway such as LiteLLM.
+The [wiki](https://github.com/rtCamp/frappe-helpdesk-essentials/wiki) covers day-to-day use for agents and team
+leads, ready-made recipes, AI triage setup, administration and troubleshooting.
 
 ## Permissions
 
@@ -55,13 +145,6 @@ Ollama and LM Studio work; Bedrock and Vertex need a gateway such as LiteLLM.
 
 Customers get none of these.
 
-## Limits
-
-Bulk macros: 1,000 tickets per run, 10 runs per minute. Re-triage: 30 per minute. Text sent to the model:
-20,000 characters.
-
-A "created" trigger cannot match on tags, as Helpdesk tags a ticket after creating it.
-
 ## Development
 
 ```
@@ -73,6 +156,7 @@ frappe_helpdesk_essentials/
 ├── helpdesk_essentials/   doctypes (HDX …)
 └── tests/
 desk/                      agent UI: Helpdesk's desk/src with desk/src_override laid over it
+docs/images/               screenshots used in this README
 ```
 
 Build the UI with `bench build --app frappe_helpdesk_essentials` (or `yarn build` in `desk/`). It needs the Helpdesk
@@ -98,6 +182,9 @@ Run `pre-commit install` before contributing. Commits follow Conventional Commit
 ## Data contract
 
 Format of rules, macros and views created through the API.
+
+<details>
+<summary>Conditions, actions, macros, views and hooks</summary>
 
 ### 1. Conditions
 
@@ -187,6 +274,8 @@ hdx_macro_before_apply = ["my_app.module.before_apply"]  # raise frappe.Validati
 ```
 
 Release a deferred pass with `frappe_helpdesk_essentials.common.rules_bridge.run_deferred_created_pass(ticket_name)`.
+
+</details>
 
 ## License
 
