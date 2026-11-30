@@ -25,7 +25,7 @@ from frappe_helpdesk_essentials.rules.status import CLOSED
 #   _assignee      replaces the ticket's assignees through Frappe's assign_to (ToDo and _assign)
 #   _add_tags      adds tags, keeping the existing ones
 #   _remove_tags   removes the given tags
-#   _set_tags      replaces all tags with the given set
+#   _set_tags      replaces all tags with the given set; empty removes them all
 #   _add_follower  adds a Document Follow for a user
 # A new one also needs a check in validate_special_value, a label in SPECIAL_FIELD_LABELS, and an option in
 # SPECIAL_MACRO_ACTION_OPTIONS (MacroView.vue and NewMacroModal.vue).
@@ -106,7 +106,8 @@ def validate_special_value(field: str, value: Any) -> None:
     """Check the value of a special action (tags, assignee, follower) names something that exists."""
     label = special_field_label(field)
 
-    if field in ("_add_tags", "_remove_tags", "_set_tags"):
+    if field in ("_add_tags", "_remove_tags"):
+        # An empty Set Tags is allowed: it removes every tag.
         if not value or not str(value).strip():
             frappe.throw(_("{0} requires at least one tag.").format(frappe.bold(label)))
 

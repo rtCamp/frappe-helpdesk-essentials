@@ -40,13 +40,18 @@ def ensure_tag_master(tag: str) -> None:
 
 
 def apply_tag_changes(
-    doctype: str, docname: Document | str | int, add: Iterable[str] = (), remove: Iterable[str] = ()
+    doctype: str,
+    docname: Document | str | int,
+    add: Iterable[str] = (),
+    remove: Iterable[str] = (),
+    replace: bool = False,
 ) -> bool:
     """Add and remove tags on a doc; whether its tags changed.
 
     The stored tags are read with a row lock and only this change is applied to them, so a tag another request
     wrote meanwhile is kept, and two writers never insert the same `Tag Link` twice. Tags match
-    case-insensitively: adding `VIP` to a doc tagged `vip` changes nothing.
+    case-insensitively: adding `VIP` to a doc tagged `vip` changes nothing. With `replace`, every stored tag not
+    in `add` is removed as well, so the doc ends up with exactly those tags.
 
     The `Tag Link` rows written here start no trigger run of their own (`tag_link_changed` skips them):
     the caller decides whether this change runs rules.
@@ -54,6 +59,10 @@ def apply_tag_changes(
     name = parse_doc_name(docname)
     current = set(split_tags(frappe.db.get_value(doctype, name, "_user_tags", for_update=True)))
 
+    add = list(add)
+    if replace:
+        wanted = {(tag or "").strip().lower() for tag in add}
+        remove = [tag for tag in current if tag.lower() not in wanted]
     removal = {tag.strip().lower() for tag in remove if tag and tag.strip()}
     kept = {tag for tag in current if tag.lower() not in removal}
     present = {tag.lower() for tag in kept}

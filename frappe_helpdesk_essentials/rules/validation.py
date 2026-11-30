@@ -12,7 +12,8 @@ CONDITION_CATEGORIES = {
     "automation": ("Ticket", "Requester"),
 }
 ACTION_CATEGORIES = ("Ticket", "Requester", "Notify By")
-SPECIAL_TICKET_ACTIONS = ("_add_tags", "_remove_tags", "_assignee", "_add_comment", "_autoreply")
+SPECIAL_TICKET_ACTIONS = ("_add_tags", "_remove_tags", "_set_tags", "_assignee", "_add_comment", "_autoreply")
+TAG_ACTIONS = ("_add_tags", "_remove_tags", "_set_tags")
 
 
 OPERATORS = {
@@ -171,11 +172,15 @@ def validate_actions(doc: Document) -> None:
                 )
             )
         if action.category == "Ticket" and action.sub_category:
+            if action.sub_category == "_user_tags":
+                # The ticket's Tags field: setting it replaces the tags, which is what Set Tags does.
+                action.sub_category = "_set_tags"
             if action.sub_category in TICKET_MUTATION_DENYLIST:
                 frappe.throw(_("{0} cannot be set by a rule.").format(frappe.bold(action.sub_category)))
             if action.sub_category not in SPECIAL_TICKET_ACTIONS and not ticket_meta.has_field(action.sub_category):
                 frappe.throw(_("Field {0} does not exist on HD Ticket.").format(frappe.bold(action.sub_category)))
-            if action.sub_category in ("_add_tags", "_remove_tags"):
+            if action.sub_category in TAG_ACTIONS:
+                # An empty Set Tags is allowed: it removes every tag.
                 _check_tags(action.value)
             elif action.sub_category not in SPECIAL_TICKET_ACTIONS:
                 check_value(ticket_meta.get_field(action.sub_category), action.value)

@@ -109,7 +109,8 @@
               <div
                 v-if="
                   action.sub_category === '_add_tags' ||
-                  action.sub_category === '_remove_tags'
+                  action.sub_category === '_remove_tags' ||
+                  action.sub_category === '_set_tags'
                 "
                 :class="
                   props.readOnly
@@ -524,12 +525,16 @@ const ticketFieldOptions = computed(() => [
   { label: __("— Select Field —"), value: "" },
   { label: __("Add Tags"), value: "_add_tags" },
   { label: __("Remove Tags"), value: "_remove_tags" },
+  { label: __("Set Tags"), value: "_set_tags" },
   { label: __("Assignee"), value: "_assignee" },
   { label: __("Comment (Private)"), value: "_add_comment" },
   { label: __("Autoreply "), value: "_autoreply" },
   ...ticketFields()
     .filter(
-      (field) => !hdxPerms.protected_fields.rule.includes(field.fieldname)
+      // Tags are set with Set Tags, above.
+      (field) =>
+        field.fieldname !== "_user_tags" &&
+        !hdxPerms.protected_fields.rule.includes(field.fieldname)
     )
     .map((field) => ({ label: field.label, value: field.fieldname })),
 ]);

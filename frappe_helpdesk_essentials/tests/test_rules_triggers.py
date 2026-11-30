@@ -575,6 +575,43 @@ class TestActions(RulesTestCase):
         self.fire(action("Ticket", "_add_tags", "new"), action("Ticket", "_remove_tags", "DROP"), ticket=ticket)
         self.assertEqual(tags(ticket.name), {"keep", "new"})
 
+    def test_set_tags_replaces_every_tag(self):
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "old,other")
+        self.fire(action("Ticket", "_set_tags", "billing,vip"), ticket=ticket)
+        self.assertEqual(tags(ticket.name), {"billing", "vip"})
+
+    def test_set_tags_follows_the_action_order(self):
+        """Earlier tag actions give way to the set; later ones apply on top of it."""
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "old")
+        self.fire(
+            action("Ticket", "_add_tags", "lost"),
+            action("Ticket", "_set_tags", "a,b"),
+            action("Ticket", "_add_tags", "c"),
+            action("Ticket", "_remove_tags", "A"),
+            ticket=ticket,
+        )
+        self.assertEqual(tags(ticket.name), {"b", "c"})
+
+    def test_set_tags_also_replaces_a_tag_written_after_the_ticket_was_loaded(self):
+        ticket = make_ticket()
+        stale = frappe.get_doc("HD Ticket", ticket.name)
+        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "late")
+        make_trigger([ON_UPDATED], actions=[action("Ticket", "_set_tags", "only")], label="set")
+        process_triggers(stale, event="updated")
+        self.assertEqual(tags(ticket.name), {"only"})
+
+    def test_an_empty_set_tags_removes_every_tag(self):
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "old,other")
+        self.fire(action("Ticket", "_set_tags", ""), ticket=ticket)
+        self.assertEqual(tags(ticket.name), set())
+
+    def test_the_tags_field_saves_as_set_tags(self):
+        trigger = make_trigger([ON_UPDATED], actions=[action("Ticket", "_user_tags", "vip")], label="tags field")
+        self.assertEqual(trigger.actions[0].sub_category, "_set_tags")
+
     def test_assignee_action_replaces_assignees_through_todo(self):
         make_agent(AGENT)
         make_agent(AGENT2)

@@ -50,6 +50,14 @@ class TestAutomations(RulesTestCase):
         self.assertIn("stale", tags(stale.name))
         self.assertNotIn("stale", tags(fresh.name))
 
+    def test_set_tags(self):
+        ticket = make_ticket()
+        frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "old,other")
+        make_automation(EVERY_TICKET, actions=[action("Ticket", "_set_tags", "triaged,vip")])
+        with patch.object(automation, "_candidates", return_value=[ticket.name]):
+            automation.execute()
+        self.assertEqual(tags(ticket.name), {"triaged", "vip"})
+
     def test_a_ticket_changed_after_the_candidate_query_is_checked_again(self):
         """The candidate query reads a snapshot; an agent's later change must not be overwritten."""
         ticket = make_ticket()

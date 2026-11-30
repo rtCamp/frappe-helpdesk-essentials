@@ -49,6 +49,8 @@ ASSIGNEE_KEY = "__assignee__"
 # Tag actions are collected as changes: {lowercased tag: tag} added, and lowercased tags removed.
 TAGS_ADDED_KEY = "__tags_added__"
 TAGS_REMOVED_KEY = "__tags_removed__"
+# After a Set Tags action, the ticket's whole tag set instead: {lowercased tag: tag}.
+TAGS_SET_KEY = "__tags_set__"
 
 TICKET_MUTATION_DENYLIST = {
     # Maintained by the app on status changes; a direct write would bypass that logic.
@@ -411,12 +413,15 @@ def apply_actions(
         sub_category = action.sub_category
         value = action.value
 
-        if category == "Ticket" and sub_category in ("_add_tags", "_remove_tags"):
+        if category == "Ticket" and sub_category in ("_add_tags", "_remove_tags", "_set_tags"):
             tag_list = split_tags(value)
-            adding = sub_category == "_add_tags"
-            for tag in tag_list if adding else ():
+            removing = sub_category == "_remove_tags"
+            for tag in () if removing else tag_list:
                 ensure_tag_master(tag)
-            _note_tag_change(ticket, pending.setdefault(ticket_key, {}), tag_list, adding)
+            if sub_category == "_set_tags":
+                _note_tag_set(ticket, pending.setdefault(ticket_key, {}), tag_list)
+            else:
+                _note_tag_change(ticket, pending.setdefault(ticket_key, {}), tag_list, not removing)
 
         elif category == "Ticket" and sub_category == "_assignee":
             if is_automation and (value or "").strip().lower() == "(current_user)":
@@ -508,8 +513,18 @@ def _note_tag_change(ticket: Document, updates: dict, tags: list[str], adding: b
     """Collect a tag action as a change for flush_pending to apply, and show it on the in-memory ticket.
 
     Only the change is written, against the tags stored at flush time, so a tag someone else wrote since this
-    ticket was loaded is not removed.
+    ticket was loaded is not removed. After a Set Tags action in the same run, the change edits that set.
     """
+    if TAGS_SET_KEY in updates:
+        wanted = updates[TAGS_SET_KEY]
+        for tag in tags:
+            if adding:
+                wanted[tag.lower()] = tag
+            else:
+                wanted.pop(tag.lower(), None)
+        ticket.set("_user_tags", tags_csv(wanted.values()))
+        return
+
     added, removed = updates.setdefault(TAGS_ADDED_KEY, {}), updates.setdefault(TAGS_REMOVED_KEY, set())
     current = set(split_tags(ticket.get("_user_tags")))
     for tag in tags:
@@ -523,6 +538,18 @@ def _note_tag_change(ticket: Document, updates: dict, tags: list[str], adding: b
     shown = {tag for tag in current if tag.lower() not in removed}
     shown |= {tag for key, tag in added.items() if key not in lowered}
     ticket.set("_user_tags", tags_csv(shown))
+
+
+def _note_tag_set(ticket: Document, updates: dict, tags: list[str]) -> None:
+    """Collect a Set Tags action: the ticket ends up with exactly these tags.
+
+    Earlier tag changes in the run are dropped, since the set replaces them. Which tags to remove is worked out
+    against the tags stored at flush time, so a tag someone else wrote meanwhile is replaced too.
+    """
+    updates.pop(TAGS_ADDED_KEY, None)
+    updates.pop(TAGS_REMOVED_KEY, None)
+    updates[TAGS_SET_KEY] = {tag.lower(): tag for tag in tags}
+    ticket.set("_user_tags", tags_csv(updates[TAGS_SET_KEY].values()))
 
 
 def flush_pending(ticket: Document, pending: dict) -> None:
@@ -551,12 +578,16 @@ def flush_pending(ticket: Document, pending: dict) -> None:
             fields = dict(fields)
             if doctype == "HD Ticket" and ASSIGNEE_KEY in fields:
                 apply_assignee(ticket, fields.pop(ASSIGNEE_KEY))
-            tags_changed = apply_tag_changes(
-                doctype,
-                name,
-                add=fields.pop(TAGS_ADDED_KEY, {}).values(),
-                remove=fields.pop(TAGS_REMOVED_KEY, ()),
-            )
+            wanted = fields.pop(TAGS_SET_KEY, None)
+            if wanted is not None:
+                tags_changed = apply_tag_changes(doctype, name, add=wanted.values(), replace=True)
+            else:
+                tags_changed = apply_tag_changes(
+                    doctype,
+                    name,
+                    add=fields.pop(TAGS_ADDED_KEY, {}).values(),
+                    remove=fields.pop(TAGS_REMOVED_KEY, ()),
+                )
             is_ticket = (doctype, str(name)) == (ticket.doctype, str(ticket.name))
             if is_ticket and fields:
                 _save_ticket(ticket, fields)

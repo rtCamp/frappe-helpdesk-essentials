@@ -240,6 +240,7 @@ Rows `{category, sub_category, value, subject, message}`, run in order. `subject
 | category | sub_category | value | Effect |
 |---|---|---|---|
 | `Ticket` | `_add_tags`, `_remove_tags` | comma-separated tags | add / remove tags |
+| `Ticket` | `_set_tags` | comma-separated tags | replace all of the ticket's tags (empty clears them) |
 | `Ticket` | `_assignee` | user or sentinel | replace the assignees |
 | `Ticket` | `_add_comment` | | internal note from `message` |
 | `Ticket` | `_autoreply` | | email `message` to the requester |

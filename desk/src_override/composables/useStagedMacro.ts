@@ -128,6 +128,7 @@ export function useTicketStagedMacro(getTicketId: () => unknown) {
   });
 
   // The staged tag changes as chips: "= tag" sets, "+ tag" adds, "− tag" removes.
+  // An empty Set Tags clears every tag, shown as one "= No tags" chip.
   const stagedTags = computed(() =>
     (
       [
@@ -135,12 +136,13 @@ export function useTicketStagedMacro(getTicketId: () => unknown) {
         ["_add_tags", "+ ", "macro-staged-tag-add"],
         ["_remove_tags", "− ", "macro-staged-tag-remove"],
       ] as const
-    ).flatMap(([field, prefix, kind]) =>
-      splitTags(stagedUpdate(staged.value, field)?.value).map((tag) => ({
-        label: `${prefix}${tag}`,
-        kind,
-      }))
-    )
+    ).flatMap(([field, prefix, kind]) => {
+      const update = stagedUpdate(staged.value, field);
+      const tags = splitTags(update?.value);
+      if (update && field === "_set_tags" && !tags.length)
+        return [{ label: `${prefix}${__("No tags")}`, kind }];
+      return tags.map((tag) => ({ label: `${prefix}${tag}`, kind }));
+    })
   );
 
   return {

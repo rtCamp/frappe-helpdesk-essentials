@@ -57,6 +57,17 @@ class TestTagLinks(RulesTestCase):
         self.assertNotIn("drop", user_tags(ticket.name))
         self.assertInStep(ticket.name)
 
+    def test_set_tags_rule_action_syncs_tag_links(self):
+        ticket = make_ticket()
+        tags.add_tags("HD Ticket", ticket.name, "keep,drop", _skip_triggers=True)
+        make_trigger(
+            [["Ticket", "_ticket_event", "is", "updated"]],
+            actions=[action("Ticket", "_set_tags", "fresh")],
+        )
+        process_triggers(frappe.get_doc("HD Ticket", ticket.name), event="updated")
+        self.assertEqual(user_tags(ticket.name), {"fresh"})
+        self.assertInStep(ticket.name)
+
     def test_macro_tag_actions_sync_tag_links(self):
         ticket = make_ticket()
         macro = make_macro([macro_action("_add_tags", "from-macro")], label="tagger")

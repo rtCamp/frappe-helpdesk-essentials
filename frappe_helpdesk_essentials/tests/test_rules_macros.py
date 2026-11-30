@@ -136,6 +136,15 @@ class TestMacroApply(RulesTestCase):
         macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
         self.assertTrue({"from-macro", "from-trigger"} <= tags(ticket.name))
 
+    def test_set_tags(self):
+        for value, expected in (("fresh", {"fresh"}), ("", set())):
+            with self.subTest(value=value):
+                ticket = make_ticket()
+                frappe.db.set_value("HD Ticket", ticket.name, "_user_tags", "old,other")
+                macro = make_macro([macro_action("_set_tags", value)], label=f"set {value or 'none'}")
+                macros.submit_ticket_changes(ticket.name, macro_name=macro.name)
+                self.assertEqual(tags(ticket.name), expected)
+
     def test_assignee_replaces_assignment_through_assign_to(self):
         make_agent(AGENT)
         make_agent(AGENT2)
