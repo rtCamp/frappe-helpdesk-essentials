@@ -37,7 +37,8 @@
       v-else-if="doc"
       v-model="tabIndex"
       :tabs="tabs"
-      class="flex-1 min-h-0 flex flex-col [&_[role='tab']]:px-0 [&_[role='tablist']]:px-6 [&_[role='tablist']]:gap-7.5 [&_[role='tabpanel'][data-state='active']]:flex [&_[role='tabpanel'][data-state='active']]:flex-1 [&_[role='tabpanel'][data-state='active']]:min-h-0 [&_[role='tabpanel'][data-state='active']]:flex-col"
+      size="md"
+      class="flex-1 min-h-0 flex flex-col [&_[role='tablist']]:!bg-surface-base [&_[role='tablist']]:px-5 [&_[role='tablist']]:py-1.5 max-sm:[&_[role='tablist']]:px-3 [&_[role='tabpanel'][data-state='active']]:flex [&_[role='tabpanel'][data-state='active']]:flex-1 [&_[role='tabpanel'][data-state='active']]:min-h-0 [&_[role='tabpanel'][data-state='active']]:flex-col"
     >
       <template #tab-panel="{ tab }: { tab: { value: string } }">
         <div v-if="tab.value === 'settings'" class="overflow-y-auto p-4">
