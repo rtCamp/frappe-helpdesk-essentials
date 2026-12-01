@@ -63,9 +63,9 @@
                 v-if="tab.value === 'details'"
                 class="md:mx-5 mx-6 flex flex-col flex-1 min-h-0"
               >
-                <!-- The card scrolls on its own so expanding sections never grow the page. -->
+                <!-- The card fits its open sections and scrolls on its own once they outgrow the page. -->
                 <div
-                  class="border border-outline-gray-1 rounded-6 bg-surface-base flex flex-col flex-1 min-h-0 overflow-y-auto"
+                  class="border border-outline-gray-1 rounded-6 bg-surface-base flex flex-col min-h-0 overflow-y-auto"
                 >
                   <button
                     type="button"
