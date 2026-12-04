@@ -39,7 +39,7 @@
     "vue": "^3.5.14",
     "vue-router": "^4.2.2",
     "vuedraggable": "^4.1.0",
-    "zod": "^3.21.4"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@vitejs/plugin-vue-jsx": "^3.1.0",
