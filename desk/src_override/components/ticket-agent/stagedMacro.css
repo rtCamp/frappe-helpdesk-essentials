@@ -1,0 +1,17 @@
+/* New file (no stock equivalent): the tint of a value a staged macro sets with
+   the next message, as on the staged-macro bar. `.macro-staged` tints the
+   element itself, `.macro-staged-field` the control inside a TicketField. */
+.macro-staged,
+.macro-staged-field [data-slot="trigger"],
+.macro-staged-field [data-slot="control"] {
+  @apply !border-outline-blue-2 !bg-surface-cyan-1 !text-ink-blue-7;
+}
+.macro-staged-tag-add {
+  @apply border-outline-green-2 bg-surface-green-1 text-ink-green-6;
+}
+.macro-staged-tag-remove {
+  @apply border-outline-red-2 bg-surface-red-1 text-ink-red-6 line-through;
+}
+.macro-staged-tag-set {
+  @apply border-outline-blue-2 bg-surface-cyan-1 text-ink-blue-7;
+}
